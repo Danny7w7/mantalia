@@ -1,0 +1,28 @@
+{% extends "public_base.html" %}
+{% block title %}Crear cuenta{% endblock %}
+{% block content %}
+<section class="auth-card">
+  <h1>Crea tu cuenta</h1>
+  <p class="muted">Es gratis. Después eliges el país y agregas tus vehículos.</p>
+  <form method="post" action="/register" class="stack">
+    <label class="field">Nombre
+      <input name="name" value="{{ v.get("name") }}" autocomplete="name" required class="{{ errors.cls("name") }}">
+      {{ errors.html("name")|safe }}
+    </label>
+    <label class="field">Correo
+      <input type="email" name="email" value="{{ v.get("email") }}" autocomplete="email" required class="{{ errors.cls("email") }}">
+      {{ errors.html("email")|safe }}
+    </label>
+    <label class="field">Contraseña
+      <input type="password" name="password" autocomplete="new-password" minlength="8" required class="{{ errors.cls("password") }}">
+      {{ errors.html("password")|safe }}
+    </label>
+    <label class="field">Repite la contraseña
+      <input type="password" name="password2" autocomplete="new-password" minlength="8" required class="{{ errors.cls("password2") }}">
+      {{ errors.html("password2")|safe }}
+    </label>
+    <button type="submit" class="btn primary block">Crear cuenta</button>
+  </form>
+  <p class="muted center">¿Ya tienes cuenta? <a href="/login">Entrar</a></p>
+</section>
+{% endblock %}

@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% block title %}Formulario de checklist{% endblock %}
+{% block content %}
+<div class="settings-layout">
+  {% include "settings/_side.html" %}
+  <div class="settings-main stack">
+    <div class="page-head"><div><h1>{% if editing %}Editar formulario{% else %}Nuevo formulario{% endif %}</h1>
+      <p class="muted">Los checklists ya registrados guardan las preguntas que tenían en ese momento.</p></div></div>
+    <form method="post" action="{{ action }}" class="panel form" data-form-builder>
+      {% if errors.any() %}<div class="alert error">{% for (k, m) in errors.fields %}{{ m }} {% endfor %}</div>{% endif %}
+      <fieldset {% if readonly %}disabled{% endif %} class="plain">
+      <div class="form-grid">
+        <label class="field span-2">Título<input name="title" value="{{ title }}" required class="{{ errors.cls("title") }}"></label>
+        <label class="field span-2">Descripción<input name="description" value="{{ description }}"></label>
+        {% if editing %}<label class="check"><input type="checkbox" name="active" {% if active %}checked{% endif %}> Activo</label>{% endif %}
+      </div>
+      <input type="hidden" name="questions_json" value="{{ questions_json }}" data-questions-json>
+      <h2 class="subhead">Preguntas</h2>
+      <ol class="builder" data-builder-list></ol>
+      <template data-kind-options>{% for k in kinds %}<option value="{{ k.value }}">{{ k.label }}</option>{% endfor %}</template>
+      <p><button type="button" class="btn small" data-builder-add>+ Agregar pregunta</button></p>
+      </fieldset>
+      <div class="form-actions">
+        <a class="btn ghost" href="/settings/forms">Volver</a>
+        {% if !readonly %}<button type="submit" class="btn primary">Guardar</button>{% endif %}
+      </div>
+    </form>
+    {% if can_delete %}
+    <form method="post" action="{{ action }}/delete" data-confirm="¿Borrar este formulario?"><button class="btn ghost danger">Borrar formulario</button></form>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

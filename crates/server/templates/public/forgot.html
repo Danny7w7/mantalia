@@ -1,0 +1,19 @@
+{% extends "public_base.html" %}
+{% block title %}Recuperar contraseña{% endblock %}
+{% block content %}
+<section class="auth-card">
+  <h1>Recuperar contraseña</h1>
+  {% if sent %}
+  <div class="alert">Si el correo está registrado, te enviamos un enlace para crear una contraseña nueva. Revisa también la carpeta de spam.</div>
+  <p class="center"><a href="/login">Volver a entrar</a></p>
+  {% else %}
+  <p class="muted">Escribe tu correo y te enviaremos un enlace.</p>
+  <form method="post" action="/forgot-password" class="stack">
+    <label class="field">Correo
+      <input type="email" name="email" value="{{ v.get("email") }}" required autofocus>
+    </label>
+    <button type="submit" class="btn primary block">Enviar enlace</button>
+  </form>
+  {% endif %}
+</section>
+{% endblock %}

@@ -1,0 +1,76 @@
+{% extends "base.html" %}
+{% block title %}{% if editing %}Editar usuario{% else %}Nuevo usuario{% endif %}{% endblock %}
+{% block content %}
+<div class="page-head narrow"><div><h1>{% if editing %}Editar usuario{% else %}Nuevo usuario{% endif %}</h1></div></div>
+<form method="post" action="{{ action }}" class="panel form narrow">
+  {% if errors.any() %}<div class="alert error">Revisa los campos marcados.</div>{% endif %}
+  <div class="form-grid">
+    <label class="field span-2">Nombre completo *
+      <input name="name" value="{{ v.get("name") }}" required class="{{ errors.cls("name") }}">
+      {{ errors.html("name")|safe }}
+    </label>
+    <label class="field">Correo
+      <input type="email" name="email" value="{{ v.get("email") }}" class="{{ errors.cls("email") }}">
+      {{ errors.html("email")|safe }}
+    </label>
+    <label class="field">Teléfono
+      <input type="tel" name="phone" value="{{ v.get("phone") }}">
+    </label>
+  </div>
+
+  <fieldset class="group">
+    <legend>Perfil de acceso</legend>
+    {% if is_owner %}<p class="hint">Es el dueño de la cuenta: siempre es administrador.</p><input type="hidden" name="profile" value="{{ v.get("profile") }}"><input type="hidden" name="active" value="on">{% endif %}
+    <div class="profile-options">
+      {% for p in profiles %}
+      <label class="option-card"><input type="radio" name="profile" value="{{ p.id }}" data-assigned="{% if p.assigned %}1{% else %}0{% endif %}" {% if v.is("profile", p.id.as_str()) %}checked{% endif %} {% if is_owner %}disabled{% endif %}>
+        <span><strong>{{ p.name }}</strong><small>{{ p.description }}</small></span></label>
+      {% endfor %}
+    </div>
+    {{ errors.html("profile")|safe }}
+  </fieldset>
+
+  <fieldset class="group">
+    <legend>Vehículos asignados</legend>
+    <p class="hint">Los perfiles que solo ven vehículos asignados verán únicamente estos.</p>
+    <div class="check-grid">
+      {% for x in vehicles %}
+      <label class="check"><input type="checkbox" name="vehicles" value="{{ x.id }}" {% if x.checked %}checked{% endif %}> {{ x.label }}{% if !x.active %} <small class="muted">(inactivo)</small>{% endif %}</label>
+      {% endfor %}
+    </div>
+  </fieldset>
+
+  <fieldset class="group">
+    <legend>Licencia de conducción</legend>
+    <div class="form-grid">
+      <label class="field">Número
+        <input name="license_number" value="{{ v.get("license_number") }}">
+      </label>
+      <label class="field">Categoría
+        <input name="license_category" value="{{ v.get("license_category") }}" list="license-categories">
+        <datalist id="license-categories">{% for c in categories %}<option value="{{ c.value }}">{% endfor %}</datalist>
+      </label>
+      <label class="field">Vence
+        <input type="date" name="license_expires_on" value="{{ v.get("license_expires_on") }}" class="{{ errors.cls("license_expires_on") }}">
+        {{ errors.html("license_expires_on")|safe }}
+      </label>
+    </div>
+  </fieldset>
+
+  <fieldset class="group">
+    {% if !has_login %}
+    <label class="check"><input type="checkbox" name="invite" {% if v.checked("invite") %}checked{% endif %}> Enviar acceso por correo para que entre a Mantalia</label>
+    <p class="hint">Si no lo marcas, queda solo como conductor para los registros.</p>
+    {% else %}
+    <p class="hint">Este usuario ya entra a Mantalia con su correo.</p>
+    {% endif %}
+    <label class="check"><input type="checkbox" name="active" {% if v.checked("active") %}checked{% endif %} {% if is_owner %}disabled{% endif %}> Activo</label>
+    {{ errors.html("active")|safe }}
+  </fieldset>
+
+  <div class="form-actions">
+    <a class="btn ghost" href="/members">Cancelar</a>
+    <button type="submit" class="btn primary">Guardar</button>
+  </div>
+</form>
+{% endblock %}

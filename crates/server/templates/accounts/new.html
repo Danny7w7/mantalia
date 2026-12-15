@@ -1,0 +1,31 @@
+{% extends "public_base.html" %}
+{% block title %}Nueva cuenta{% endblock %}
+{% block topnav %}<form method="post" action="/logout"><button class="link-button">Cerrar sesión</button></form>{% endblock %}
+{% block content %}
+<section class="auth-card wide">
+  {% if first %}
+  <p class="eyebrow">Hola, {{ user_name }}</p>
+  <h1>Prepara tu espacio</h1>
+  <p class="muted">Con el país ponemos la moneda, la zona horaria, las unidades y los documentos típicos (seguro, impuestos, revisión). Todo se puede cambiar después.</p>
+  {% else %}
+  <h1>Nueva cuenta</h1>
+  <p class="muted">Una cuenta separa vehículos, usuarios y registros. Útil para otra empresa o para tus vehículos personales.</p>
+  {% endif %}
+  <form method="post" action="/accounts/new" class="stack">
+    <label class="field">Nombre de la cuenta
+      <input name="name" value="{{ v.get("name") }}" required placeholder="Ej.: Flota Norte, Mis vehículos" class="{{ errors.cls("name") }}">
+      {{ errors.html("name")|safe }}
+    </label>
+    <label class="field">País
+      <select name="country" required class="{{ errors.cls("country") }}">
+        {% for c in countries %}
+        <option value="{{ c.code }}" {% if v.is("country", c.code.as_str()) %}selected{% endif %}>{{ c.name }} · {{ c.currency_code }}</option>
+        {% endfor %}
+      </select>
+      {{ errors.html("country")|safe }}
+    </label>
+    <button type="submit" class="btn primary block">Continuar</button>
+  </form>
+  {% if !first %}<p class="center"><a href="/history">Cancelar</a></p>{% endif %}
+</section>
+{% endblock %}

@@ -1,0 +1,95 @@
+# Mantalia — Diseño general
+
+> v0.2 · 2026-12-15
+> Decisiones de producto y arquitectura tal como están construidas. El detalle
+> de cada función está en [funcionalidades.md](funcionalidades.md).
+
+## 1. Qué es
+
+Mantalia es un servicio web para llevar el control de vehículos y flotas:
+repostajes, gastos, servicios, ingresos, rutas, checklists, conductores y
+recordatorios. La puede usar cualquiera: una persona con su carro, una empresa
+de alquiler, una transportadora o cualquier otro tipo de flota, en cualquier
+país.
+
+## 2. Decisiones de producto
+
+| Tema | Decisión |
+|---|---|
+| Tipo de flota | Cualquiera. Las listas (combustibles, tipos de gasto, de servicio, de ingreso, lugares…) las edita cada cuenta. |
+| Cantidad de vehículos | Sin límite. |
+| Ingresos | Un registro genérico de *ingreso* con un tipo configurable. Las rutas con flete también suman como ingreso. |
+| País | Se elige al crear la cuenta. Define moneda, zona horaria y unidades, todo editable. |
+| Propiedad del vehículo | Propio, de un socio, de un tercero, alquilado, en leasing o financiado. |
+| Plataforma | Solo web por ahora. La app de celular viene después. |
+| Conexión | Necesita internet. |
+| Cómo se ofrece | Un solo servicio en internet donde todos se registran. |
+| Idioma | Español. Los textos están en el código; traducirlos es un trabajo aparte. |
+
+## 3. Arquitectura
+
+```
+Navegador ── HTML + un poco de JavaScript ──► mantalia-server (Axum + Askama)
+                                                │         │
+                                    mantalia-core        SQLx
+                                (reglas y cálculos)        │
+                                                     PostgreSQL 16
+```
+
+| Parte | Tecnología |
+|---|---|
+| Servidor web | Axum + Tokio |
+| Páginas | Plantillas Askama (se compilan con Rust) y JavaScript sin librerías, salvo Chart.js para las gráficas |
+| Base de datos | PostgreSQL 16 + SQLx. Las migraciones van dentro del binario y se aplican al arrancar |
+| Sesiones | Cookie; en la base solo se guarda el hash |
+| Contraseñas | Argon2 |
+| Correos | SMTP con `lettre`. En desarrollo, Mailpit (viene con Laragon) |
+| Tareas programadas | En el mismo programa, cada hora: avisos de recordatorios y limpieza de sesiones |
+| Adjuntos | Carpeta local (`UPLOAD_DIR`) |
+
+```
+crates/core/        reglas y cálculos; no conoce la web ni la base de datos
+crates/server/src/
+  handlers/         una ruta, una función: lee el formulario, valida y responde
+  models/           consultas SQL
+  forms.rs          lectura y validación de formularios, con los topes de cada campo
+  stats.rs          distancias y consumos a partir de los registros
+  jobs.rs           tareas programadas
+crates/server/templates/   HTML
+crates/server/static/      CSS, JS, gráficas
+migrations/
+```
+
+## 4. Seguridad de los datos
+
+- **Cada cuenta ve solo lo suyo.** Toda consulta corre en una transacción con
+  la cuenta activa (`db::scoped`) y PostgreSQL rechaza las filas de otras
+  cuentas (*Row Level Security* forzado), aunque el código tenga un error.
+- **Permisos por perfil:** ver, crear, editar y borrar por módulo, más dos
+  alcances (todos los vehículos o solo los asignados; todos los registros o
+  solo los propios). Nadie puede dar más permisos de los que tiene.
+- **Historial de cambios:** un *trigger* guarda quién creó, cambió o borró cada
+  dato, con los valores anteriores. El borrado es real; la copia queda ahí.
+- Los formularios solo se aceptan desde el mismo sitio y las páginas llevan una
+  política de contenido (CSP) que bloquea scripts ajenos o en línea.
+- Restablecer la contraseña cierra todas las sesiones e invalida los demás
+  enlaces. Los enlaces sirven una sola vez.
+
+## 5. Reglas de cálculo
+
+- **Dinero:** `NUMERIC(18,4)` y `rust_decimal`; se muestra con los decimales de
+  la moneda.
+- **Consumo:** entre dos repostajes con tanque lleno: distancia recorrida contra
+  todo lo repostado en el tramo, parciales incluidos. Si falta un repostaje
+  ("olvidé registrar el anterior"), el tramo no se calcula. Cada combustible o
+  tanque se mide por separado.
+- **Odómetro:** debe quedar entre la lectura anterior y la siguiente. Un salto
+  exagerado pide confirmación. Las máquinas pueden usar horómetro.
+- **Cuotas:** cada cuota cuenta en los informes en la fecha en que vence.
+- **Recordatorios:** por distancia, por fecha o lo que pase primero. Al
+  registrar el servicio o gasto, el recordatorio se cumple o se reprograma solo.
+- **Meses y días** se cortan en la zona horaria de la cuenta.
+
+## 6. Por decidir
+
+- Dónde se publica, planes y cobros, app de celular e importación de datos.

@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block title %}Perfiles de acceso{% endblock %}
+{% block content %}
+<div class="settings-layout">
+  {% include "settings/_side.html" %}
+  <div class="settings-main stack">
+    <div class="page-head"><div><h1>Perfiles de acceso</h1><p class="muted">Qué puede ver y hacer cada usuario.</p></div>
+      {% if can_create %}<a class="btn primary" href="/settings/profiles/new">+ Nuevo perfil</a>{% endif %}</div>
+    <div class="panel list">
+      {% for p in items %}
+      <a class="row-item link" href="/settings/profiles/{{ p.id }}">
+        <span class="grow"><strong>{{ p.name }}</strong>{% if p.system %} <span class="badge">Del sistema</span>{% endif %}
+          <small class="muted">{{ p.description }} · {{ p.scope }} · {{ p.data }}</small></span>
+        <span class="muted small">{{ p.members }} usuarios</span>
+      </a>
+      {% endfor %}
+    </div>
+  </div>
+</div>
+{% endblock %}

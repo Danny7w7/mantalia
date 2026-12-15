@@ -1,0 +1,16 @@
+<label class="check"><input type="checkbox" name="inst_on" {% if v.checked("inst_on") %}checked{% endif %}> Se paga en cuotas</label>
+<div class="form-grid" data-show-when="inst_on">
+  <label class="field">Número de cuotas
+    <input type="number" name="inst_count" value="{{ v.get("inst_count") }}" min="2" max="99" step="1" class="{{ errors.cls("inst_count") }}">
+    {{ errors.html("inst_count")|safe }}
+  </label>
+  <label class="field">Primera cuota
+    <input type="date" name="inst_first" value="{{ v.get("inst_first") }}">{{ errors.html("inst_first")|safe }}
+  </label>
+  <label class="field">Frecuencia
+    <select name="inst_period">
+      {% for o in periods %}<option value="{{ o.value }}" {% if v.is("inst_period", o.value.as_str()) %}selected{% endif %}>{{ o.label }}</option>{% endfor %}
+    </select>
+  </label>
+  <p class="hint span-2">Cada cuota cuenta en los informes en la fecha en que vence.</p>
+</div>

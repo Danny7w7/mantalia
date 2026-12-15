@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% block title %}Mi usuario{% endblock %}
+{% block content %}
+<div class="settings-layout">
+  {% include "settings/_side.html" %}
+  <div class="settings-main stack">
+    <div class="page-head"><div><h1>Mi usuario</h1><p class="muted">{{ ctx.user.email }}</p></div></div>
+    <form method="post" action="/settings/account" class="panel form">
+      <h2 class="subhead">Datos personales</h2>
+      <div class="form-grid">
+        <label class="field">Nombre<input name="name" value="{{ v.get("name") }}" required class="{{ errors.cls("name") }}">{{ errors.html("name")|safe }}</label>
+        <label class="field">Correo<input type="email" name="email" value="{{ v.get("email") }}" required class="{{ errors.cls("email") }}">{{ errors.html("email")|safe }}</label>
+        <label class="field">Teléfono<input type="tel" name="phone" value="{{ v.get("phone") }}"></label>
+        <label class="field">Licencia de conducción<input name="license_number" value="{{ v.get("license_number") }}"></label>
+        <label class="field">Categoría<input name="license_category" value="{{ v.get("license_category") }}"></label>
+        <label class="field">Vence<input type="date" name="license_expires_on" value="{{ v.get("license_expires_on") }}">{{ errors.html("license_expires_on")|safe }}</label>
+      </div>
+      <div class="form-actions"><button type="submit" class="btn primary">Guardar</button></div>
+    </form>
+
+    <form method="post" action="/settings/password" class="panel form">
+      <h2 class="subhead">Cambiar contraseña</h2>
+      <div class="form-grid">
+        <label class="field span-2">Contraseña actual<input type="password" name="current" autocomplete="current-password" required class="{{ errors.cls("current") }}">{{ errors.html("current")|safe }}</label>
+        <label class="field">Nueva contraseña<input type="password" name="password" autocomplete="new-password" minlength="8" required class="{{ errors.cls("password") }}">{{ errors.html("password")|safe }}</label>
+        <label class="field">Repite la nueva<input type="password" name="password2" autocomplete="new-password" minlength="8" required class="{{ errors.cls("password2") }}">{{ errors.html("password2")|safe }}</label>
+      </div>
+      <div class="form-actions"><button type="submit" class="btn">Cambiar contraseña</button></div>
+    </form>
+
+    <form method="post" action="/settings/delete-account" class="panel form danger-zone" data-confirm="Esto borra tu usuario para siempre. ¿Continuar?">
+      <h2 class="subhead">Borrar mi usuario</h2>
+      {% if owned.is_empty() %}
+      <p>Se borrará tu usuario. Los registros que hiciste en otras cuentas se conservan.</p>
+      {% else %}
+      <p>Eres dueño de: <strong>{% for o in owned %}{{ o }}{% if !loop.last %}, {% endif %}{% endfor %}</strong>. Esas cuentas se borrarán con todos sus vehículos, registros, usuarios y archivos.</p>
+      {% endif %}
+      <div class="form-grid">
+        <label class="field">Tu contraseña<input type="password" name="password" autocomplete="current-password" required class="{{ errors.cls("delete_password") }}">{{ errors.html("delete_password")|safe }}</label>
+        <label class="check"><input type="checkbox" name="confirm" required> Entiendo que no se puede deshacer</label>
+      </div>
+      <div class="form-actions"><button type="submit" class="btn danger">Borrar mi usuario</button></div>
+    </form>
+  </div>
+</div>
+{% endblock %}

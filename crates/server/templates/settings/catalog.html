@@ -1,0 +1,56 @@
+{% extends "base.html" %}
+{% block title %}{{ title }}{% endblock %}
+{% block content %}
+<div class="settings-layout">
+  {% include "settings/_side.html" %}
+  <div class="settings-main stack">
+    <div class="page-head"><div><h1>{{ title }}</h1><p class="muted">{{ description }}</p></div></div>
+    {% if can_create %}
+    <form method="post" action="/settings/list/{{ slug }}" class="panel inline-form wrap">
+      <label class="field grow">Nuevo: nombre
+        <input name="name" value="{{ v.get("name") }}" required class="{{ errors.cls("name") }}">{{ errors.html("name")|safe }}
+      </label>
+      {% if has_address %}<label class="field grow">Dirección<input name="address" value="{{ v.get("address") }}"></label>{% endif %}
+      {% if is_fuel %}
+      <label class="field">Tipo
+        <select name="fuel_kind">{% for o in fuel_kinds %}<option value="{{ o.value }}" {% if v.is("fuel_kind", o.value.as_str()) %}selected{% endif %}>{{ o.label }}</option>{% endfor %}</select>
+      </label>
+      <label class="check"><input type="checkbox" name="separate_average" {% if v.checked("separate_average") %}checked{% endif %}> Consumo aparte</label>
+      {% endif %}
+      <button type="submit" class="btn primary">Agregar</button>
+    </form>
+    {% endif %}
+    <div class="panel list">
+      {% if rows.is_empty() %}<p class="muted">Todavía no hay elementos.</p>{% endif %}
+      {% for r in rows %}
+      <details class="row-item editable {% if !r.active %}inactive{% endif %}">
+        <summary>
+          <span class="grow"><strong>{{ r.name }}</strong>
+            <small class="muted">{% if is_fuel %}{{ r.fuel_label }}{% if r.separate_average %} · consumo aparte{% endif %}{% endif %}{% if !r.address.is_empty() %}{{ r.address }}{% endif %}</small></span>
+          {% if !r.active %}<span class="badge muted">Inactivo</span>{% endif %}
+          {% if can_edit %}<span class="btn small ghost">Editar</span>{% endif %}
+        </summary>
+        {% if can_edit %}
+        <form method="post" action="/settings/list/{{ slug }}/{{ r.id }}" class="inline-form wrap">
+          <label class="field grow">Nombre<input name="name" value="{{ r.name }}" required></label>
+          {% if has_address %}<label class="field grow">Dirección<input name="address" value="{{ r.address }}"></label>{% endif %}
+          {% if is_fuel %}
+          <label class="field">Tipo
+            <select name="fuel_kind">{% for o in fuel_kinds %}<option value="{{ o.value }}" {% if r.fuel_kind == o.value %}selected{% endif %}>{{ o.label }}</option>{% endfor %}</select>
+          </label>
+          <label class="check"><input type="checkbox" name="separate_average" {% if r.separate_average %}checked{% endif %}> Consumo aparte</label>
+          {% endif %}
+          <label class="check"><input type="checkbox" name="active" {% if r.active %}checked{% endif %}> Activo</label>
+          <button type="submit" class="btn small primary">Guardar</button>
+        </form>
+        {% endif %}
+        {% if can_delete %}
+        <form method="post" action="/settings/list/{{ slug }}/{{ r.id }}/delete" data-confirm="¿Borrar «{{ r.name }}»?"><button class="link-button danger small">Borrar</button></form>
+        {% endif %}
+      </details>
+      {% endfor %}
+    </div>
+    {% if is_fuel %}<p class="hint">«Consumo aparte» sirve para aditivos como AdBlue: su consumo no se mezcla con el del combustible principal.</p>{% endif %}
+  </div>
+</div>
+{% endblock %}

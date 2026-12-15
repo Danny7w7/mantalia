@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% block title %}Archivos y almacenamiento{% endblock %}
+{% block content %}
+<div class="settings-layout">
+  {% include "settings/_side.html" %}
+  <div class="settings-main stack">
+    <div class="page-head"><div><h1>Archivos y almacenamiento</h1><p class="muted">Usas {{ used }} de {{ quota }}.</p></div></div>
+    <section class="panel">
+      <div class="meter" role="meter" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{ used_pct }}" aria-label="Espacio usado"><span style="width: {{ used_pct }}%"></span></div>
+      <table class="table">
+        <thead><tr><th>Tipo de registro</th><th class="num">Archivos</th><th class="num">Tamaño</th></tr></thead>
+        <tbody>{% for u in usage %}<tr><td>{{ u.label }}</td><td class="num">{{ u.files }}</td><td class="num">{{ u.size }}</td></tr>{% endfor %}</tbody>
+      </table>
+    </section>
+    <section class="panel">
+      <h2 class="subhead">Archivos</h2>
+      {% if files.is_empty() %}<p class="muted">No hay archivos.</p>{% else %}
+      <div class="table-wrap">
+      <table class="table">
+        <thead><tr><th>Archivo</th><th>Registro</th><th>Vehículo</th><th>Fecha</th><th class="num">Tamaño</th><th></th></tr></thead>
+        <tbody>
+          {% for f in files %}
+          <tr>
+            <td><a href="/attachments/{{ f.id }}" target="_blank" rel="noopener">{{ f.name }}</a></td>
+            <td><a href="/entries/{{ f.entry_id }}">{{ f.kind }}</a></td>
+            <td>{{ f.vehicle }}</td><td>{{ f.date }}</td><td class="num">{{ f.size }}</td>
+            <td><form method="post" action="/attachments/{{ f.id }}/delete" data-confirm="¿Borrar este archivo?"><button class="link-button danger small">Borrar</button></form></td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      </div>
+      {% endif %}
+    </section>
+  </div>
+</div>
+{% endblock %}

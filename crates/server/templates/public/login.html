@@ -1,0 +1,19 @@
+{% extends "public_base.html" %}
+{% block title %}Entrar{% endblock %}
+{% block content %}
+<section class="auth-card">
+  <h1>Entrar a Mantalia</h1>
+  {% for g in errors.general %}<div class="alert error">{{ g }}</div>{% endfor %}
+  {% if let Some(n) = notice %}<div class="alert">{{ n }}</div>{% endif %}
+  <form method="post" action="/login" class="stack">
+    <label class="field">Correo
+      <input type="email" name="email" value="{{ v.get("email") }}" autocomplete="email" required autofocus>
+    </label>
+    <label class="field">Contraseña
+      <input type="password" name="password" autocomplete="current-password" required>
+    </label>
+    <button type="submit" class="btn primary block">Entrar</button>
+  </form>
+  <p class="muted center"><a href="/forgot-password">Olvidé mi contraseña</a> · <a href="/register">Crear cuenta</a></p>
+</section>
+{% endblock %}

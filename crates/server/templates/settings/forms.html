@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block title %}Formularios de checklist{% endblock %}
+{% block content %}
+<div class="settings-layout">
+  {% include "settings/_side.html" %}
+  <div class="settings-main stack">
+    <div class="page-head"><div><h1>Formularios de checklist</h1><p class="muted">Inspecciones con las preguntas que tú definas.</p></div>
+      {% if can_create %}<a class="btn primary" href="/settings/forms/new">+ Nuevo formulario</a>{% endif %}</div>
+    <div class="panel list">
+      {% if items.is_empty() %}<p class="muted">No hay formularios.</p>{% endif %}
+      {% for f in items %}
+      <a class="row-item link {% if !f.active %}inactive{% endif %}" href="/settings/forms/{{ f.id }}">
+        <span class="grow"><strong>{{ f.title }}</strong>{% if !f.active %} <span class="badge muted">Inactivo</span>{% endif %}
+          <small class="muted">{{ f.questions }} preguntas · usado {{ f.uses }} veces{% if !f.description.is_empty() %} · {{ f.description }}{% endif %}</small></span>
+      </a>
+      {% endfor %}
+    </div>
+  </div>
+</div>
+{% endblock %}

@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% block title %}Recordatorios{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div><h1>Recordatorios</h1><p class="muted">{{ ctx.current_label() }} · avisamos cuando falten {{ ctx.account.reminder_advance_distance }} {% if let Some(c) = ctx.current %}{{ c.unit().label() }}{% else %}km, mi u horas{% endif %} o {{ ctx.account.reminder_advance_days }} días.</p></div>
+  <div class="toolbar">
+    {% if show_done %}<a class="btn ghost" href="/reminders">Ocultar completados</a>{% else %}<a class="btn ghost" href="/reminders?done=1">Ver completados</a>{% endif %}
+    {% if can_create %}<a class="btn primary" href="/reminders/new">+ Nuevo recordatorio</a>{% endif %}
+  </div>
+</div>
+
+{% if reminders.is_empty() %}
+<div class="empty">No hay recordatorios. Crea uno para el cambio de aceite, el seguro o cualquier gasto que se repita.</div>
+{% else %}
+<div class="panel list">
+  {% for r in reminders %}
+  <div class="row-item reminder-row {{ r.status }}">
+    <span class="status-dot {{ r.status }}" aria-hidden="true"></span>
+    <div class="grow">
+      <strong>{{ r.title }}</strong> <span class="badge">{{ r.target }}</span>
+      <small class="muted">{% if !r.vehicle.is_empty() %}{{ r.vehicle }} · {% endif %}Vence: {{ r.due }} · {{ r.repeat }}</small>
+      {% if !r.notes.is_empty() %}<small class="note">{{ r.notes }}</small>{% endif %}
+    </div>
+    <span class="left {{ r.status }}">{{ r.left }}</span>
+    <div class="row-actions">
+      {% if can_edit %}<a class="btn small" href="/reminders/{{ r.id }}/edit">Editar</a>{% endif %}
+      {% if can_delete %}<form method="post" action="/reminders/{{ r.id }}/delete" data-confirm="¿Borrar este recordatorio?"><button class="btn small ghost danger">Borrar</button></form>{% endif %}
+    </div>
+  </div>
+  {% endfor %}
+</div>
+{% endif %}
+
+{% if !suggestions.is_empty() %}
+<section class="panel">
+  <h2 class="subhead">Sugeridos para {{ ctx.current_label() }}</h2>
+  <ul class="suggestions inline">
+    {% for s in suggestions %}<li><a href="{{ s.url }}"><span>+ {{ s.title }}</span><small>{{ s.hint }}</small></a></li>{% endfor %}
+  </ul>
+</section>
+{% endif %}
+{% endblock %}
