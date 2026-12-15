@@ -1,0 +1,113 @@
+import type { ISODate, Weekday } from '@/types/fleet'
+import { account } from '@/lib/account'
+
+const DAY_MS = 86_400_000
+
+const isoInAccountZone = new Intl.DateTimeFormat('en-CA', {
+  timeZone: account.timeZone,
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+})
+
+// Las fechas sin hora se operan en UTC para que ningún cambio de horario las corra.
+const toUtc = (date: ISODate) => new Date(`${date}T00:00:00Z`)
+const fromUtc = (date: Date): ISODate => date.toISOString().slice(0, 10)
+
+export function todayISO(now = new Date()): ISODate {
+  return isoInAccountZone.format(now)
+}
+
+export function addDays(date: ISODate, days: number): ISODate {
+  return fromUtc(new Date(toUtc(date).getTime() + days * DAY_MS))
+}
+
+/** Suma meses sin desbordar: 31 de enero + 1 mes = 28 (o 29) de febrero. */
+export function addMonths(date: ISODate, months: number): ISODate {
+  const base = toUtc(date)
+  const target = new Date(Date.UTC(base.getUTCFullYear(), base.getUTCMonth() + months, 1))
+  const lastDay = new Date(
+    Date.UTC(target.getUTCFullYear(), target.getUTCMonth() + 1, 0),
+  ).getUTCDate()
+  target.setUTCDate(Math.min(base.getUTCDate(), lastDay))
+  return fromUtc(target)
+}
+
+/** Días desde `from` hasta `to`; negativo si `to` es anterior. */
+export function daysBetween(from: ISODate, to: ISODate): number {
+  return Math.round((toUtc(to).getTime() - toUtc(from).getTime()) / DAY_MS)
+}
+
+export function startOfMonth(date: ISODate): ISODate {
+  return `${date.slice(0, 7)}-01`
+}
+
+export function endOfMonth(date: ISODate): ISODate {
+  return addDays(addMonths(startOfMonth(date), 1), -1)
+}
+
+export const weekdayOf = (date: ISODate) => toUtc(date).getUTCDay() as Weekday
+
+/** Los siete días en el orden en que la cuenta empieza la semana. */
+export const WEEKDAYS = Array.from(
+  { length: 7 },
+  (_, i) => ((account.weekStartsOn + i) % 7) as Weekday,
+)
+
+export function isValidISODate(value: string): value is ISODate {
+  return /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(toUtc(value).getTime())
+}
+
+const dayMonthYear = new Intl.DateTimeFormat(account.locale, {
+  day: 'numeric',
+  month: 'short',
+  year: 'numeric',
+  timeZone: 'UTC',
+})
+const monthShort = new Intl.DateTimeFormat(account.locale, { month: 'short', timeZone: 'UTC' })
+const monthLong = new Intl.DateTimeFormat(account.locale, {
+  month: 'long',
+  year: 'numeric',
+  timeZone: 'UTC',
+})
+
+const part = (date: ISODate, type: 'day' | 'month' | 'year') =>
+  (dayMonthYear.formatToParts(toUtc(date)).find((p) => p.type === type)?.value ?? '').replace(
+    '.',
+    '',
+  )
+
+const weekdayShort = new Intl.DateTimeFormat(account.locale, { weekday: 'short', timeZone: 'UTC' })
+const weekdayLong = new Intl.DateTimeFormat(account.locale, { weekday: 'long', timeZone: 'UTC' })
+// El 4 de enero de 1970 fue domingo.
+const sampleDay = (weekday: Weekday) => new Date((3 + weekday) * DAY_MS)
+
+/** lun */
+export const formatWeekdayShort = (weekday: Weekday) =>
+  weekdayShort.format(sampleDay(weekday)).replace('.', '')
+
+/** lunes */
+export const formatWeekdayLong = (weekday: Weekday) => weekdayLong.format(sampleDay(weekday))
+
+/** 15 dic 2026 */
+export const formatDate = (date: ISODate) =>
+  `${part(date, 'day')} ${part(date, 'month')} ${part(date, 'year')}`
+
+/** 15 dic */
+export const formatDayMonth = (date: ISODate) => `${part(date, 'day')} ${part(date, 'month')}`
+
+/** dic */
+export const formatMonthShort = (date: ISODate) => monthShort.format(toUtc(date)).replace('.', '')
+
+/** diciembre de 2026 */
+export const formatMonthLong = (date: ISODate) => monthLong.format(toUtc(date))
+
+/** hoy, mañana, ayer, en 6 días, hace 3 días, en 4 meses */
+export function formatRelativeDays(days: number): string {
+  if (days === 0) return 'hoy'
+  if (days === 1) return 'mañana'
+  if (days === -1) return 'ayer'
+  const distance = Math.abs(days)
+  const amount = distance >= 60 ? `${Math.floor(distance / 30)} meses` : `${distance} días`
+  return days > 0 ? `en ${amount}` : `hace ${amount}`
+}

@@ -1,0 +1,39 @@
+import { account } from '@/lib/account'
+
+const money = new Intl.NumberFormat(account.locale, {
+  style: 'currency',
+  currency: account.currency,
+  minimumFractionDigits: 0,
+  maximumFractionDigits: account.showMoneyDecimals ? 2 : 0,
+})
+const moneyCompact = new Intl.NumberFormat(account.locale, {
+  style: 'currency',
+  currency: account.currency,
+  notation: 'compact',
+  maximumFractionDigits: 1,
+})
+const integer = new Intl.NumberFormat(account.locale, { maximumFractionDigits: 0 })
+
+export const formatMoney = (value: number) => money.format(value)
+export const formatMoneyCompact = (value: number) => moneyCompact.format(value)
+export const formatNumber = (value: number) => integer.format(value)
+export const formatDistance = (value: number) => `${integer.format(value)} ${account.distanceUnit}`
+export const formatPercent = (ratio: number) => `${Math.round(ratio * 100)}%`
+
+export function plural(count: number, one: string, many: string): string {
+  return `${formatNumber(count)} ${count === 1 ? one : many}`
+}
+
+export function initials(name: string): string {
+  const words = name.trim().split(/\s+/)
+  return `${words[0]?.[0] ?? ''}${words[1]?.[0] ?? ''}`.toUpperCase()
+}
+
+/** Sin tildes, espacios ni guiones, para buscar `klm482` y encontrar `KLM-482`. */
+export function normalize(text: string): string {
+  return text
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[\s-]/g, '')
+}

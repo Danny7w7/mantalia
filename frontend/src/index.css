@@ -1,0 +1,86 @@
+@import '@fontsource-variable/inter';
+@import '@fontsource-variable/jetbrains-mono';
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* Telemetry Slate & Electric Lime. Ver SYSTEM_RULES.md, sección 2. */
+:root {
+  color-scheme: dark;
+
+  /* Superficies y fondos */
+  --bg-canvas: #0b0f14;
+  --bg-surface: #131922;
+  --bg-elevated: #1a222e;
+  --border-subtle: #232d3b;
+  --border-focus: #384659;
+
+  /* Marca y acentos */
+  --brand-primary: #c6f432;
+  --brand-primary-hover: #b4e31e;
+  --brand-on-primary: #0b0f14;
+  --brand-secondary: #22d3ee;
+
+  /* Tipografía */
+  --text-primary: #f1f5f9;
+  --text-secondary: #8a99ad;
+  --text-muted: #5c6b7f;
+
+  /* Semánticos de operación */
+  --status-active: #10b981;
+  --status-warning: #f59e0b;
+  --status-danger: #f43f5e;
+  --status-idle: #64748b;
+}
+
+@layer base {
+  * {
+    @apply border-line;
+  }
+
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+
+  body {
+    @apply bg-canvas font-sans text-sm text-ink antialiased;
+  }
+
+  :focus-visible {
+    @apply outline outline-2 outline-offset-2 outline-cyan;
+  }
+
+  /* Recharts le da foco a capas del SVG; el foco útil ya lo tiene el gráfico. */
+  .recharts-layer:focus-visible,
+  .recharts-sector:focus-visible {
+    outline: none;
+  }
+
+  .lucide {
+    stroke-width: 1.75px;
+  }
+
+  ::placeholder {
+    @apply text-ink-muted;
+  }
+}
+
+@layer utilities {
+  .scrollbar-slim {
+    scrollbar-width: thin;
+    scrollbar-color: var(--border-focus) transparent;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

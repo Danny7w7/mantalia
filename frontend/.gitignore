@@ -1,0 +1,5 @@
+node_modules
+dist
+*.tsbuildinfo
+# Datos reales para ver en desarrollo; nunca van al repositorio.
+local

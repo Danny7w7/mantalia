@@ -1,0 +1,207 @@
+/** Fecha sin hora, en formato `AAAA-MM-DD`, en la zona horaria de la cuenta. */
+export type ISODate = string
+
+// ---------------------------------------------------------------------------
+// Vehículos y conductores
+// ---------------------------------------------------------------------------
+
+export type VehicleType = 'car' | 'motorcycle' | 'truck' | 'tractor' | 'machinery' | 'other'
+
+/** Operativa o disponible (sin conductor asignado). */
+export type OperationalStatus = 'active' | 'idle'
+
+export interface Vehicle {
+  id: string
+  plate: string
+  type: VehicleType
+  brand: string
+  model: string
+  year: number | null
+  status: OperationalStatus
+  odometer: number
+  /** Recorrido diario promedio: estima cuándo se cumple un servicio por distancia. */
+  averageDailyKm: number
+  /** Conductor actual. */
+  driverId: string | null
+}
+
+export interface Driver {
+  id: string
+  name: string
+  documentId: string
+  phone: string
+  licenseCategory: string
+  licenseExpiresOn: ISODate | null
+}
+
+// ---------------------------------------------------------------------------
+// Contratos y pagos
+// ---------------------------------------------------------------------------
+
+export type ChargeFrequency = 'daily' | 'weekly' | 'biweekly' | 'monthly'
+
+/** 0 es domingo, como en `Date`. */
+export type Weekday = 0 | 1 | 2 | 3 | 4 | 5 | 6
+
+/** Tarifa que rige desde una fecha hasta que empieza la siguiente. */
+export interface Rate {
+  from: ISODate
+  amount: number
+  /** Días de la semana con otro valor; 0 es un día sin cuota. Solo en cuota diaria. */
+  byWeekday: Partial<Record<Weekday, number>>
+}
+
+/** Otro valor para fechas concretas: manda sobre la tarifa. */
+export interface RateException {
+  id: string
+  from: ISODate
+  to: ISODate
+  /** 0 es un día sin cuota. */
+  amount: number
+  reason: string | null
+}
+
+interface TermsBase {
+  startsOn: ISODate
+  /** Último día que se cobra. `null` mientras el contrato siga abierto. */
+  closedOn: ISODate | null
+  frequency: ChargeFrequency
+  /** De la más antigua a la más reciente; la primera rige desde el inicio. */
+  rates: Rate[]
+  /** Si dos coinciden en un día, manda la última que se agregó. */
+  exceptions: RateException[]
+}
+
+/** Alquiler por día, sin fecha de terminación. */
+export interface DailyRentalTerms extends TermsBase {
+  kind: 'daily_rental'
+  frequency: 'daily'
+}
+
+/** Liberación: al completar las cuotas, el vehículo queda a nombre del conductor. */
+export interface RentToOwnTerms extends TermsBase {
+  kind: 'rent_to_own'
+  totalInstallments: number
+}
+
+/** Arrendamiento por periodos, con o sin fecha de terminación. */
+export interface LeaseTerms extends TermsBase {
+  kind: 'lease'
+  endsOn: ISODate | null
+}
+
+/** Lo que se pacta, sin decir con quién ni sobre qué vehículo. */
+export type ContractTerms = DailyRentalTerms | RentToOwnTerms | LeaseTerms
+export type ContractKind = ContractTerms['kind']
+
+/** Un vehículo tiene como máximo un contrato abierto a la vez. */
+export type Contract = ContractTerms & { id: string; vehicleId: string; driverId: string }
+
+export type PaymentMethod = 'cash' | 'transfer'
+
+export interface PaymentRecord {
+  id: string
+  vehicleId: string
+  /** Contrato que cubre; `null` si se recibió sin ninguno. */
+  contractId: string | null
+  /** `null` si no se registró quién pagó. */
+  driverId: string | null
+  amount: number
+  paidOn: ISODate
+  /** `null` si el registro vino de otra aplicación que no lo guardaba. */
+  method: PaymentMethod | null
+  reference: string | null
+  note?: string
+  odometer?: number
+  /** Garantía: no cubre cuotas hasta que se cierra el contrato. */
+  isDeposit?: boolean
+}
+
+// ---------------------------------------------------------------------------
+// Mantenimiento
+// ---------------------------------------------------------------------------
+
+export type ServiceType =
+  'oil_change' | 'brakes' | 'tires' | 'drivetrain' | 'battery' | 'general_inspection' | 'other'
+
+/** Un servicio del catálogo o, con `name`, el nombre propio que le puso la cuenta. */
+export interface ServiceRef {
+  service: ServiceType
+  name?: string
+}
+
+/** Cada cuánto toca un servicio: por distancia, por tiempo o lo que pase primero. */
+export interface MaintenancePlan extends ServiceRef {
+  id: string
+  vehicleId: string
+  everyKm: number | null
+  everyDays: number | null
+  /** Punto de partida mientras no haya un servicio registrado de este tipo. */
+  baselineKm: number
+  baselineOn: ISODate
+}
+
+export interface MaintenanceLog extends ServiceRef {
+  id: string
+  vehicleId: string
+  performedOn: ISODate
+  odometer: number
+  cost: number
+  workshop: string
+  notes: string | null
+}
+
+// ---------------------------------------------------------------------------
+// Documentos
+// ---------------------------------------------------------------------------
+
+export type DocumentType = 'soat' | 'technical_inspection' | 'insurance' | 'operation_card'
+
+export interface VehicleDocument {
+  id: string
+  vehicleId: string
+  type: DocumentType
+  number: string
+  issuer: string
+  issuedOn: ISODate
+  expiresOn: ISODate
+  cost: number
+  /** El vencimiento se calculó desde la fecha de pago; nadie lo ha confirmado. */
+  estimated?: boolean
+}
+
+// ---------------------------------------------------------------------------
+// Otros gastos
+// ---------------------------------------------------------------------------
+
+/** Un gasto que no es servicio ni documento: GPS, financiación, parqueadero. */
+export interface Expense {
+  id: string
+  vehicleId: string
+  name: string
+  spentOn: ISODate
+  amount: number
+  note: string | null
+}
+
+// ---------------------------------------------------------------------------
+// Conjunto de datos de la cuenta
+// ---------------------------------------------------------------------------
+
+export interface FleetData {
+  vehicles: Vehicle[]
+  drivers: Driver[]
+  contracts: Contract[]
+  payments: PaymentRecord[]
+  /** Servicios propios de la cuenta, además de los del catálogo. */
+  services: ServiceRef[]
+  maintenancePlans: MaintenancePlan[]
+  maintenanceLogs: MaintenanceLog[]
+  documents: VehicleDocument[]
+  expenses: Expense[]
+  /** De dónde salieron los datos, si no son los de la cuenta. */
+  source?: string
+}
+
+/** Tono semántico con el que se pinta un estado. */
+export type StatusTone = 'active' | 'warning' | 'danger' | 'idle'
