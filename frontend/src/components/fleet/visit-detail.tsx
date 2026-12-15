@@ -1,0 +1,87 @@
+import { Pencil } from 'lucide-react'
+import { DetailList, SectionTitle } from '@/components/drawer/detail-list'
+import { CurrencyText } from '@/components/fleet/currency-text'
+import { planRemaining } from '@/components/fleet/unit-cells'
+import { Button } from '@/components/ui/button'
+import { serviceKey, serviceLabel } from '@/lib/catalog'
+import { formatDate } from '@/lib/dates'
+import { findVisit, vehicleName } from '@/lib/fleet'
+import { formatDistance } from '@/lib/format'
+import { useFleet } from '@/store/fleet-store'
+import { useUi } from '@/store/ui-store'
+import type { MaintenanceLog } from '@/types/fleet'
+
+/** Todo lo que se hizo en una visita, con lo que costó cada servicio. */
+export function VisitDetail({ vehicleId, visitId }: { vehicleId: string; visitId: string }) {
+  const { units } = useFleet()
+  const { openDrawer, openModal, closeModal } = useUi()
+  const unit = units.find((u) => u.vehicle.id === vehicleId)
+  const visit = unit && findVisit(unit.logs, visitId)
+  if (!unit || !visit) return null
+
+  /** Cuándo toca de nuevo; solo si nadie lo ha vuelto a hacer desde esta visita. */
+  const next = (log: MaintenanceLog) => {
+    const plan = unit.plans.find((p) => serviceKey(p.plan) === serviceKey(log))
+    const isLatest = plan?.lastOn === visit.performedOn && plan.lastKm === visit.odometer
+    return plan && isLatest && planRemaining(plan)
+  }
+
+  return (
+    <>
+      <div className="space-y-5 p-5">
+        <DetailList
+          items={[
+            ['Vehículo', `${unit.vehicle.plate} · ${vehicleName(unit.vehicle)}`],
+            ['Fecha', formatDate(visit.performedOn)],
+            ['Odómetro', formatDistance(visit.odometer)],
+            ['Taller', visit.workshop || 'Sin registrar'],
+          ]}
+        />
+        <div>
+          <SectionTitle>Servicios</SectionTitle>
+          <ul className="mt-1 divide-y divide-line rounded-xl border border-line">
+            {visit.items.map((log) => {
+              const remaining = next(log)
+              return (
+                <li key={log.id} className="px-4 py-3">
+                  <div className="flex items-baseline justify-between gap-4">
+                    <span className="min-w-0 text-sm text-ink">{serviceLabel(log)}</span>
+                    <CurrencyText value={log.cost} mono className="shrink-0 text-sm text-ink" />
+                  </div>
+                  {log.notes && <p className="mt-0.5 text-xs text-ink-secondary">{log.notes}</p>}
+                  {remaining && (
+                    <p className="mt-0.5 text-xs tabular-nums text-ink-secondary">
+                      Próximo: {remaining}
+                    </p>
+                  )}
+                </li>
+              )
+            })}
+            <li className="flex items-baseline justify-between gap-4 px-4 py-3 text-sm font-semibold text-ink">
+              Total
+              <CurrencyText value={visit.cost} mono className="text-base" />
+            </li>
+          </ul>
+        </div>
+      </div>
+      <div className="sticky bottom-0 flex gap-3 border-t border-line bg-surface px-5 py-4">
+        <Button
+          className="h-11 sm:h-10"
+          onClick={() => {
+            closeModal()
+            openDrawer(vehicleId, 'maintenance')
+          }}
+        >
+          Ver ficha
+        </Button>
+        <Button
+          variant="primary"
+          className="h-11 flex-1 sm:h-10"
+          onClick={() => openModal({ kind: 'visit-edit', vehicleId, visitId })}
+        >
+          <Pencil /> Editar
+        </Button>
+      </div>
+    </>
+  )
+}
