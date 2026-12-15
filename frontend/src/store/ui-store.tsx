@@ -1,0 +1,64 @@
+import { createContext, use, useMemo, useState, type ReactNode } from 'react'
+import type { DocumentType, ISODate } from '@/types/fleet'
+
+export type DrawerTab = 'finance' | 'maintenance' | 'documents'
+
+export type ModalState =
+  /** Sin `contractId`, el pago va al contrato abierto. */
+  | { kind: 'payment'; vehicleId?: string; contractId?: string }
+  /** `service` es la clave que da `serviceKey`. */
+  | { kind: 'maintenance'; vehicleId?: string; service?: string }
+  /** Detalle de una visita de `serviceVisits`. */
+  | { kind: 'visit'; vehicleId: string; visitId: string }
+  | { kind: 'visit-edit'; vehicleId: string; visitId: string }
+  /** Con `planId` se edita uno que ya existe. */
+  | { kind: 'plan'; vehicleId?: string; planId?: string }
+  | { kind: 'document'; vehicleId?: string; documentType?: DocumentType }
+  | { kind: 'vehicle' }
+  | { kind: 'driver'; driverId?: string }
+  | { kind: 'contract'; vehicleId?: string }
+  | { kind: 'contract-close'; vehicleId: string }
+  | { kind: 'rate'; vehicleId: string }
+  | { kind: 'day-rate'; vehicleId?: string; date?: ISODate }
+
+interface UiStore {
+  /** Texto del buscador global: filtra la vista actual por placa o conductor. */
+  query: string
+  setQuery: (query: string) => void
+  drawer: { vehicleId: string; tab: DrawerTab } | null
+  openDrawer: (vehicleId: string, tab?: DrawerTab) => void
+  closeDrawer: () => void
+  modal: ModalState | null
+  openModal: (modal: ModalState) => void
+  closeModal: () => void
+}
+
+const UiContext = createContext<UiStore | null>(null)
+
+export function UiProvider({ children }: { children: ReactNode }) {
+  const [query, setQuery] = useState('')
+  const [drawer, setDrawer] = useState<UiStore['drawer']>(null)
+  const [modal, setModal] = useState<ModalState | null>(null)
+
+  const value = useMemo<UiStore>(
+    () => ({
+      query,
+      setQuery,
+      drawer,
+      openDrawer: (vehicleId, tab = 'finance') => setDrawer({ vehicleId, tab }),
+      closeDrawer: () => setDrawer(null),
+      modal,
+      openModal: setModal,
+      closeModal: () => setModal(null),
+    }),
+    [query, drawer, modal],
+  )
+
+  return <UiContext value={value}>{children}</UiContext>
+}
+
+export function useUi(): UiStore {
+  const store = use(UiContext)
+  if (!store) throw new Error('useUi debe usarse dentro de <UiProvider>')
+  return store
+}

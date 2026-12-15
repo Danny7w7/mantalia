@@ -1,0 +1,216 @@
+import type {
+  Contract,
+  Driver,
+  FleetData,
+  ISODate,
+  MaintenanceLog,
+  MaintenancePlan,
+  PaymentRecord,
+  ServiceRef,
+  Vehicle,
+  VehicleDocument,
+} from '@/types/fleet'
+
+export type FleetAction =
+  | { type: 'loaded'; data: FleetData }
+  | { type: 'payment/added'; payment: PaymentRecord }
+  /** Con `previousOdometer`, deshace también la lectura que trajo el pago. */
+  | { type: 'payment/removed'; paymentId: string; previousOdometer?: number }
+  | { type: 'maintenance/added'; log: MaintenanceLog }
+  | { type: 'service/added'; service: ServiceRef }
+  /** Programa un servicio o reemplaza su intervalo. */
+  | { type: 'plan/saved'; plan: MaintenancePlan }
+  | { type: 'plan/removed'; planId: string }
+  /**
+   * Cambia los registros de una visita por los corregidos. Con `previousOdometer`,
+   * deshace también la lectura del vehículo.
+   */
+  | {
+      type: 'visit/updated'
+      replaced: MaintenanceLog[]
+      logs: MaintenanceLog[]
+      previousOdometer?: number
+    }
+  | { type: 'document/added'; document: VehicleDocument }
+  | { type: 'vehicle/added'; vehicle: Vehicle; plans: MaintenancePlan[] }
+  /** Crea el conductor o reemplaza sus datos. */
+  | { type: 'driver/saved'; driver: Driver }
+  | { type: 'contract/started'; contract: Contract; deposit: PaymentRecord | null }
+  | { type: 'contract/closed'; contractId: string; on: ISODate }
+  /** Cambios de tarifa, en uno o en varios contratos a la vez. */
+  | { type: 'contracts/updated'; contracts: Contract[] }
+
+export const emptyFleet: FleetData = {
+  vehicles: [],
+  drivers: [],
+  contracts: [],
+  payments: [],
+  services: [],
+  maintenancePlans: [],
+  maintenanceLogs: [],
+  documents: [],
+  expenses: [],
+}
+
+export function fleetReducer(data: FleetData, action: FleetAction): FleetData {
+  switch (action.type) {
+    case 'loaded':
+      return action.data
+
+    case 'payment/added':
+      return {
+        ...data,
+        payments: [...data.payments, action.payment],
+        vehicles: updateVehicle(data.vehicles, action.payment.vehicleId, (v) => ({
+          ...v,
+          odometer: Math.max(v.odometer, action.payment.odometer ?? 0),
+        })),
+      }
+
+    case 'payment/removed': {
+      const removed = data.payments.find((p) => p.id === action.paymentId)
+      if (!removed) return data
+      const { previousOdometer } = action
+      return {
+        ...data,
+        payments: data.payments.filter((p) => p.id !== removed.id),
+        // Si otra lectura posterior ya lo movió, se respeta.
+        vehicles: updateVehicle(data.vehicles, removed.vehicleId, (v) =>
+          previousOdometer !== undefined && v.odometer === removed.odometer
+            ? { ...v, odometer: previousOdometer }
+            : v,
+        ),
+      }
+    }
+
+    case 'maintenance/added': {
+      const { log } = action
+      return {
+        ...data,
+        maintenanceLogs: [...data.maintenanceLogs, log],
+        vehicles: updateVehicle(data.vehicles, log.vehicleId, (vehicle) => ({
+          ...vehicle,
+          odometer: Math.max(vehicle.odometer, log.odometer),
+        })),
+      }
+    }
+
+    case 'visit/updated': {
+      const { replaced, logs, previousOdometer } = action
+      const [old] = replaced
+      const [corrected] = logs
+      if (!old || !corrected) return data
+      const ids = new Set(replaced.map((l) => l.id))
+      const at = data.maintenanceLogs.findIndex((l) => ids.has(l.id))
+      if (at < 0) return data
+      const others = data.maintenanceLogs.filter((l) => !ids.has(l.id))
+      const next = { ...data, maintenanceLogs: others.toSpliced(at, 0, ...logs) }
+      return {
+        ...next,
+        vehicles: updateVehicle(data.vehicles, old.vehicleId, (v) => ({
+          ...v,
+          odometer:
+            // Si el vehículo marcaba lo de esta visita, la corrección también puede bajarlo.
+            v.odometer === old.odometer
+              ? (previousOdometer ?? highestReading(next, v.id))
+              : Math.max(v.odometer, corrected.odometer),
+        })),
+      }
+    }
+
+    case 'service/added':
+      return { ...data, services: [...data.services, action.service] }
+
+    case 'plan/saved': {
+      const { plan } = action
+      const known = data.maintenancePlans.some((p) => p.id === plan.id)
+      return {
+        ...data,
+        maintenancePlans: known
+          ? data.maintenancePlans.map((p) => (p.id === plan.id ? plan : p))
+          : [...data.maintenancePlans, plan],
+      }
+    }
+
+    case 'plan/removed':
+      return {
+        ...data,
+        maintenancePlans: data.maintenancePlans.filter((p) => p.id !== action.planId),
+      }
+
+    case 'document/added':
+      return { ...data, documents: [...data.documents, action.document] }
+
+    case 'vehicle/added':
+      return {
+        ...data,
+        vehicles: [...data.vehicles, action.vehicle],
+        maintenancePlans: [...data.maintenancePlans, ...action.plans],
+      }
+
+    case 'driver/saved': {
+      const known = data.drivers.some((d) => d.id === action.driver.id)
+      return {
+        ...data,
+        drivers: known
+          ? data.drivers.map((d) => (d.id === action.driver.id ? action.driver : d))
+          : [...data.drivers, action.driver],
+      }
+    }
+
+    case 'contract/started': {
+      const { contract, deposit } = action
+      return {
+        ...data,
+        contracts: [...data.contracts, contract],
+        payments: deposit ? [...data.payments, deposit] : data.payments,
+        vehicles: updateVehicle(data.vehicles, contract.vehicleId, (v) => ({
+          ...v,
+          driverId: contract.driverId,
+          status: 'active',
+        })),
+      }
+    }
+
+    case 'contract/closed': {
+      const contract = data.contracts.find((c) => c.id === action.contractId)
+      if (!contract) return data
+      return {
+        ...data,
+        contracts: data.contracts.map((c) =>
+          c.id === contract.id ? { ...c, closedOn: action.on } : c,
+        ),
+        vehicles: updateVehicle(data.vehicles, contract.vehicleId, (v) => ({
+          ...v,
+          driverId: null,
+          status: 'idle',
+        })),
+      }
+    }
+
+    case 'contracts/updated': {
+      const changed = new Map(action.contracts.map((c) => [c.id, c]))
+      return { ...data, contracts: data.contracts.map((c) => changed.get(c.id) ?? c) }
+    }
+  }
+}
+
+/** La lectura más alta que consta en los registros del vehículo. */
+function highestReading(data: FleetData, vehicleId: string): number {
+  const own = <T extends { vehicleId: string }>(rows: T[]) =>
+    rows.filter((row) => row.vehicleId === vehicleId)
+  return Math.max(
+    0,
+    ...own(data.maintenanceLogs).map((l) => l.odometer),
+    ...own(data.payments).map((p) => p.odometer ?? 0),
+    ...own(data.maintenancePlans).map((p) => p.baselineKm),
+  )
+}
+
+function updateVehicle(
+  vehicles: Vehicle[],
+  id: string,
+  change: (vehicle: Vehicle) => Vehicle,
+): Vehicle[] {
+  return vehicles.map((v) => (v.id === id ? change(v) : v))
+}
