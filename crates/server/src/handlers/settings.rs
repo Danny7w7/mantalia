@@ -1079,6 +1079,7 @@ struct AuditDb {
 
 fn audit_detail(fmt: &crate::fmt::Fmt, table: &str, data: &serde_json::Value) -> String {
     let s = |k: &str| data.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let date = |k: &str| crate::forms::parse_date(&s(k)).map(|d| fmt.date(&d)).unwrap_or_default();
     match table {
         "vehicles" => {
             let n = s("name");
@@ -1091,6 +1092,8 @@ fn audit_detail(fmt: &crate::fmt::Fmt, table: &str, data: &serde_json::Value) ->
                 Err(_) => kind.to_string(),
             }
         }
+        "contracts" => format!("Desde el {}", date("starts_on")),
+        "vehicle_documents" => format!("Vence el {}", date("expires_on")),
         "checklist_forms" => s("title"),
         "attachments" => s("file_name"),
         _ => s("name"),
@@ -1116,6 +1119,8 @@ pub async fn audit_page(State(state): State<AppState>, ctx: Ctx) -> AppResult<Re
                 "vehicles" => "Vehículo",
                 "entries" => "Registro",
                 "reminders" => "Recordatorio",
+                "contracts" => "Contrato",
+                "vehicle_documents" => "Documento",
                 "members" => "Usuario",
                 "profiles" => "Perfil",
                 "catalog_items" => "Elemento de lista",

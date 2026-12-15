@@ -6,6 +6,7 @@
   {% for g in errors.general %}<div class="alert error">{{ g }}</div>{% endfor %}
   {% if let Some(n) = notice %}<div class="alert">{{ n }}</div>{% endif %}
   <form method="post" action="/login" class="stack">
+    {% if v.has("next") %}<input type="hidden" name="next" value="{{ v.get("next") }}">{% endif %}
     <label class="field">Correo
       <input type="email" name="email" value="{{ v.get("email") }}" autocomplete="email" required autofocus>
     </label>

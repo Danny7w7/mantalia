@@ -30,6 +30,8 @@
     {% endif %}
 
     <nav class="nav" aria-label="Principal">
+      <a href="/panel/">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h7v9H4zM13 4h7v5h-7zM13 11h7v9h-7zM4 15h7v5H4z"/></svg>Panel de operación</a>
       <a href="/history" {% if nav == "history" %}class="active" aria-current="page"{% endif %}>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10"/></svg>Histórico</a>
       {% if ctx.can_str("report", "view") %}

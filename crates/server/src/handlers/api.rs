@@ -1,0 +1,1134 @@
+//! API JSON del panel de operación (`frontend/`).
+//!
+//! El panel carga todo con `GET /api/fleet` y envía cada cambio a
+//! `POST /api/fleet/actions`. Lo que el usuario guarda de una vez llega como una
+//! lista de acciones y se aplica en una sola transacción: todo o nada.
+
+use std::collections::{HashMap, HashSet};
+
+use axum::extract::rejection::JsonRejection;
+use axum::extract::State;
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use axum::Json;
+use chrono::{DateTime, Datelike, NaiveDate, NaiveTime, Utc};
+use mantalia_core::installments::{self, Period};
+use mantalia_core::odometer;
+use mantalia_core::permissions::{Action as Can, Module, VehicleScope};
+use mantalia_core::reminders::{self, RepeatUnit};
+use mantalia_core::units::DistanceUnit;
+use rust_decimal::prelude::*;
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+use super::entries::{odometer_message, remove_files};
+use super::members::require_manageable;
+use crate::auth::Ctx;
+use crate::db::Tx;
+use crate::error::{sentence, AppError, AppResult};
+use crate::models::catalog::{self, CatalogKind, NewItem};
+use crate::models::fleet::{
+    self, Contract, ContractKind, Document, Driver, FleetData, Frequency, MaintenanceLog, MaintenancePlan, Payment,
+    Rate, RateException, Scope, ServiceRef, ServiceType, Vehicle,
+};
+use crate::models::vehicle::VEHICLE_TYPES;
+use crate::models::{account, attachment, entry, member, opt, reminder, vehicle};
+use crate::AppState;
+
+// ---------------------------------------------------------------------------
+// Errores
+// ---------------------------------------------------------------------------
+
+/// Como `AppError`, pero responde en JSON. `goto` dice a qué página ir cuando el
+/// panel no puede seguir solo: iniciar sesión o crear la cuenta.
+pub struct ApiError(AppError);
+
+impl<E: Into<AppError>> From<E> for ApiError {
+    fn from(e: E) -> Self {
+        Self(e.into())
+    }
+}
+
+#[derive(Serialize)]
+struct ErrorBody {
+    error: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    goto: Option<&'static str>,
+}
+
+impl IntoResponse for ApiError {
+    fn into_response(self) -> Response {
+        let (status, goto) = match &self.0 {
+            AppError::Unauthorized => (StatusCode::UNAUTHORIZED, Some("/login?next=/panel/")),
+            AppError::NoAccount => (StatusCode::CONFLICT, Some("/accounts/new")),
+            AppError::Forbidden => (StatusCode::FORBIDDEN, None),
+            AppError::NotFound => (StatusCode::NOT_FOUND, None),
+            AppError::BadRequest(_) => (StatusCode::BAD_REQUEST, None),
+            AppError::Internal(_) => (StatusCode::INTERNAL_SERVER_ERROR, None),
+        };
+        let error = match &self.0 {
+            AppError::Internal(e) => {
+                tracing::error!(error = ?e, "error interno");
+                "Ocurrió un error inesperado. Inténtalo de nuevo.".into()
+            }
+            other => sentence(&other.to_string()),
+        };
+        (status, Json(ErrorBody { error, goto })).into_response()
+    }
+}
+
+pub async fn not_found() -> ApiError {
+    ApiError(AppError::NotFound)
+}
+
+fn bad<T>(message: impl Into<String>) -> AppResult<T> {
+    Err(AppError::BadRequest(message.into()))
+}
+
+// ---------------------------------------------------------------------------
+// Carga
+// ---------------------------------------------------------------------------
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Account {
+    name: String,
+    locale: String,
+    currency: String,
+    show_money_decimals: bool,
+    time_zone: String,
+    distance_unit: &'static str,
+}
+
+pub async fn show_account(State(state): State<AppState>, ctx: Result<Ctx, AppError>) -> Result<Json<Account>, ApiError> {
+    let ctx = ctx?;
+    let mut tx = ctx.tx(&state.db).await?;
+    let unit = distance_unit(&mut tx, &ctx).await?;
+    tx.commit().await?;
+    Ok(Json(Account {
+        name: ctx.account.name.clone(),
+        locale: format!("es-{}", ctx.account.country_code.trim()),
+        currency: ctx.account.currency_code.trim().to_string(),
+        show_money_decimals: ctx.account.show_money_decimals,
+        time_zone: ctx.fmt.tz.name().to_string(),
+        distance_unit: unit.as_str(),
+    }))
+}
+
+/// El panel muestra una sola unidad: la que más usan los vehículos o, si no hay, la del país.
+async fn distance_unit(tx: &mut Tx, ctx: &Ctx) -> AppResult<DistanceUnit> {
+    let mut count: HashMap<&str, usize> = HashMap::new();
+    for v in ctx.active_vehicles() {
+        *count.entry(v.distance_unit.as_str()).or_default() += 1;
+    }
+    if let Some(unit) = count.into_iter().max_by_key(|(_, n)| *n).and_then(|(u, _)| DistanceUnit::parse(u)) {
+        return Ok(unit);
+    }
+    let country = account::country(tx, &ctx.account.country_code).await?;
+    Ok(country.and_then(|c| DistanceUnit::parse(&c.distance_unit)).unwrap_or(DistanceUnit::Km))
+}
+
+pub async fn load(State(state): State<AppState>, ctx: Result<Ctx, AppError>) -> Result<Json<FleetData>, ApiError> {
+    let ctx = ctx?;
+    let mut tx = ctx.tx(&state.db).await?;
+    let data = fleet_data(&mut tx, &ctx).await?;
+    tx.commit().await?;
+    Ok(Json(data))
+}
+
+/// Solo los vehículos activos y lo que el perfil deja ver; lo demás llega vacío.
+async fn fleet_data(tx: &mut Tx, ctx: &Ctx) -> AppResult<FleetData> {
+    let ids: Vec<Uuid> = ctx.active_vehicles().iter().map(|v| v.id).collect();
+    let scope = Scope { account_id: ctx.account.id, vehicles: &ids, own: ctx.own_scope(), timezone: ctx.fmt.tz.name() };
+    let sees = |m| ctx.can(m, Can::View);
+    let mut data = FleetData { services: fleet::services(tx).await?, ..Default::default() };
+    if sees(Module::Income) {
+        data.contracts = fleet::contracts(tx, &scope).await?;
+        data.payments = fleet::payments(tx, &scope).await?;
+    }
+    if sees(Module::Service) {
+        data.maintenance_logs = fleet::maintenance_logs(tx, &scope).await?;
+    }
+    if sees(Module::Reminder) {
+        data.maintenance_plans = fleet::maintenance_plans(tx, &scope).await?;
+    }
+    if sees(Module::Expense) {
+        data.documents = fleet::documents(tx, &scope).await?;
+        data.expenses = fleet::expenses(tx, &scope, sees(Module::Refuel)).await?;
+    }
+
+    data.drivers = fleet::drivers(tx, &scope).await?;
+    if !sees(Module::Members) {
+        // Sin permiso para ver usuarios, de los demás solo se sabe el nombre.
+        data.drivers.retain(|d| d.id == ctx.member.id || data.contracts.iter().any(|c| c.driver_id == d.id));
+        for d in data.drivers.iter_mut().filter(|d| d.id != ctx.member.id) {
+            *d = Driver {
+                id: d.id,
+                name: std::mem::take(&mut d.name),
+                document_id: String::new(),
+                phone: String::new(),
+                license_category: String::new(),
+                license_expires_on: None,
+            };
+        }
+    }
+
+    let open: HashMap<Uuid, Uuid> =
+        data.contracts.iter().filter(|c| c.closed_on.is_none()).map(|c| (c.vehicle_id, c.driver_id)).collect();
+    let mut readings: HashMap<Uuid, Vec<(DateTime<Utc>, f64)>> = HashMap::new();
+    for (id, at, odo) in entry::odometer_points(tx, &ids).await? {
+        readings.entry(id).or_default().push((at, odo.to_f64().unwrap_or(0.0)));
+    }
+    data.vehicles = vehicle::rows(tx, &ids)
+        .await?
+        .into_iter()
+        .map(|v| {
+            let own = readings.get(&v.id).map(Vec::as_slice).unwrap_or_default();
+            let driver_id = open.get(&v.id).copied();
+            Vehicle {
+                id: v.id,
+                plate: v.plate.or(v.name).unwrap_or_else(|| format!("{} {}", v.brand, v.model)),
+                vehicle_type: v.vehicle_type,
+                brand: v.brand,
+                model: v.model,
+                year: v.year,
+                status: if driver_id.is_some() { "active" } else { "idle" }.into(),
+                odometer: own.iter().map(|(_, o)| *o).fold(0.0, f64::max),
+                average_daily_km: fleet::average_daily(own),
+                driver_id,
+            }
+        })
+        .collect();
+    Ok(data)
+}
+
+// ---------------------------------------------------------------------------
+// Cambios
+// ---------------------------------------------------------------------------
+
+/// Las mismas acciones de `frontend/src/store/fleet-reducer.ts`.
+#[derive(Debug, Deserialize)]
+#[serde(tag = "type", rename_all_fields = "camelCase")]
+pub enum Action {
+    #[serde(rename = "payment/added")]
+    PaymentAdded { payment: Payment },
+    #[serde(rename = "payment/removed")]
+    PaymentRemoved { payment_id: Uuid },
+    #[serde(rename = "maintenance/added")]
+    MaintenanceAdded { log: MaintenanceLog },
+    #[serde(rename = "visit/updated")]
+    VisitUpdated { replaced: Vec<MaintenanceLog>, logs: Vec<MaintenanceLog> },
+    #[serde(rename = "service/added")]
+    ServiceAdded { service: ServiceRef },
+    #[serde(rename = "plan/saved")]
+    PlanSaved { plan: MaintenancePlan },
+    #[serde(rename = "plan/removed")]
+    PlanRemoved { plan_id: Uuid },
+    #[serde(rename = "document/added")]
+    DocumentAdded { document: Document },
+    #[serde(rename = "vehicle/added")]
+    VehicleAdded { vehicle: Vehicle, plans: Vec<MaintenancePlan> },
+    #[serde(rename = "driver/saved")]
+    DriverSaved { driver: Driver },
+    #[serde(rename = "contract/started")]
+    ContractStarted { contract: Contract, deposit: Option<Payment> },
+    #[serde(rename = "contract/closed")]
+    ContractClosed { contract_id: Uuid, on: NaiveDate },
+    #[serde(rename = "contracts/updated")]
+    ContractsUpdated { contracts: Vec<Contract> },
+}
+
+pub async fn apply(
+    State(state): State<AppState>,
+    ctx: Result<Ctx, AppError>,
+    body: Result<Json<Vec<Action>>, JsonRejection>,
+) -> Result<StatusCode, ApiError> {
+    let ctx = ctx?;
+    let Json(actions) = body.map_err(|e| {
+        tracing::warn!(error = %e.body_text(), "el panel envió datos que no se entienden");
+        AppError::BadRequest("los datos no tienen el formato esperado. Recarga la página".into())
+    })?;
+    let tx = ctx.tx(&state.db).await?;
+    let vehicles = ctx.active_vehicles().iter().map(|v| v.id).collect();
+    let mut change = Change { ctx: &ctx, tx, vehicles, files: vec![] };
+    // Los servicios que llegan juntos y son de la misma visita van en un solo registro.
+    let mut visit: Vec<MaintenanceLog> = vec![];
+    for action in actions {
+        match action {
+            Action::MaintenanceAdded { log } => {
+                if visit.first().is_some_and(|first| !first.same_visit(&log)) {
+                    change.visit_added(&std::mem::take(&mut visit)).await.map_err(repeated)?;
+                }
+                visit.push(log);
+            }
+            other => {
+                change.visit_added(&std::mem::take(&mut visit)).await.map_err(repeated)?;
+                change.run(other).await.map_err(repeated)?;
+            }
+        }
+    }
+    change.visit_added(&visit).await.map_err(repeated)?;
+    let Change { tx, files, .. } = change;
+    tx.commit().await?;
+    remove_files(&state, &files).await;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Dos envíos iguales, o dos personas asignando el mismo vehículo a la vez.
+fn repeated(e: AppError) -> AppError {
+    if let AppError::Internal(inner) = &e {
+        let code = inner.downcast_ref::<sqlx::Error>().and_then(|e| e.as_database_error()).and_then(|d| d.code());
+        if code.as_deref() == Some("23505") {
+            return AppError::BadRequest("esto ya se había registrado".into());
+        }
+    }
+    e
+}
+
+/// Una petición en curso: quién la hace, su transacción y los vehículos que puede tocar.
+struct Change<'a> {
+    ctx: &'a Ctx,
+    tx: Tx,
+    vehicles: HashSet<Uuid>,
+    /// Adjuntos de registros borrados, para quitarlos del disco al confirmar.
+    files: Vec<String>,
+}
+
+/// Un registro nuevo del histórico; lo que no aplica queda en `Default`.
+#[derive(Default)]
+struct NewEntry {
+    id: Uuid,
+    vehicle_id: Uuid,
+    kind: &'static str,
+    occurred_at: DateTime<Utc>,
+    odometer: Option<Decimal>,
+    amount: Decimal,
+    member_id: Option<Uuid>,
+    place_id: Option<Uuid>,
+    payment_method_id: Option<Uuid>,
+    income_type_id: Option<Uuid>,
+    notes: Option<String>,
+    contract_id: Option<Uuid>,
+    is_deposit: bool,
+    reference: Option<String>,
+}
+
+impl Change<'_> {
+    async fn run(&mut self, action: Action) -> AppResult<()> {
+        match action {
+            Action::PaymentAdded { payment } => self.payment_added(payment).await,
+            Action::PaymentRemoved { payment_id } => self.payment_removed(payment_id).await,
+            Action::MaintenanceAdded { log } => self.visit_added(&[log]).await,
+            Action::VisitUpdated { replaced, logs } => self.visit_updated(&replaced, &logs).await,
+            Action::ServiceAdded { service } => self.service_item(&service).await.map(drop),
+            Action::PlanSaved { plan } => self.plan_saved(plan).await,
+            Action::PlanRemoved { plan_id } => self.plan_removed(plan_id).await,
+            Action::DocumentAdded { document } => self.document_added(document).await,
+            Action::VehicleAdded { vehicle, plans } => self.vehicle_added(vehicle, plans).await,
+            Action::DriverSaved { driver } => self.driver_saved(driver).await,
+            Action::ContractStarted { contract, deposit } => self.contract_started(contract, deposit).await,
+            Action::ContractClosed { contract_id, on } => self.contract_closed(contract_id, on).await,
+            Action::ContractsUpdated { contracts } => self.contracts_updated(contracts).await,
+        }
+    }
+
+    // --- Comprobaciones -----------------------------------------------------
+
+    fn vehicle(&self, id: Uuid) -> AppResult<()> {
+        if self.vehicles.contains(&id) {
+            Ok(())
+        } else {
+            Err(AppError::NotFound)
+        }
+    }
+
+    /// Los contratos son de toda la flota: quien solo ve lo suyo no los cambia.
+    fn manages_contracts(&self, action: Can) -> AppResult<()> {
+        self.ctx.require(Module::Income, action)?;
+        if self.ctx.own_scope().is_some() {
+            Err(AppError::Forbidden)
+        } else {
+            Ok(())
+        }
+    }
+
+    fn not_future(&self, date: NaiveDate) -> AppResult<()> {
+        valid_date(date)?;
+        if date > self.ctx.fmt.today() {
+            return bad("la fecha no puede ser futura");
+        }
+        Ok(())
+    }
+
+    fn noon(&self, date: NaiveDate) -> DateTime<Utc> {
+        self.ctx.fmt.to_utc(date.and_time(NaiveTime::from_hms_opt(12, 0, 0).unwrap_or_default()))
+    }
+
+    /// El panel solo pide la fecha: hoy toma la hora actual y otro día, el mediodía.
+    fn moment(&self, date: NaiveDate) -> DateTime<Utc> {
+        if date == self.ctx.fmt.today() {
+            Utc::now()
+        } else {
+            self.noon(date)
+        }
+    }
+
+    /// Como el panel no pide la hora, las lecturas del mismo día no se comparan.
+    async fn check_odometer(&mut self, vehicle_id: Uuid, date: NaiveDate, value: f64, editing: &[Uuid]) -> AppResult<()> {
+        let fmt = &self.ctx.fmt;
+        let at = self.noon(date).naive_utc();
+        let readings: Vec<_> = entry::readings(&mut self.tx, vehicle_id, None)
+            .await?
+            .into_iter()
+            .filter(|r| !editing.contains(&r.entry_id) && fmt.local_date(&r.at.and_utc()) != date)
+            .collect();
+        match odometer::validate(&readings, at, value) {
+            Ok(()) => Ok(()),
+            Err(e) => {
+                let unit = self.ctx.vehicle(vehicle_id).map(|v| v.unit()).unwrap_or(DistanceUnit::Km);
+                bad(format!("odómetro: {}", odometer_message(fmt, unit, &e)))
+            }
+        }
+    }
+
+    /// La llave foránea no distingue cuentas, así que se comprueba aquí.
+    async fn check_member(&mut self, id: Uuid) -> AppResult<()> {
+        member::get(&mut self.tx, self.ctx.account.id, id).await?;
+        Ok(())
+    }
+
+    // --- Listas de la cuenta ------------------------------------------------
+
+    async fn find_item(&mut self, kind: CatalogKind, key: Option<&str>, name: &str) -> AppResult<Option<Uuid>> {
+        Ok(sqlx::query_scalar(
+            "SELECT id FROM catalog_items WHERE kind = $1 AND (system_key = $2 OR lower(name) = lower($3))
+             ORDER BY system_key = $2 DESC NULLS LAST LIMIT 1",
+        )
+        .bind(kind.as_str())
+        .bind(key)
+        .bind(name)
+        .fetch_optional(&mut *self.tx)
+        .await?)
+    }
+
+    /// Un elemento que el panel da por hecho: si la cuenta no lo tiene, se crea.
+    async fn keyed_item(&mut self, kind: CatalogKind, (key, name): (&str, &str)) -> AppResult<Uuid> {
+        if let Some(id) = self.find_item(kind, Some(key), name).await? {
+            return Ok(id);
+        }
+        let item = NewItem { kind, name, address: None, fuel_kind: None, separate_average: false, system_key: Some(key) };
+        Ok(catalog::insert(&mut self.tx, self.ctx.account.id, item).await?)
+    }
+
+    /// Un elemento que escribió el usuario: crearlo requiere permiso.
+    async fn named_item(&mut self, kind: CatalogKind, name: &str) -> AppResult<Uuid> {
+        if let Some(id) = self.find_item(kind, None, name).await? {
+            return Ok(id);
+        }
+        self.ctx.require(kind.module(), Can::Create)?;
+        Ok(catalog::find_or_create(&mut self.tx, self.ctx.account.id, kind, name).await?)
+    }
+
+    async fn service_item(&mut self, service: &ServiceRef) -> AppResult<Uuid> {
+        let kind = CatalogKind::ServiceType;
+        match service.keyed() {
+            Some(ServiceType::Other) => self.named_item(kind, ServiceType::Other.label()).await,
+            Some(known) => self.keyed_item(kind, (known.key(), known.label())).await,
+            None => {
+                let name = required(service.name.as_deref().unwrap_or_default(), 120, "el nombre del servicio")?;
+                self.named_item(kind, &name).await
+            }
+        }
+    }
+
+    // --- Registros ----------------------------------------------------------
+
+    async fn insert_entry(&mut self, e: NewEntry) -> AppResult<()> {
+        sqlx::query(
+            "INSERT INTO entries (id, account_id, vehicle_id, kind, occurred_at, odometer, amount, member_id, place_id,
+                payment_method_id, income_type_id, notes, contract_id, is_deposit, reference, created_by)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)",
+        )
+        .bind(e.id)
+        .bind(self.ctx.account.id)
+        .bind(e.vehicle_id)
+        .bind(e.kind)
+        .bind(e.occurred_at)
+        .bind(e.odometer)
+        .bind(e.amount)
+        .bind(e.member_id)
+        .bind(e.place_id)
+        .bind(e.payment_method_id)
+        .bind(e.income_type_id)
+        .bind(e.notes)
+        .bind(e.contract_id)
+        .bind(e.is_deposit)
+        .bind(e.reference)
+        .bind(self.ctx.member.id)
+        .execute(&mut *self.tx)
+        .await?;
+        Ok(())
+    }
+
+    async fn insert_item(
+        &mut self,
+        id: Uuid,
+        entry_id: Uuid,
+        type_id: Uuid,
+        amount: Decimal,
+        position: usize,
+        notes: Option<String>,
+    ) -> AppResult<()> {
+        sqlx::query(
+            "INSERT INTO entry_items (id, account_id, entry_id, type_id, amount, position, notes)
+             VALUES ($1, $2, $3, $4, $5, $6, $7)",
+        )
+        .bind(id)
+        .bind(self.ctx.account.id)
+        .bind(entry_id)
+        .bind(type_id)
+        .bind(amount)
+        .bind(position as i32)
+        .bind(notes)
+        .execute(&mut *self.tx)
+        .await?;
+        Ok(())
+    }
+
+    // --- Pagos --------------------------------------------------------------
+
+    async fn payment_added(&mut self, p: Payment) -> AppResult<()> {
+        self.ctx.require(Module::Income, Can::Create)?;
+        self.vehicle(p.vehicle_id)?;
+        self.not_future(p.paid_on)?;
+        let amount = money(p.amount)?;
+        if amount.is_zero() {
+            return bad("escribe el valor del pago");
+        }
+        let own = self.ctx.own_scope();
+        match p.contract_id {
+            Some(id) => {
+                let contract = fleet::contract(&mut self.tx, id).await?;
+                if contract.vehicle_id != p.vehicle_id || own.is_some_and(|me| me != contract.driver_id) {
+                    return Err(AppError::NotFound);
+                }
+            }
+            None if p.is_deposit => return bad("el depósito necesita un contrato"),
+            None => {}
+        }
+        let member_id = own.or(p.driver_id);
+        if let Some(id) = member_id {
+            self.check_member(id).await?;
+        }
+        let odometer = p.odometer.map(distance).transpose()?;
+        if let Some(value) = p.odometer {
+            self.check_odometer(p.vehicle_id, p.paid_on, value, &[]).await?;
+        }
+        let payment_method_id = match p.method {
+            Some(m) => Some(self.keyed_item(CatalogKind::PaymentMethod, m.item()).await?),
+            None => None,
+        };
+        let income_type_id = Some(self.keyed_item(CatalogKind::IncomeType, fleet::RENTAL).await?);
+        self.insert_entry(NewEntry {
+            id: p.id,
+            vehicle_id: p.vehicle_id,
+            kind: "income",
+            occurred_at: self.moment(p.paid_on),
+            odometer,
+            amount,
+            member_id,
+            payment_method_id,
+            income_type_id,
+            notes: optional(p.note.as_deref(), 2000, "la nota")?,
+            contract_id: p.contract_id,
+            is_deposit: p.is_deposit,
+            reference: optional(p.reference.as_deref(), 120, "la referencia")?,
+            ..Default::default()
+        })
+        .await
+    }
+
+    async fn payment_removed(&mut self, id: Uuid) -> AppResult<()> {
+        self.ctx.require(Module::Income, Can::Delete)?;
+        let vehicles: Vec<Uuid> = self.vehicles.iter().copied().collect();
+        let files = attachment::storage_keys_for_entry(&mut self.tx, id).await?;
+        let removed = sqlx::query(
+            "DELETE FROM entries WHERE id = $1 AND kind = 'income' AND vehicle_id = ANY($2)
+               AND ($3::uuid IS NULL OR member_id = $3 OR created_by = $3)",
+        )
+        .bind(id)
+        .bind(vehicles)
+        .bind(self.ctx.own_scope())
+        .execute(&mut *self.tx)
+        .await?;
+        if removed.rows_affected() == 0 {
+            return Err(AppError::NotFound);
+        }
+        self.files.extend(files);
+        Ok(())
+    }
+
+    // --- Mantenimiento ------------------------------------------------------
+
+    /// Los datos comunes de una visita ya revisados: odómetro y taller.
+    async fn check_visit(&mut self, logs: &[MaintenanceLog], editing: &[Uuid]) -> AppResult<(Decimal, Option<Uuid>)> {
+        let Some(first) = logs.first() else { return bad("agrega al menos un servicio") };
+        if !logs.iter().all(|l| l.same_visit(first)) {
+            return bad("los servicios no son de la misma visita");
+        }
+        self.vehicle(first.vehicle_id)?;
+        self.not_future(first.performed_on)?;
+        let odometer = distance(first.odometer)?;
+        self.check_odometer(first.vehicle_id, first.performed_on, first.odometer, editing).await?;
+        let place = match optional(Some(&first.workshop), 120, "el taller")? {
+            Some(name) => Some(self.named_item(CatalogKind::Place, &name).await?),
+            None => None,
+        };
+        Ok((odometer, place))
+    }
+
+    /// Guarda los servicios de un registro. La nota del primero va en el registro.
+    async fn insert_logs(&mut self, entry_id: Uuid, logs: &[&MaintenanceLog]) -> AppResult<Vec<Uuid>> {
+        let mut types = vec![];
+        for (position, log) in logs.iter().enumerate() {
+            let type_id = self.service_item(&log.service).await?;
+            let notes = if position == 0 { None } else { optional(log.notes.as_deref(), 2000, "la nota")? };
+            self.insert_item(log.id, entry_id, type_id, money(log.cost)?, position, notes).await?;
+            types.push(type_id);
+        }
+        Ok(types)
+    }
+
+    async fn visit_added(&mut self, logs: &[MaintenanceLog]) -> AppResult<()> {
+        let Some(first) = logs.first() else { return Ok(()) };
+        self.ctx.require(Module::Service, Can::Create)?;
+        let (odometer, place_id) = self.check_visit(logs, &[]).await?;
+        let logs: Vec<&MaintenanceLog> = logs.iter().collect();
+        let id = Uuid::now_v7();
+        self.insert_entry(NewEntry {
+            id,
+            vehicle_id: first.vehicle_id,
+            kind: "service",
+            occurred_at: self.moment(first.performed_on),
+            odometer: Some(odometer),
+            amount: total(&logs)?,
+            member_id: self.ctx.own_scope(),
+            place_id,
+            notes: optional(first.notes.as_deref(), 2000, "la nota")?,
+            ..Default::default()
+        })
+        .await?;
+        let types = self.insert_logs(id, &logs).await?;
+        reminder::fulfil(&mut self.tx, first.vehicle_id, "service", &types, Some(odometer), first.performed_on).await?;
+        self.reschedule(first.vehicle_id, &types).await
+    }
+
+    /// Corrige una visita. En el panel puede juntar varios registros: cada
+    /// servicio sigue en el suyo y los nuevos van al primero.
+    async fn visit_updated(&mut self, replaced: &[MaintenanceLog], logs: &[MaintenanceLog]) -> AppResult<()> {
+        self.ctx.require(Module::Service, Can::Edit)?;
+        let old: Vec<Uuid> = replaced.iter().map(|l| l.id).collect();
+        let owner: HashMap<Uuid, Uuid> =
+            sqlx::query_as::<_, (Uuid, Uuid)>("SELECT id, entry_id FROM entry_items WHERE id = ANY($1)")
+                .bind(&old)
+                .fetch_all(&mut *self.tx)
+                .await?
+                .into_iter()
+                .collect();
+        let mut entries: Vec<Uuid> = owner.values().copied().collect();
+        entries.sort();
+        entries.dedup();
+        let (Some(&main), Some(first)) = (entries.first(), logs.first()) else { return Err(AppError::NotFound) };
+
+        let own = self.ctx.own_scope();
+        let mut types = vec![];
+        for id in &entries {
+            let e = entry::get(&mut self.tx, *id).await?;
+            let visible = own.is_none() || e.row.member_id == own || e.row.created_by == own;
+            if e.row.vehicle_id != first.vehicle_id || e.row.kind != "service" || !visible {
+                return Err(AppError::NotFound);
+            }
+            if e.items.len() != owner.values().filter(|o| *o == id).count() {
+                return bad("esta visita cambió en otra ventana. Revisa los datos y corrígela otra vez");
+            }
+            types.extend(e.items.iter().map(|i| i.type_id));
+        }
+        let (odometer, place_id) = self.check_visit(logs, &entries).await?;
+
+        sqlx::query("DELETE FROM entry_items WHERE entry_id = ANY($1)").bind(&entries).execute(&mut *self.tx).await?;
+        for id in entries {
+            let mine: Vec<&MaintenanceLog> =
+                logs.iter().filter(|l| owner.get(&l.id).copied().unwrap_or(main) == id).collect();
+            let Some(head) = mine.first() else {
+                self.files.extend(attachment::storage_keys_for_entry(&mut self.tx, id).await?);
+                entry::delete(&mut self.tx, id).await?;
+                continue;
+            };
+            let amount = total(&mine)?;
+            // La hora se conserva si la fecha no cambió.
+            let (count, start, period) = sqlx::query_as::<_, (Option<i32>, Option<NaiveDate>, Option<String>)>(
+                "UPDATE entries SET odometer = $2, place_id = $3, notes = $4, amount = $5, discount = 0,
+                    occurred_at = CASE WHEN (occurred_at AT TIME ZONE $6)::date = $7 THEN occurred_at ELSE $8 END,
+                    updated_at = now()
+                 WHERE id = $1 RETURNING installments_count, installment_first, installment_period",
+            )
+            .bind(id)
+            .bind(odometer)
+            .bind(place_id)
+            .bind(optional(head.notes.as_deref(), 2000, "la nota")?)
+            .bind(amount)
+            .bind(self.ctx.fmt.tz.name())
+            .bind(first.performed_on)
+            .bind(self.moment(first.performed_on))
+            .fetch_one(&mut *self.tx)
+            .await?;
+            if let (Some(n), Some(start), Some(period)) = (count, start, period.as_deref().and_then(Period::parse)) {
+                for part in installments::schedule(amount, n, start, period) {
+                    sqlx::query("UPDATE entry_installments SET amount = $3 WHERE entry_id = $1 AND number = $2")
+                        .bind(id)
+                        .bind(part.number)
+                        .bind(part.amount)
+                        .execute(&mut *self.tx)
+                        .await?;
+                }
+            }
+            types.extend(self.insert_logs(id, &mine).await?);
+        }
+        self.reschedule(first.vehicle_id, &types).await
+    }
+
+    /// Recalcula cuándo toca cada servicio: desde la última vez que se hizo o,
+    /// si no hay ninguna, desde el punto de partida.
+    async fn reschedule(&mut self, vehicle_id: Uuid, types: &[Uuid]) -> AppResult<()> {
+        #[derive(sqlx::FromRow)]
+        struct Row {
+            id: Uuid,
+            type_id: Uuid,
+            repeat_distance: Option<Decimal>,
+            repeat_every: Option<i32>,
+            repeat_unit: Option<String>,
+            baseline_odometer: Option<Decimal>,
+            baseline_date: Option<NaiveDate>,
+        }
+        let plans = sqlx::query_as::<_, Row>(
+            "SELECT id, type_id, repeat_distance, repeat_every, repeat_unit, baseline_odometer, baseline_date
+             FROM reminders WHERE vehicle_id = $1 AND type_id = ANY($2) AND target_kind = 'service' AND repeat
+               AND completed_at IS NULL",
+        )
+        .bind(vehicle_id)
+        .bind(types)
+        .fetch_all(&mut *self.tx)
+        .await?;
+        for p in plans {
+            let (km, on) = match entry::last_of_type(&mut self.tx, vehicle_id, p.type_id).await? {
+                Some((at, odo)) => (odo, Some(self.ctx.fmt.local_date(&at))),
+                None => (p.baseline_odometer, p.baseline_date),
+            };
+            let Some(on) = on else { continue };
+            let (due_odometer, due_date) = next_due(km, on, p.repeat_distance, p.repeat_every, p.repeat_unit.as_deref());
+            sqlx::query(
+                "UPDATE reminders SET due_odometer = COALESCE($2, due_odometer), due_date = COALESCE($3, due_date),
+                    last_notified_at = NULL, updated_at = now()
+                 WHERE id = $1 AND (due_odometer, due_date)
+                       IS DISTINCT FROM (COALESCE($2, due_odometer), COALESCE($3, due_date))",
+            )
+            .bind(p.id)
+            .bind(due_odometer)
+            .bind(due_date)
+            .execute(&mut *self.tx)
+            .await?;
+        }
+        Ok(())
+    }
+
+    async fn plan_saved(&mut self, p: MaintenancePlan) -> AppResult<()> {
+        self.vehicle(p.vehicle_id)?;
+        valid_date(p.baseline_on)?;
+        let every_km = p.every_km.map(distance).transpose()?.filter(|d| !d.is_zero());
+        let every_days = p.every_days.filter(|d| (1..=10_000).contains(d));
+        if every_km.is_none() && every_days.is_none() {
+            return bad("escribe cada cuánto toca el servicio");
+        }
+        let known = sqlx::query_scalar::<_, Uuid>("SELECT vehicle_id FROM reminders WHERE id = $1")
+            .bind(p.id)
+            .fetch_optional(&mut *self.tx)
+            .await?;
+        if known.is_some_and(|v| v != p.vehicle_id) {
+            return Err(AppError::NotFound);
+        }
+        self.ctx.require(Module::Reminder, if known.is_some() { Can::Edit } else { Can::Create })?;
+        let type_id = self.service_item(&p.service).await?;
+        let baseline = distance(p.baseline_km)?;
+        let unit = every_days.map(|_| RepeatUnit::Day.as_str());
+        let (due_odometer, due_date) = next_due(Some(baseline), p.baseline_on, every_km, every_days, unit);
+        sqlx::query(
+            "INSERT INTO reminders (id, account_id, vehicle_id, target_kind, type_id, repeat, due_odometer, due_date,
+                repeat_distance, repeat_every, repeat_unit, baseline_odometer, baseline_date, created_by)
+             VALUES ($1, $2, $3, 'service', $4, true, $5, $6, $7, $8, $9, $10, $11, $12)
+             ON CONFLICT (id) DO UPDATE SET type_id = $4, due_odometer = $5, due_date = $6, repeat_distance = $7,
+                repeat_every = $8, repeat_unit = $9, baseline_odometer = $10, baseline_date = $11,
+                last_notified_at = NULL, updated_at = now()",
+        )
+        .bind(p.id)
+        .bind(self.ctx.account.id)
+        .bind(p.vehicle_id)
+        .bind(type_id)
+        .bind(due_odometer)
+        .bind(due_date)
+        .bind(every_km)
+        .bind(every_days)
+        .bind(unit)
+        .bind(baseline)
+        .bind(p.baseline_on)
+        .bind(self.ctx.member.id)
+        .execute(&mut *self.tx)
+        .await?;
+        self.reschedule(p.vehicle_id, &[type_id]).await
+    }
+
+    async fn plan_removed(&mut self, id: Uuid) -> AppResult<()> {
+        self.ctx.require(Module::Reminder, Can::Delete)?;
+        let plan = reminder::get(&mut self.tx, id).await?;
+        self.vehicle(plan.vehicle_id)?;
+        reminder::delete(&mut self.tx, id).await?;
+        Ok(())
+    }
+
+    // --- Documentos ---------------------------------------------------------
+
+    async fn document_added(&mut self, d: Document) -> AppResult<()> {
+        self.ctx.require(Module::Expense, Can::Create)?;
+        self.vehicle(d.vehicle_id)?;
+        valid_date(d.issued_on)?;
+        valid_date(d.expires_on)?;
+        if d.expires_on < d.issued_on {
+            return bad("el documento no puede vencer antes de expedirse");
+        }
+        let cost = money(d.cost)?;
+        let type_id = self.keyed_item(CatalogKind::ExpenseType, d.document_type.item()).await?;
+        let entry_id = if cost.is_zero() {
+            None
+        } else {
+            let id = Uuid::now_v7();
+            self.insert_entry(NewEntry {
+                id,
+                vehicle_id: d.vehicle_id,
+                kind: "expense",
+                occurred_at: self.moment(d.issued_on),
+                amount: cost,
+                member_id: self.ctx.own_scope(),
+                ..Default::default()
+            })
+            .await?;
+            self.insert_item(Uuid::now_v7(), id, type_id, cost, 0, None).await?;
+            Some(id)
+        };
+        sqlx::query(
+            "INSERT INTO vehicle_documents (id, account_id, vehicle_id, type, number, issuer, issued_on, expires_on,
+                entry_id, created_by)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
+        )
+        .bind(d.id)
+        .bind(self.ctx.account.id)
+        .bind(d.vehicle_id)
+        .bind(d.document_type)
+        .bind(optional(Some(&d.number), 120, "el número")?.unwrap_or_default())
+        .bind(optional(Some(&d.issuer), 120, "la entidad")?.unwrap_or_default())
+        .bind(d.issued_on)
+        .bind(d.expires_on)
+        .bind(entry_id)
+        .bind(self.ctx.member.id)
+        .execute(&mut *self.tx)
+        .await?;
+        reminder::fulfil(&mut self.tx, d.vehicle_id, "expense", &[type_id], None, d.issued_on).await?;
+        Ok(())
+    }
+
+    // --- Vehículos y conductores --------------------------------------------
+
+    async fn vehicle_added(&mut self, v: Vehicle, plans: Vec<MaintenancePlan>) -> AppResult<()> {
+        self.ctx.require(Module::Vehicles, Can::Create)?;
+        if !VEHICLE_TYPES.iter().any(|(code, _)| *code == v.vehicle_type) {
+            return bad("elige el tipo de vehículo");
+        }
+        if v.year.is_some_and(|y| !(1900..=2100).contains(&y)) {
+            return bad("el año no es válido");
+        }
+        let unit = distance_unit(&mut self.tx, self.ctx).await?;
+        sqlx::query(
+            "INSERT INTO vehicles (id, account_id, vehicle_type, brand, model, year, plate, distance_unit)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+        )
+        .bind(v.id)
+        .bind(self.ctx.account.id)
+        .bind(&v.vehicle_type)
+        .bind(required(&v.brand, 120, "la marca")?)
+        .bind(required(&v.model, 120, "el modelo")?)
+        .bind(v.year)
+        .bind(required(&v.plate, 40, "la placa")?.to_uppercase())
+        .bind(unit.as_str())
+        .execute(&mut *self.tx)
+        .await?;
+        if self.ctx.profile.vehicle_scope() == VehicleScope::Assigned {
+            vehicle::assign(&mut self.tx, self.ctx.account.id, self.ctx.member.id, v.id).await?;
+        }
+        self.vehicles.insert(v.id);
+        self.insert_entry(NewEntry {
+            id: Uuid::now_v7(),
+            vehicle_id: v.id,
+            kind: "reading",
+            occurred_at: Utc::now(),
+            odometer: Some(distance(v.odometer)?),
+            member_id: self.ctx.own_scope(),
+            ..Default::default()
+        })
+        .await?;
+        for plan in plans {
+            self.plan_saved(plan).await?;
+        }
+        Ok(())
+    }
+
+    async fn driver_saved(&mut self, d: Driver) -> AppResult<()> {
+        let account_id = self.ctx.account.id;
+        let known = match member::get(&mut self.tx, account_id, d.id).await {
+            Ok(m) => Some(m),
+            Err(sqlx::Error::RowNotFound) => None,
+            Err(e) => return Err(e.into()),
+        };
+        let sql = if let Some(m) = &known {
+            self.ctx.require(Module::Members, Can::Edit)?;
+            require_manageable(&mut self.tx, self.ctx, m).await?;
+            "UPDATE members SET name = $3, document_id = $4, phone = $5, license_category = $6,
+                license_expires_on = $7, updated_at = now()
+             WHERE id = $1 AND account_id = $2"
+        } else {
+            self.ctx.require(Module::Members, Can::Create)?;
+            let profile = member::profile_by_key(&mut self.tx, "driver").await?;
+            if !self.ctx.can_grant(&profile) {
+                return Err(AppError::Forbidden);
+            }
+            "INSERT INTO members (id, account_id, name, document_id, phone, license_category, license_expires_on,
+                profile_id)
+             SELECT $1, $2, $3, $4, $5, $6, $7, p.id FROM profiles p WHERE p.system_key = 'driver'"
+        };
+        sqlx::query(sql)
+            .bind(d.id)
+            .bind(account_id)
+            .bind(required(&d.name, 120, "el nombre")?)
+            .bind(optional(Some(&d.document_id), 40, "el documento")?)
+            .bind(optional(Some(&d.phone), 40, "el teléfono")?)
+            .bind(optional(Some(&d.license_category), 40, "la categoría")?)
+            .bind(d.license_expires_on)
+            .execute(&mut *self.tx)
+            .await?;
+        Ok(())
+    }
+
+    // --- Contratos ----------------------------------------------------------
+
+    async fn contract_started(&mut self, k: Contract, deposit: Option<Payment>) -> AppResult<()> {
+        self.manages_contracts(Can::Create)?;
+        self.vehicle(k.vehicle_id)?;
+        self.check_member(k.driver_id).await?;
+        valid_date(k.starts_on)?;
+        check_rates(&k.rates, &k.exceptions)?;
+        if k.kind == ContractKind::DailyRental && k.frequency != Frequency::Daily {
+            return bad("el alquiler diario se cobra por día");
+        }
+        if k.kind == ContractKind::RentToOwn && !k.total_installments.is_some_and(|n| n > 0) {
+            return bad("escribe cuántas cuotas son");
+        }
+        let (open, last) = sqlx::query_as::<_, (bool, Option<NaiveDate>)>(
+            "SELECT COALESCE(bool_or(closed_on IS NULL), false), max(closed_on) FROM contracts WHERE vehicle_id = $1",
+        )
+        .bind(k.vehicle_id)
+        .fetch_one(&mut *self.tx)
+        .await?;
+        if open {
+            return bad("este vehículo ya tiene un contrato abierto");
+        }
+        if let Some(last) = last.filter(|last| k.starts_on <= *last) {
+            return bad(format!("el contrato anterior cobró hasta el {}", self.ctx.fmt.date(&last)));
+        }
+        sqlx::query(
+            "INSERT INTO contracts (id, account_id, vehicle_id, driver_id, kind, frequency, starts_on, ends_on,
+                total_installments, rates, exceptions, created_by)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)",
+        )
+        .bind(k.id)
+        .bind(self.ctx.account.id)
+        .bind(k.vehicle_id)
+        .bind(k.driver_id)
+        .bind(k.kind)
+        .bind(k.frequency)
+        .bind(k.starts_on)
+        .bind(k.ends_on)
+        .bind(k.total_installments)
+        .bind(&k.rates)
+        .bind(&k.exceptions)
+        .bind(self.ctx.member.id)
+        .execute(&mut *self.tx)
+        .await?;
+        match deposit {
+            Some(payment) => self.payment_added(payment).await,
+            None => Ok(()),
+        }
+    }
+
+    async fn contract_closed(&mut self, id: Uuid, on: NaiveDate) -> AppResult<()> {
+        self.manages_contracts(Can::Edit)?;
+        self.not_future(on)?;
+        let k = fleet::contract(&mut self.tx, id).await?;
+        self.vehicle(k.vehicle_id)?;
+        if k.closed_on.is_some() {
+            return bad("este contrato ya estaba cerrado");
+        }
+        // El día anterior al inicio lo deja sin ninguna cuota.
+        if k.starts_on.pred_opt().is_some_and(|earliest| on < earliest) {
+            return bad(format!("el contrato empezó el {}", self.ctx.fmt.date(&k.starts_on)));
+        }
+        sqlx::query("UPDATE contracts SET closed_on = $2, updated_at = now() WHERE id = $1")
+            .bind(id)
+            .bind(on)
+            .execute(&mut *self.tx)
+            .await?;
+        Ok(())
+    }
+
+    /// Solo cambian las tarifas y las excepciones; lo demás del contrato queda igual.
+    async fn contracts_updated(&mut self, contracts: Vec<Contract>) -> AppResult<()> {
+        self.manages_contracts(Can::Edit)?;
+        for k in contracts {
+            check_rates(&k.rates, &k.exceptions)?;
+            let current = fleet::contract(&mut self.tx, k.id).await?;
+            self.vehicle(current.vehicle_id)?;
+            sqlx::query("UPDATE contracts SET rates = $2, exceptions = $3, updated_at = now() WHERE id = $1")
+                .bind(k.id)
+                .bind(&k.rates)
+                .bind(&k.exceptions)
+                .execute(&mut *self.tx)
+                .await?;
+        }
+        Ok(())
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Valores
+// ---------------------------------------------------------------------------
+
+fn money(value: f64) -> AppResult<Decimal> {
+    match Decimal::from_f64(value) {
+        Some(d) if (0.0..1e13).contains(&value) => Ok(d.round_dp(4)),
+        _ => bad("hay un valor que no es válido"),
+    }
+}
+
+fn distance(value: f64) -> AppResult<Decimal> {
+    match Decimal::from_f64(value) {
+        Some(d) if (0.0..1e10).contains(&value) => Ok(d.round_dp(1)),
+        _ => bad("el odómetro no es válido"),
+    }
+}
+
+fn total(logs: &[&MaintenanceLog]) -> AppResult<Decimal> {
+    logs.iter().map(|l| money(l.cost)).sum()
+}
+
+fn valid_date(date: NaiveDate) -> AppResult<()> {
+    if !(1900..=2200).contains(&date.year()) {
+        return bad("la fecha no es válida");
+    }
+    Ok(())
+}
+
+fn optional(value: Option<&str>, max: usize, what: &str) -> AppResult<Option<String>> {
+    let value = value.and_then(opt);
+    if value.as_ref().is_some_and(|v| v.chars().count() > max) {
+        return bad(format!("{what} no puede pasar de {max} caracteres"));
+    }
+    Ok(value)
+}
+
+fn required(value: &str, max: usize, what: &str) -> AppResult<String> {
+    optional(Some(value), max, what)?.ok_or_else(|| AppError::BadRequest(format!("escribe {what}")))
+}
+
+fn next_due(
+    km: Option<Decimal>,
+    on: NaiveDate,
+    every_km: Option<Decimal>,
+    every: Option<i32>,
+    unit: Option<&str>,
+) -> (Option<Decimal>, Option<NaiveDate>) {
+    let (odometer, date) = reminders::next_due(
+        km.and_then(|d| d.to_f64()),
+        on,
+        every_km.and_then(|d| d.to_f64()),
+        every,
+        unit.and_then(RepeatUnit::parse),
+    );
+    (odometer.and_then(Decimal::from_f64).map(|d| d.round_dp(1)), date)
+}
+
+fn check_rates(rates: &[Rate], exceptions: &[RateException]) -> AppResult<()> {
+    if rates.is_empty() {
+        return bad("el contrato necesita una tarifa");
+    }
+    if !rates.is_sorted_by(|a, b| a.from < b.from) {
+        return bad("las tarifas no están en orden");
+    }
+    for rate in rates {
+        valid_date(rate.from)?;
+        money(rate.amount)?;
+        for (day, amount) in &rate.by_weekday {
+            if !matches!(day.as_str(), "0" | "1" | "2" | "3" | "4" | "5" | "6") {
+                return bad("el día de la semana no es válido");
+            }
+            money(*amount)?;
+        }
+    }
+    for e in exceptions {
+        valid_date(e.from)?;
+        valid_date(e.to)?;
+        money(e.amount)?;
+        optional(e.reason.as_deref(), 200, "el motivo")?;
+        if e.to < e.from {
+            return bad("las fechas de la excepción están al revés");
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_the_actions_the_panel_sends() {
+        let json = r#"[
+          {"type":"payment/added","payment":{"id":"018f0000-0000-7000-8000-000000000001",
+            "vehicleId":"018f0000-0000-7000-8000-000000000002","contractId":null,"driverId":null,"amount":25000,
+            "paidOn":"2026-12-15","method":"cash","reference":null}},
+          {"type":"payment/removed","paymentId":"018f0000-0000-7000-8000-000000000001","previousOdometer":10},
+          {"type":"service/added","service":{"service":"other","name":"Bujías"}},
+          {"type":"contracts/updated","contracts":[{"id":"018f0000-0000-7000-8000-000000000003",
+            "vehicleId":"018f0000-0000-7000-8000-000000000002","driverId":"018f0000-0000-7000-8000-000000000004",
+            "kind":"daily_rental","frequency":"daily","startsOn":"2026-12-01","closedOn":null,
+            "rates":[{"from":"2026-12-01","amount":25000,"byWeekday":{"0":10000}}],"exceptions":[]}]}
+        ]"#;
+        let actions: Vec<Action> = serde_json::from_str(json).unwrap();
+        let Some(Action::ContractsUpdated { contracts }) = actions.last() else { panic!("{actions:?}") };
+        assert_eq!(contracts[0].rates[0].by_weekday["0"], 10_000.0);
+        assert!(check_rates(&contracts[0].rates, &contracts[0].exceptions).is_ok());
+    }
+
+    #[test]
+    fn rejects_impossible_values() {
+        assert!(money(-1.0).is_err());
+        assert!(money(1e20).is_err());
+        assert_eq!(money(25_000.5).unwrap().to_string(), "25000.5");
+        assert!(check_rates(&[], &[]).is_err());
+    }
+}

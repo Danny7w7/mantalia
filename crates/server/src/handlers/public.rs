@@ -1,7 +1,7 @@
 //! Páginas públicas: inicio, registro, inicio de sesión, contraseña e invitaciones.
 
 use askama::Template;
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::Form;
 use axum_extra::extract::CookieJar;
@@ -37,11 +37,23 @@ struct LoginPage {
     notice: Option<String>,
 }
 
-pub async fn login_page(session: Option<UserSession>) -> AppResult<Response> {
-    if session.is_some() {
-        return Ok(Redirect::to("/history").into_response());
+/// Página a la que se vuelve al entrar: solo rutas de este sitio.
+fn next_page(v: &FormValues) -> &str {
+    let next = v.get("next");
+    let local = next.starts_with('/') && !next.starts_with("//") && !next.contains('\\');
+    if local {
+        next
+    } else {
+        "/history"
     }
-    Ok(render(&LoginPage { v: FormValues::default(), errors: FormErrors::default(), notice: None })?.into_response())
+}
+
+pub async fn login_page(session: Option<UserSession>, Query(pairs): Query<Vec<(String, String)>>) -> AppResult<Response> {
+    let v = FormValues::new(pairs);
+    if session.is_some() {
+        return Ok(Redirect::to(next_page(&v)).into_response());
+    }
+    Ok(render(&LoginPage { v, errors: FormErrors::default(), notice: None })?.into_response())
 }
 
 pub async fn login(State(state): State<AppState>, jar: CookieJar, Form(pairs): Pairs) -> AppResult<Response> {
@@ -60,7 +72,7 @@ pub async fn login(State(state): State<AppState>, jar: CookieJar, Form(pairs): P
     };
     let token = auth::create_session(&state.db, user.id, None).await?;
     let jar = jar.add(auth::session_cookie(token, state.config.secure_cookies()));
-    Ok((jar, Redirect::to("/history")).into_response())
+    Ok((jar, Redirect::to(next_page(&v))).into_response())
 }
 
 #[derive(Template)]

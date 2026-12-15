@@ -880,7 +880,7 @@ fn naive_to_local(fmt: &Fmt, t: NaiveDateTime) -> String {
     fmt.datetime(&DateTime::<Utc>::from_naive_utc_and_offset(t, Utc))
 }
 
-fn odometer_message(fmt: &Fmt, unit: DistanceUnit, err: &odometer::OdometerError) -> String {
+pub fn odometer_message(fmt: &Fmt, unit: DistanceUnit, err: &odometer::OdometerError) -> String {
     let u = unit.label();
     let mut msg = match &err.problem {
         OdometerProblem::TooLow { min, min_at, .. } => format!(
@@ -978,7 +978,7 @@ async fn store_uploads(
     Ok(written)
 }
 
-async fn remove_files(state: &AppState, keys: &[String]) {
+pub async fn remove_files(state: &AppState, keys: &[String]) {
     for k in keys {
         if k.contains("..") {
             continue;

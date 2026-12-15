@@ -39,6 +39,7 @@ Navegador ── HTML + un poco de JavaScript ──► mantalia-server (Axum + 
 | Parte | Tecnología |
 |---|---|
 | Servidor web | Axum + Tokio |
+| Panel de operación | React + TypeScript en `frontend/`; el servidor lo publica en `/panel/` y le responde en `/api/` |
 | Páginas | Plantillas Askama (se compilan con Rust) y JavaScript sin librerías, salvo Chart.js para las gráficas |
 | Base de datos | PostgreSQL 16 + SQLx. Las migraciones van dentro del binario y se aplican al arrancar |
 | Sesiones | Cookie; en la base solo se guarda el hash |
@@ -59,6 +60,24 @@ crates/server/templates/   HTML
 crates/server/static/      CSS, JS, gráficas
 migrations/
 ```
+
+### Panel de operación
+
+Usa los mismos datos que las páginas: lo que se registra en un lado se ve en el otro.
+
+| En el panel | En la base |
+|---|---|
+| Pago | Registro de ingreso (`entries`), con su contrato si lo tiene |
+| Visita de mantenimiento | Registro de servicio, con un `entry_items` por servicio |
+| Mantenimiento programado | Recordatorio de servicio que se repite |
+| Conductor | Miembro de la cuenta con perfil de conductor, sin acceso hasta invitarlo |
+| Documento | `vehicle_documents`; lo que costó es un registro de gasto |
+| Contrato y tarifas | `contracts` |
+| Otros gastos | Registros de gasto y repostajes |
+
+Los contratos siguen el permiso de *Ingresos* y los documentos, el de *Gastos*. Solo
+salen los vehículos activos. Los recordatorios de una sola vez y los de gasto se ven
+solo en las páginas.
 
 ## 4. Seguridad de los datos
 

@@ -148,7 +148,7 @@ async fn grantable_profiles(tx: &mut sqlx::PgConnection, ctx: &Ctx) -> AppResult
 }
 
 /// Nadie puede cambiar a un usuario que tiene más permisos que él.
-async fn require_manageable(tx: &mut sqlx::PgConnection, ctx: &Ctx, m: &MemberRow) -> AppResult<()> {
+pub async fn require_manageable(tx: &mut sqlx::PgConnection, ctx: &Ctx, m: &MemberRow) -> AppResult<()> {
     let p = member::profile(tx, m.profile_id).await?;
     if ctx.can_grant(&p) {
         Ok(())
@@ -449,7 +449,7 @@ pub async fn delete(State(state): State<AppState>, ctx: Ctx, jar: CookieJar, Pat
         return Err(AppError::BadRequest("el dueño de la cuenta no se puede borrar".into()));
     }
     require_manageable(&mut tx, &ctx, &m).await?;
-    member::delete(&mut tx, ctx.account.id, id).await?;
+    member::delete(&mut tx, ctx.account.id, id).await.map_err(|e| crate::error::in_use_error(e, "el usuario"))?;
     tx.commit().await?;
     Ok(done(jar, &format!("Borramos a {}. Sus registros se conservan.", m.name), "/members").into_response())
 }

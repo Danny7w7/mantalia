@@ -17,11 +17,11 @@ use axum::extract::{DefaultBodyLimit, Request, State};
 use axum::http::{header, Method, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{any, get, post};
 use axum::Router;
 use sqlx::PgPool;
 use tower_http::compression::CompressionLayer;
-use tower_http::services::ServeDir;
+use tower_http::services::{ServeDir, ServeFile};
 use tower_http::set_header::SetResponseHeaderLayer;
 use tower_http::trace::TraceLayer;
 use tracing_subscriber::EnvFilter;
@@ -60,6 +60,9 @@ async fn main() -> anyhow::Result<()> {
 
 fn router(state: AppState) -> Router {
     let static_dir = state.config.static_dir.clone();
+    // Las rutas del panel las resuelve el navegador: todas abren su index.html.
+    let panel_dir = &state.config.panel_dir;
+    let panel = ServeDir::new(panel_dir).fallback(ServeFile::new(panel_dir.join("index.html")));
     // Solo los formularios con archivos aceptan cuerpos grandes.
     let uploads = DefaultBodyLimit::max(25 * 1024 * 1024);
     Router::new()
@@ -130,6 +133,12 @@ fn router(state: AppState) -> Router {
         .route("/settings/forms/{id}/delete", post(settings::form_delete))
         .route("/settings/files", get(settings::files_page))
         .route("/settings/audit", get(settings::audit_page))
+        // Panel de operación
+        .route("/api/account", get(api::show_account))
+        .route("/api/fleet", get(api::load))
+        .route("/api/fleet/actions", post(api::apply))
+        .route("/api/{*path}", any(api::not_found))
+        .nest_service("/panel", panel)
         .nest_service("/static", ServeDir::new(static_dir))
         .fallback(fallback)
         .layer(DefaultBodyLimit::max(1024 * 1024))
@@ -174,6 +183,8 @@ async fn html_headers(req: Request, next: Next) -> Response {
         .unwrap_or(false);
     if is_html {
         res.headers_mut().insert(header::CONTENT_SECURITY_POLICY, header::HeaderValue::from_static(CSP));
+        // Tras publicar una versión nueva, el navegador no debe abrir la página anterior.
+        res.headers_mut().entry(header::CACHE_CONTROL).or_insert(header::HeaderValue::from_static("no-cache"));
     }
     if had_flash && is_html && !res.status().is_redirection() {
         let already = res

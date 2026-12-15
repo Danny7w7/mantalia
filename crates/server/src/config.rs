@@ -10,6 +10,8 @@ pub struct Config {
     pub upload_dir: PathBuf,
     /// CSS, JS e imágenes. Por defecto, la carpeta del código fuente.
     pub static_dir: PathBuf,
+    /// Panel de operación ya compilado (`npm run build` en `frontend/`).
+    pub panel_dir: PathBuf,
     pub smtp_url: Option<String>,
     pub mail_from: String,
 }
@@ -24,6 +26,7 @@ impl Config {
             bind_addr: get("BIND_ADDR").unwrap_or_else(|| "127.0.0.1:3000".into()),
             upload_dir: get("UPLOAD_DIR").unwrap_or_else(|| "uploads".into()).into(),
             static_dir: get("STATIC_DIR").unwrap_or_else(|| concat!(env!("CARGO_MANIFEST_DIR"), "/static").into()).into(),
+            panel_dir: get("PANEL_DIR").unwrap_or_else(|| concat!(env!("CARGO_MANIFEST_DIR"), "/../../frontend/dist").into()).into(),
             smtp_url: get("SMTP_URL"),
             mail_from: get("MAIL_FROM").unwrap_or_else(|| "Mantalia <no-reply@mantalia.local>".into()),
         })
