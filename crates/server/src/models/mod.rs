@@ -2,6 +2,7 @@ pub mod account;
 pub mod attachment;
 pub mod catalog;
 pub mod entry;
+pub mod fleet;
 pub mod form;
 pub mod member;
 pub mod reminder;

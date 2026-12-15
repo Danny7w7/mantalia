@@ -489,6 +489,8 @@ pub async fn save(
     };
     let snapshot = e.form_snapshot.as_ref().map(Json);
     let answers = e.answers.as_ref().map(Json);
+    // El formulario no muestra la nota de cada servicio: se conserva la que tenga.
+    let mut item_notes: HashMap<Uuid, String> = HashMap::new();
     let id = match id {
         None => {
             let id = Uuid::now_v7();
@@ -586,6 +588,14 @@ pub async fn save(
             .bind(&answers)
             .execute(&mut *c)
             .await?;
+            item_notes = sqlx::query_as::<_, (Uuid, String)>(
+                "SELECT type_id, notes FROM entry_items WHERE entry_id = $1 AND notes IS NOT NULL",
+            )
+            .bind(id)
+            .fetch_all(&mut *c)
+            .await?
+            .into_iter()
+            .collect();
             for table in ["entry_items", "refuel_lines", "route_stops", "entry_installments"] {
                 sqlx::query(&format!("DELETE FROM {table} WHERE entry_id = $1")).bind(id).execute(&mut *c).await?;
             }
@@ -595,7 +605,8 @@ pub async fn save(
 
     for (pos, (type_id, amount)) in e.items.iter().enumerate() {
         sqlx::query(
-            "INSERT INTO entry_items (id, account_id, entry_id, type_id, amount, position) VALUES ($1, $2, $3, $4, $5, $6)",
+            "INSERT INTO entry_items (id, account_id, entry_id, type_id, amount, position, notes)
+             VALUES ($1, $2, $3, $4, $5, $6, $7)",
         )
         .bind(Uuid::now_v7())
         .bind(account_id)
@@ -603,6 +614,7 @@ pub async fn save(
         .bind(type_id)
         .bind(amount)
         .bind(pos as i32)
+        .bind(item_notes.get(type_id))
         .execute(&mut *c)
         .await?;
     }

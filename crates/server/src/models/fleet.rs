@@ -1,0 +1,676 @@
+//! Datos del panel de operación (la app en `frontend/`), con la misma forma que
+//! `frontend/src/types/fleet.ts`. Aquí se leen; los cambios entran por
+//! `handlers::api`.
+
+use std::collections::BTreeMap;
+
+use chrono::{DateTime, Days, Months, NaiveDate, Utc};
+use mantalia_core::reminders::{add_period, RepeatUnit};
+use serde::{Deserialize, Serialize};
+use sqlx::types::Json;
+use sqlx::{FromRow, PgConnection};
+use uuid::Uuid;
+
+/// Recorrido diario que se supone mientras no haya lecturas suficientes.
+const DEFAULT_DAILY_KM: f64 = 100.0;
+
+// ---------------------------------------------------------------------------
+// Códigos del panel y su nombre en las listas de la cuenta
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ServiceType {
+    OilChange,
+    Brakes,
+    Tires,
+    Drivetrain,
+    Battery,
+    GeneralInspection,
+    Other,
+}
+
+impl ServiceType {
+    const KEYED: [Self; 6] =
+        [Self::OilChange, Self::Brakes, Self::Tires, Self::Drivetrain, Self::Battery, Self::GeneralInspection];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::OilChange => "oil_change",
+            Self::Brakes => "brakes",
+            Self::Tires => "tires",
+            Self::Drivetrain => "drivetrain",
+            Self::Battery => "battery",
+            Self::GeneralInspection => "general_inspection",
+            Self::Other => "other",
+        }
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::OilChange => "Cambio de aceite",
+            Self::Brakes => "Frenos",
+            Self::Tires => "Llantas",
+            Self::Drivetrain => "Kit de arrastre",
+            Self::Battery => "Batería",
+            Self::GeneralInspection => "Revisión general",
+            Self::Other => "Otro servicio",
+        }
+    }
+}
+
+/// Un servicio del catálogo del panel o, con `name`, uno propio de la cuenta.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ServiceRef {
+    pub service: ServiceType,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+}
+
+impl ServiceRef {
+    /// A partir de un tipo de servicio de la cuenta.
+    fn from_item(key: Option<&str>, name: &str) -> Self {
+        let known = ServiceType::KEYED
+            .into_iter()
+            .find(|s| key == Some(s.key()) || same_name(name, s.label()));
+        match known {
+            Some(service) => Self { service, name: None },
+            None => Self { service: ServiceType::Other, name: Some(name.to_string()) },
+        }
+    }
+
+    /// El código del catálogo, o `None` si lo que lo identifica es su nombre.
+    pub fn keyed(&self) -> Option<ServiceType> {
+        let named = self.name.as_deref().is_some_and(|n| !same_name(n, self.service.label()));
+        (!named).then_some(self.service)
+    }
+}
+
+fn same_name(a: &str, b: &str) -> bool {
+    a.trim().to_lowercase() == b.to_lowercase()
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PaymentMethod {
+    Cash,
+    Transfer,
+}
+
+impl PaymentMethod {
+    pub fn item(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Cash => ("cash", "Efectivo"),
+            Self::Transfer => ("transfer", "Transferencia"),
+        }
+    }
+    fn from_item(key: Option<&str>, name: &str) -> Option<Self> {
+        [Self::Cash, Self::Transfer].into_iter().find(|m| key == Some(m.item().0) || same_name(name, m.item().1))
+    }
+}
+
+/// Tipo de ingreso de los pagos del panel.
+pub const RENTAL: (&str, &str) = ("rental", "Alquiler");
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, sqlx::Type)]
+#[serde(rename_all = "snake_case")]
+#[sqlx(type_name = "text", rename_all = "snake_case")]
+pub enum DocumentType {
+    Soat,
+    TechnicalInspection,
+    Insurance,
+    OperationCard,
+}
+
+impl DocumentType {
+    /// Tipo de gasto con el que se registra lo que costó.
+    pub fn item(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Soat => ("soat", "SOAT"),
+            Self::TechnicalInspection => ("technical_inspection", "Revisión técnico-mecánica"),
+            Self::Insurance => ("insurance", "Seguro"),
+            Self::OperationCard => ("operation_card", "Tarjeta de operación"),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, sqlx::Type)]
+#[serde(rename_all = "snake_case")]
+#[sqlx(type_name = "text", rename_all = "snake_case")]
+pub enum ContractKind {
+    DailyRental,
+    RentToOwn,
+    Lease,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, sqlx::Type)]
+#[serde(rename_all = "snake_case")]
+#[sqlx(type_name = "text", rename_all = "snake_case")]
+pub enum Frequency {
+    Daily,
+    Weekly,
+    Biweekly,
+    Monthly,
+}
+
+// ---------------------------------------------------------------------------
+// Formas que viajan en JSON
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Vehicle {
+    pub id: Uuid,
+    pub plate: String,
+    #[serde(rename = "type")]
+    pub vehicle_type: String,
+    pub brand: String,
+    pub model: String,
+    pub year: Option<i32>,
+    pub status: String,
+    pub odometer: f64,
+    pub average_daily_km: f64,
+    pub driver_id: Option<Uuid>,
+}
+
+#[derive(Debug, Clone, FromRow, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Driver {
+    pub id: Uuid,
+    pub name: String,
+    pub document_id: String,
+    pub phone: String,
+    pub license_category: String,
+    pub license_expires_on: Option<NaiveDate>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Rate {
+    pub from: NaiveDate,
+    pub amount: f64,
+    /// Por día de la semana: "0" es domingo.
+    #[serde(default)]
+    pub by_weekday: BTreeMap<String, f64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RateException {
+    pub id: String,
+    pub from: NaiveDate,
+    pub to: NaiveDate,
+    pub amount: f64,
+    pub reason: Option<String>,
+}
+
+#[derive(Debug, Clone, FromRow, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Contract {
+    pub id: Uuid,
+    pub vehicle_id: Uuid,
+    pub driver_id: Uuid,
+    pub kind: ContractKind,
+    pub frequency: Frequency,
+    pub starts_on: NaiveDate,
+    #[serde(default)]
+    pub ends_on: Option<NaiveDate>,
+    pub closed_on: Option<NaiveDate>,
+    #[serde(default)]
+    pub total_installments: Option<i32>,
+    pub rates: Json<Vec<Rate>>,
+    pub exceptions: Json<Vec<RateException>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Payment {
+    pub id: Uuid,
+    pub vehicle_id: Uuid,
+    pub contract_id: Option<Uuid>,
+    pub driver_id: Option<Uuid>,
+    pub amount: f64,
+    pub paid_on: NaiveDate,
+    pub method: Option<PaymentMethod>,
+    pub reference: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub odometer: Option<f64>,
+    #[serde(default)]
+    pub is_deposit: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MaintenancePlan {
+    pub id: Uuid,
+    pub vehicle_id: Uuid,
+    #[serde(flatten)]
+    pub service: ServiceRef,
+    pub every_km: Option<f64>,
+    pub every_days: Option<i32>,
+    pub baseline_km: f64,
+    pub baseline_on: NaiveDate,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MaintenanceLog {
+    pub id: Uuid,
+    pub vehicle_id: Uuid,
+    #[serde(flatten)]
+    pub service: ServiceRef,
+    pub performed_on: NaiveDate,
+    pub odometer: f64,
+    pub cost: f64,
+    pub workshop: String,
+    pub notes: Option<String>,
+}
+
+impl MaintenanceLog {
+    /// Los servicios que se hicieron juntos forman un solo registro.
+    pub fn same_visit(&self, other: &Self) -> bool {
+        self.vehicle_id == other.vehicle_id
+            && self.performed_on == other.performed_on
+            && self.odometer == other.odometer
+            && self.workshop == other.workshop
+    }
+}
+
+#[derive(Debug, Clone, FromRow, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Document {
+    pub id: Uuid,
+    pub vehicle_id: Uuid,
+    #[serde(rename = "type")]
+    #[sqlx(rename = "type")]
+    pub document_type: DocumentType,
+    pub number: String,
+    pub issuer: String,
+    pub issued_on: NaiveDate,
+    pub expires_on: NaiveDate,
+    pub cost: f64,
+}
+
+#[derive(Debug, Clone, FromRow, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Expense {
+    pub id: Uuid,
+    pub vehicle_id: Uuid,
+    pub name: String,
+    pub spent_on: NaiveDate,
+    pub amount: f64,
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FleetData {
+    pub vehicles: Vec<Vehicle>,
+    pub drivers: Vec<Driver>,
+    pub contracts: Vec<Contract>,
+    pub payments: Vec<Payment>,
+    pub services: Vec<ServiceRef>,
+    pub maintenance_plans: Vec<MaintenancePlan>,
+    pub maintenance_logs: Vec<MaintenanceLog>,
+    pub documents: Vec<Document>,
+    pub expenses: Vec<Expense>,
+}
+
+// ---------------------------------------------------------------------------
+// Consultas. `own` es el miembro cuando solo puede ver sus propios registros.
+// ---------------------------------------------------------------------------
+
+/// Lo que comparten las consultas: qué vehículos, de quién y en qué zona horaria.
+pub struct Scope<'a> {
+    pub account_id: Uuid,
+    pub vehicles: &'a [Uuid],
+    pub own: Option<Uuid>,
+    pub timezone: &'a str,
+}
+
+const CONTRACT_COLUMNS: &str = "id, vehicle_id, driver_id, kind, frequency, starts_on, ends_on, closed_on,
+    total_installments, rates, exceptions";
+
+pub async fn contracts(c: &mut PgConnection, s: &Scope<'_>) -> sqlx::Result<Vec<Contract>> {
+    sqlx::query_as::<_, Contract>(&format!(
+        "SELECT {CONTRACT_COLUMNS} FROM contracts
+         WHERE vehicle_id = ANY($1) AND ($2::uuid IS NULL OR driver_id = $2) ORDER BY starts_on, created_at"
+    ))
+    .bind(s.vehicles)
+    .bind(s.own)
+    .fetch_all(c)
+    .await
+}
+
+pub async fn contract(c: &mut PgConnection, id: Uuid) -> sqlx::Result<Contract> {
+    sqlx::query_as::<_, Contract>(&format!("SELECT {CONTRACT_COLUMNS} FROM contracts WHERE id = $1"))
+        .bind(id)
+        .fetch_one(c)
+        .await
+}
+
+/// Miembros con perfil de conductor y los que tienen o tuvieron un contrato.
+pub async fn drivers(c: &mut PgConnection, s: &Scope<'_>) -> sqlx::Result<Vec<Driver>> {
+    sqlx::query_as::<_, Driver>(
+        "SELECT m.id, m.name, COALESCE(m.document_id, '') AS document_id, COALESCE(m.phone, '') AS phone,
+                COALESCE(m.license_category, '') AS license_category, m.license_expires_on
+         FROM members m JOIN profiles p ON p.id = m.profile_id
+         WHERE m.account_id = $1 AND ($2::uuid IS NULL OR m.id = $2)
+           AND ((m.active AND p.system_key = 'driver') OR EXISTS (SELECT 1 FROM contracts k WHERE k.driver_id = m.id))
+         ORDER BY lower(m.name)",
+    )
+    .bind(s.account_id)
+    .bind(s.own)
+    .fetch_all(c)
+    .await
+}
+
+#[derive(FromRow)]
+struct PaymentRow {
+    id: Uuid,
+    vehicle_id: Uuid,
+    contract_id: Option<Uuid>,
+    member_id: Option<Uuid>,
+    amount: f64,
+    paid_on: NaiveDate,
+    method_key: Option<String>,
+    method_name: Option<String>,
+    reference: Option<String>,
+    type_key: Option<String>,
+    type_name: Option<String>,
+    notes: Option<String>,
+    odometer: Option<f64>,
+    is_deposit: bool,
+}
+
+/// Todo lo que entra: pagos, otros ingresos y fletes terminados.
+pub async fn payments(c: &mut PgConnection, s: &Scope<'_>) -> sqlx::Result<Vec<Payment>> {
+    let rows = sqlx::query_as::<_, PaymentRow>(
+        "SELECT e.id, e.vehicle_id, e.contract_id, e.member_id, e.amount::float8 AS amount,
+                (e.occurred_at AT TIME ZONE $3)::date AS paid_on, pm.system_key AS method_key, pm.name AS method_name,
+                e.reference, it.system_key AS type_key,
+                CASE WHEN e.kind = 'route' THEN 'Flete' ELSE it.name END AS type_name, e.notes,
+                COALESCE(e.end_odometer, e.odometer)::float8 AS odometer, e.is_deposit
+         FROM entries e
+         LEFT JOIN catalog_items pm ON pm.id = e.payment_method_id
+         LEFT JOIN catalog_items it ON it.id = e.income_type_id
+         WHERE e.vehicle_id = ANY($1) AND ($2::uuid IS NULL OR e.member_id = $2 OR e.created_by = $2)
+           AND (e.kind = 'income' OR (e.kind = 'route' AND e.is_freight AND e.end_odometer IS NOT NULL))
+         ORDER BY e.occurred_at, e.created_at",
+    )
+    .bind(s.vehicles)
+    .bind(s.own)
+    .bind(s.timezone)
+    .fetch_all(c)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|r| {
+            let rental = |name: &str| r.type_key.as_deref() == Some(RENTAL.0) || same_name(name, RENTAL.1);
+            let type_name = r.type_name.clone().filter(|n| !rental(n));
+            let note: Vec<String> = [type_name, r.notes].into_iter().flatten().collect();
+            Payment {
+                id: r.id,
+                vehicle_id: r.vehicle_id,
+                contract_id: r.contract_id,
+                driver_id: r.member_id,
+                amount: r.amount,
+                paid_on: r.paid_on,
+                method: r.method_name.and_then(|n| PaymentMethod::from_item(r.method_key.as_deref(), &n)),
+                reference: r.reference,
+                note: (!note.is_empty()).then(|| note.join(" · ")),
+                odometer: r.odometer,
+                is_deposit: r.is_deposit,
+            }
+        })
+        .collect())
+}
+
+/// Valor de cada tipo dentro de un registro, con el descuento repartido.
+const ITEM_COST: &str = "(CASE WHEN e.discount > 0
+        THEN round(i.amount * e.amount / NULLIF(sum(i.amount) OVER (PARTITION BY e.id), 0), 2)
+        ELSE i.amount END)::float8";
+
+#[derive(FromRow)]
+struct LogRow {
+    id: Uuid,
+    vehicle_id: Uuid,
+    type_key: Option<String>,
+    type_name: String,
+    performed_on: NaiveDate,
+    odometer: f64,
+    cost: Option<f64>,
+    workshop: String,
+    notes: Option<String>,
+}
+
+pub async fn maintenance_logs(c: &mut PgConnection, s: &Scope<'_>) -> sqlx::Result<Vec<MaintenanceLog>> {
+    // Un servicio sin odómetro toma la última lectura que había en su fecha.
+    let rows = sqlx::query_as::<_, LogRow>(&format!(
+        "SELECT i.id, e.vehicle_id, t.system_key AS type_key, t.name AS type_name,
+                (e.occurred_at AT TIME ZONE $3)::date AS performed_on,
+                COALESCE(e.odometer, (SELECT max(GREATEST(x.odometer, x.end_odometer)) FROM entries x
+                    WHERE x.vehicle_id = e.vehicle_id AND x.occurred_at <= e.occurred_at), 0)::float8 AS odometer,
+                {ITEM_COST} AS cost, COALESCE(p.name, '') AS workshop,
+                CASE WHEN i.position = 0 THEN e.notes ELSE i.notes END AS notes
+         FROM entries e
+         JOIN entry_items i ON i.entry_id = e.id
+         JOIN catalog_items t ON t.id = i.type_id
+         LEFT JOIN catalog_items p ON p.id = e.place_id
+         WHERE e.kind = 'service' AND e.vehicle_id = ANY($1)
+           AND ($2::uuid IS NULL OR e.member_id = $2 OR e.created_by = $2)
+         ORDER BY e.occurred_at, e.created_at, i.position"
+    ))
+    .bind(s.vehicles)
+    .bind(s.own)
+    .bind(s.timezone)
+    .fetch_all(c)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|r| MaintenanceLog {
+            id: r.id,
+            vehicle_id: r.vehicle_id,
+            service: ServiceRef::from_item(r.type_key.as_deref(), &r.type_name),
+            performed_on: r.performed_on,
+            odometer: r.odometer,
+            cost: r.cost.unwrap_or(0.0),
+            workshop: r.workshop,
+            notes: r.notes,
+        })
+        .collect())
+}
+
+/// Gastos y repostajes. Los que pagaron un documento salen con él.
+pub async fn expenses(c: &mut PgConnection, s: &Scope<'_>, refuels: bool) -> sqlx::Result<Vec<Expense>> {
+    sqlx::query_as::<_, Expense>(&format!(
+        "SELECT i.id, e.vehicle_id, t.name, (e.occurred_at AT TIME ZONE $3)::date AS spent_on,
+                COALESCE({ITEM_COST}, 0) AS amount, e.notes AS note
+         FROM entries e
+         JOIN entry_items i ON i.entry_id = e.id
+         JOIN catalog_items t ON t.id = i.type_id
+         WHERE e.kind = 'expense' AND e.vehicle_id = ANY($1)
+           AND ($2::uuid IS NULL OR e.member_id = $2 OR e.created_by = $2)
+           AND NOT EXISTS (SELECT 1 FROM vehicle_documents d WHERE d.entry_id = e.id)
+         UNION ALL
+         SELECT e.id, e.vehicle_id, 'Repostaje', (e.occurred_at AT TIME ZONE $3)::date, e.amount::float8, e.notes
+         FROM entries e
+         WHERE $4 AND e.kind = 'refuel' AND e.vehicle_id = ANY($1)
+           AND ($2::uuid IS NULL OR e.member_id = $2 OR e.created_by = $2)
+         ORDER BY spent_on"
+    ))
+    .bind(s.vehicles)
+    .bind(s.own)
+    .bind(s.timezone)
+    .bind(refuels)
+    .fetch_all(c)
+    .await
+}
+
+/// Los vencimientos se ven siempre; lo que costó, solo si el registro es visible.
+pub async fn documents(c: &mut PgConnection, s: &Scope<'_>) -> sqlx::Result<Vec<Document>> {
+    sqlx::query_as::<_, Document>(
+        "SELECT d.id, d.vehicle_id, d.type, d.number, d.issuer, d.issued_on, d.expires_on,
+                CASE WHEN $2::uuid IS NULL OR e.member_id = $2 OR e.created_by = $2
+                     THEN COALESCE(e.amount, 0) ELSE 0 END::float8 AS cost
+         FROM vehicle_documents d LEFT JOIN entries e ON e.id = d.entry_id
+         WHERE d.vehicle_id = ANY($1) ORDER BY d.issued_on, d.created_at",
+    )
+    .bind(s.vehicles)
+    .bind(s.own)
+    .fetch_all(c)
+    .await
+}
+
+#[derive(FromRow)]
+struct PlanRow {
+    id: Uuid,
+    vehicle_id: Uuid,
+    type_key: Option<String>,
+    type_name: String,
+    repeat_distance: Option<f64>,
+    repeat_every: Option<i32>,
+    repeat_unit: Option<String>,
+    due_odometer: Option<f64>,
+    due_date: Option<NaiveDate>,
+    baseline_odometer: Option<f64>,
+    baseline_date: Option<NaiveDate>,
+    created_on: NaiveDate,
+}
+
+impl PlanRow {
+    /// `None` si no se repite ni por distancia ni por tiempo.
+    fn into_plan(self) -> Option<MaintenancePlan> {
+        let unit = self.repeat_unit.as_deref().and_then(RepeatUnit::parse);
+        let period = self.repeat_every.filter(|n| *n > 0).zip(unit);
+        // Un mes no siempre dura lo mismo: se cuenta desde donde empezó este periodo.
+        let start = period.zip(self.due_date).and_then(|((n, unit), due)| sub_period(due, n, unit));
+        let every_days = period.and_then(|(n, unit)| {
+            let from = start.unwrap_or(self.created_on);
+            Some((add_period(from, n, unit)? - from).num_days() as i32)
+        });
+        let every_km = self.repeat_distance.filter(|d| *d > 0.0);
+        if every_km.is_none() && every_days.is_none() {
+            return None;
+        }
+        Some(MaintenancePlan {
+            id: self.id,
+            vehicle_id: self.vehicle_id,
+            service: ServiceRef::from_item(self.type_key.as_deref(), &self.type_name),
+            every_km,
+            every_days,
+            baseline_km: self
+                .baseline_odometer
+                .or_else(|| Some((self.due_odometer? - every_km?).max(0.0)))
+                .unwrap_or(0.0),
+            baseline_on: self.baseline_date.or(start).unwrap_or(self.created_on),
+        })
+    }
+}
+
+fn sub_period(date: NaiveDate, n: i32, unit: RepeatUnit) -> Option<NaiveDate> {
+    let n = n.clamp(1, 10_000) as u32;
+    match unit {
+        RepeatUnit::Day => date.checked_sub_days(Days::new(n as u64)),
+        RepeatUnit::Week => date.checked_sub_days(Days::new(7 * n as u64)),
+        RepeatUnit::Month => date.checked_sub_months(Months::new(n)),
+        RepeatUnit::Year => date.checked_sub_months(Months::new(12 * n)),
+    }
+}
+
+/// Los recordatorios de servicio que se repiten.
+pub async fn maintenance_plans(c: &mut PgConnection, s: &Scope<'_>) -> sqlx::Result<Vec<MaintenancePlan>> {
+    let rows = sqlx::query_as::<_, PlanRow>(
+        "SELECT r.id, r.vehicle_id, t.system_key AS type_key, t.name AS type_name,
+                r.repeat_distance::float8 AS repeat_distance, r.repeat_every, r.repeat_unit,
+                r.due_odometer::float8 AS due_odometer, r.due_date, r.baseline_odometer::float8 AS baseline_odometer,
+                r.baseline_date, (r.created_at AT TIME ZONE $2)::date AS created_on
+         FROM reminders r JOIN catalog_items t ON t.id = r.type_id
+         WHERE r.vehicle_id = ANY($1) AND r.target_kind = 'service' AND r.repeat AND r.completed_at IS NULL
+         ORDER BY r.created_at",
+    )
+    .bind(s.vehicles)
+    .bind(s.timezone)
+    .fetch_all(c)
+    .await?;
+    Ok(rows.into_iter().filter_map(PlanRow::into_plan).collect())
+}
+
+/// Servicios propios de la cuenta, además de los del catálogo del panel.
+pub async fn services(c: &mut PgConnection) -> sqlx::Result<Vec<ServiceRef>> {
+    let rows = sqlx::query_as::<_, (Option<String>, String)>(
+        "SELECT system_key, name FROM catalog_items WHERE kind = 'service_type' AND active ORDER BY lower(name)",
+    )
+    .fetch_all(c)
+    .await?;
+    Ok(rows
+        .iter()
+        .map(|(key, name)| ServiceRef::from_item(key.as_deref(), name))
+        .filter(|s| s.name.is_some())
+        .collect())
+}
+
+/// Promedio diario según las lecturas de los 30 días anteriores a la última.
+pub fn average_daily(readings: &[(DateTime<Utc>, f64)]) -> f64 {
+    let Some(last) = readings.iter().max_by_key(|(at, _)| *at) else { return DEFAULT_DAILY_KM };
+    let since = last.0 - chrono::Duration::days(30);
+    let recent = || readings.iter().filter(|(at, _)| *at >= since);
+    let Some(first) = recent().min_by_key(|(at, _)| *at) else { return DEFAULT_DAILY_KM };
+    let days = (last.0 - first.0).num_hours() as f64 / 24.0;
+    // Con menos de una semana, un viaje largo daría un promedio exagerado.
+    if days < 7.0 {
+        return DEFAULT_DAILY_KM;
+    }
+    ((last.1 - first.1).max(0.0) / days).round()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::TimeZone;
+
+    fn d(y: i32, m: u32, day: u32) -> NaiveDate {
+        NaiveDate::from_ymd_opt(y, m, day).unwrap()
+    }
+
+    #[test]
+    fn services_match_by_key_or_name() {
+        let battery = ServiceRef::from_item(None, "batería");
+        assert_eq!(battery, ServiceRef { service: ServiceType::Battery, name: None });
+        let renamed = ServiceRef::from_item(Some("oil_change"), "Aceite y filtro");
+        assert_eq!(renamed.service, ServiceType::OilChange);
+        let own = ServiceRef::from_item(None, "Lavado");
+        assert_eq!(own.keyed(), None);
+        assert_eq!(own.name.as_deref(), Some("Lavado"));
+    }
+
+    #[test]
+    fn monthly_plan_becomes_exact_days() {
+        let row = PlanRow {
+            id: Uuid::nil(),
+            vehicle_id: Uuid::nil(),
+            type_key: None,
+            type_name: "Lavado".into(),
+            repeat_distance: Some(5_000.0),
+            repeat_every: Some(1),
+            repeat_unit: Some("month".into()),
+            due_odometer: Some(25_000.0),
+            due_date: Some(d(2026, 3, 15)),
+            baseline_odometer: None,
+            baseline_date: None,
+            created_on: d(2026, 1, 1),
+        };
+        let plan = row.into_plan().unwrap();
+        assert_eq!(plan.every_days, Some(28));
+        assert_eq!(plan.baseline_on, d(2026, 2, 15));
+        assert_eq!(plan.baseline_km, 20_000.0);
+    }
+
+    #[test]
+    fn average_needs_a_week_of_readings() {
+        let at = |day| Utc.with_ymd_and_hms(2026, 12, day, 12, 0, 0).unwrap();
+        assert_eq!(average_daily(&[]), DEFAULT_DAILY_KM);
+        assert_eq!(average_daily(&[(at(1), 1_000.0), (at(3), 5_000.0)]), DEFAULT_DAILY_KM);
+        assert_eq!(average_daily(&[(at(11), 2_500.0), (at(1), 1_000.0)]), 150.0);
+    }
+}
