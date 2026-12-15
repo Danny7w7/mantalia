@@ -1,0 +1,20 @@
+import type { ReactNode } from 'react'
+import { Button } from '@/components/ui/button'
+import { DialogClose } from '@/components/ui/dialog'
+
+/** Queda pegado abajo para que guardar esté siempre a la vista. */
+export function FormFooter({ submit, children }: { submit: string; children?: ReactNode }) {
+  return (
+    <div className="sticky bottom-0 space-y-3 border-t border-line bg-surface px-5 py-4">
+      {children}
+      <div className="flex gap-3">
+        <DialogClose asChild>
+          <Button className="h-11 sm:h-10">Cancelar</Button>
+        </DialogClose>
+        <Button type="submit" variant="primary" className="h-11 flex-1 sm:h-10">
+          {submit}
+        </Button>
+      </div>
+    </div>
+  )
+}
