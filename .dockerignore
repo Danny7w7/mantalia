@@ -1,0 +1,16 @@
+.git
+.gitignore
+.env
+.env.*
+target
+uploads
+*.log
+docs
+SYSTEM_RULES.md
+docker-compose.yml
+Dockerfile
+.dockerignore
+frontend/node_modules
+frontend/dist
+frontend/local
+frontend/*.tsbuildinfo

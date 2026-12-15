@@ -1,0 +1,34 @@
+services:
+  mantalia:
+    build: .
+    container_name: mantalia
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      # Valores fijos dentro del contenedor (sobrescriben rutas locales del .env)
+      BIND_ADDR: 0.0.0.0:3000
+      STATIC_DIR: /app/static
+      PANEL_DIR: /app/panel
+      UPLOAD_DIR: /app/uploads
+    ports:
+      # Por defecto escucha solo en localhost para poner Nginx/Caddy/Traefik delante.
+      # Si quieres exponerlo directo en el VPS, define MANTALIA_BIND=0.0.0.0 en .env.
+      - "${MANTALIA_BIND:-127.0.0.1}:${MANTALIA_PORT:-3000}:3000"
+    volumes:
+      - mantalia_uploads:/app/uploads
+    extra_hosts:
+      # Permite conectar por host.docker.internal si Postgres está expuesto en el host.
+      - "host.docker.internal:host-gateway"
+    networks:
+      - soplax_db
+
+volumes:
+  mantalia_uploads:
+
+networks:
+  # Red Docker donde ya corre el contenedor PostgreSQL de SoplaX.
+  # Ajusta POSTGRES_NETWORK en .env con el nombre real (ver `docker network ls`).
+  soplax_db:
+    external: true
+    name: ${POSTGRES_NETWORK:-soplax_default}
