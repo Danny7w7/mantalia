@@ -1,0 +1,178 @@
+import { SegmentedControl } from '@/components/fleet/segmented-control'
+import { VisitDetail } from '@/components/fleet/visit-detail'
+import { CloseContractForm } from '@/components/forms/close-contract-form'
+import { ContractForm } from '@/components/forms/contract-form'
+import { DayRateForm } from '@/components/forms/day-rate-form'
+import { DocumentForm } from '@/components/forms/document-form'
+import { DriverForm } from '@/components/forms/driver-form'
+import { MaintenanceForm } from '@/components/forms/maintenance-form'
+import { PaymentForm } from '@/components/forms/payment-form'
+import { PlanForm } from '@/components/forms/plan-form'
+import { RateForm } from '@/components/forms/rate-form'
+import { VehicleForm } from '@/components/forms/vehicle-form'
+import { Dialog, DialogContent, DialogHeader } from '@/components/ui/dialog'
+import { useLast } from '@/hooks/use-last'
+import { useUi, type ModalState } from '@/store/ui-store'
+
+/** Los registros rápidos. Se abren desde cualquier vista con `openModal`. */
+export function Modals() {
+  const { modal, closeModal } = useUi()
+  const shown = useLast(modal)
+  return (
+    <Dialog open={modal !== null} onOpenChange={(open) => !open && closeModal()}>
+      {shown && (
+        <DialogContent>
+          <ModalBody modal={shown} />
+        </DialogContent>
+      )}
+    </Dialog>
+  )
+}
+
+function ModalBody({ modal }: { modal: ModalState }) {
+  const { openModal, closeModal } = useUi()
+  switch (modal.kind) {
+    case 'payment':
+      return (
+        <>
+          <DialogHeader
+            title="Registrar pago rápido"
+            description="El valor se llena con lo que el conductor tiene pendiente."
+          />
+          <PaymentForm
+            vehicleId={modal.vehicleId}
+            contractId={modal.contractId}
+            onDone={closeModal}
+          />
+        </>
+      )
+    case 'maintenance':
+    case 'document':
+      return (
+        <>
+          <DialogHeader
+            title="Registrar mantenimiento o documento"
+            description="Los valores salen del último registro del vehículo."
+          />
+          <div className="px-5 pt-4">
+            <SegmentedControl
+              label="Qué se registra"
+              value={modal.kind}
+              onChange={(kind) => openModal({ kind, vehicleId: modal.vehicleId })}
+              options={[
+                { value: 'maintenance', label: 'Mantenimiento' },
+                { value: 'document', label: 'Documento' },
+              ]}
+            />
+          </div>
+          {modal.kind === 'maintenance' ? (
+            <MaintenanceForm
+              vehicleId={modal.vehicleId}
+              service={modal.service}
+              onDone={closeModal}
+            />
+          ) : (
+            <DocumentForm
+              vehicleId={modal.vehicleId}
+              documentType={modal.documentType}
+              onDone={closeModal}
+            />
+          )}
+        </>
+      )
+    case 'visit':
+      return (
+        <>
+          <DialogHeader
+            title="Detalle del mantenimiento"
+            description="Lo que se hizo y lo que costó cada servicio."
+          />
+          <VisitDetail vehicleId={modal.vehicleId} visitId={modal.visitId} />
+        </>
+      )
+    case 'visit-edit':
+      return (
+        <>
+          <DialogHeader
+            title="Editar mantenimiento"
+            description="Corrige los servicios, los costos o los datos de la visita."
+          />
+          <MaintenanceForm
+            vehicleId={modal.vehicleId}
+            visitId={modal.visitId}
+            onDone={closeModal}
+          />
+        </>
+      )
+    case 'plan':
+      return (
+        <>
+          <DialogHeader
+            title={modal.planId ? 'Editar recordatorio' : 'Programar mantenimiento'}
+            description="Avisa cuando se acerca y vuelve a contar al registrar el servicio."
+          />
+          <PlanForm vehicleId={modal.vehicleId} planId={modal.planId} onDone={closeModal} />
+        </>
+      )
+    case 'vehicle':
+      return (
+        <>
+          <DialogHeader
+            title="Nuevo vehículo"
+            description="Con su conductor y contrato, si ya los tiene."
+          />
+          <VehicleForm onDone={closeModal} />
+        </>
+      )
+    case 'driver':
+      return (
+        <>
+          <DialogHeader
+            title={modal.driverId ? 'Editar conductor' : 'Nuevo conductor'}
+            description="Con la fecha de la licencia, la app avisa antes de que venza."
+          />
+          <DriverForm driverId={modal.driverId} onDone={closeModal} />
+        </>
+      )
+    case 'contract':
+      return (
+        <>
+          <DialogHeader
+            title="Asignar conductor"
+            description="Quién recibe el vehículo, desde cuándo y cuánto paga."
+          />
+          <ContractForm vehicleId={modal.vehicleId} onDone={closeModal} />
+        </>
+      )
+    case 'contract-close':
+      return (
+        <>
+          <DialogHeader
+            title="Cerrar contrato"
+            description="Cuando el conductor devuelve el vehículo."
+          />
+          <CloseContractForm vehicleId={modal.vehicleId} onDone={closeModal} />
+        </>
+      )
+    case 'rate':
+      return (
+        <>
+          <DialogHeader
+            title="Cambiar tarifa"
+            description="Desde la fecha que elijas. Lo anterior no cambia."
+          />
+          <RateForm vehicleId={modal.vehicleId} onDone={closeModal} />
+        </>
+      )
+    case 'day-rate':
+      return (
+        <>
+          <DialogHeader
+            title="Cambiar la cuota de unos días"
+            description="Un festivo, un día de descanso o un acuerdo puntual."
+          />
+          <DayRateForm vehicleId={modal.vehicleId} date={modal.date} onDone={closeModal} />
+        </>
+      )
+  }
+}
