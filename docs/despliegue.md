@@ -72,14 +72,26 @@ Cuando veas `Mantalia escuchando en http://0.0.0.0:3000`, la app y el panel (`/p
 
 ---
 
-## 5. Proxy inverso (Nginx o Caddy)
+## 5. Dominio HTTPS gratis (sin comprar dominio ni usar la IP)
 
-Si usas **Nginx** delante del contenedor:
+Tienes dos opciones gratuitas para tener una URL limpia con HTTPS en tu VPS:
+
+1. **Subdominio de un dominio que ya tengas** (por ejemplo, si SoplaX ya tiene dominio): crea un registro DNS tipo `A` como `mantalia.tudominio.com` apuntando a la IP del VPS. Costo: $0.
+2. **DuckDNS (100% gratis, sin tarjeta y sin mostrar la IP):**
+   - Entra a [duckdns.org](https://www.duckdns.org) e inicia sesión con GitHub.
+   - Crea un subdominio (ej. `mantalia-flota` → `mantalia-flota.duckdns.org`) y pon la IP de tu VPS.
+   - Usa `BASE_URL=https://mantalia-flota.duckdns.org` en `.env` y el mismo nombre en Nginx o Caddy (Let's Encrypt emite el certificado SSL gratis automáticamente).
+
+---
+
+## 6. Proxy inverso (Nginx o Caddy)
+
+Si usas **Nginx** delante del contenedor (puedes sacar el SSL gratis con `certbot --nginx -d mantalia-flota.duckdns.org`):
 
 ```nginx
 server {
     listen 443 ssl http2;
-    server_name mantalia.tudominio.com;
+    server_name mantalia-flota.duckdns.org;
 
     client_max_body_size 30M;
 
@@ -93,17 +105,45 @@ server {
 }
 ```
 
-Si usas **Caddy**:
+Si usas **Caddy** (saca y renueva el certificado HTTPS solo):
 
 ```caddyfile
-mantalia.tudominio.com {
+mantalia-flota.duckdns.org {
     reverse_proxy 127.0.0.1:3000
 }
 ```
 
 ---
 
-## 6. Actualizar a una nueva versión
+## 7. Despliegue automático (CI/CD con GitHub Actions)
+
+El flujo `.github/workflows/deploy.yml` corre en cada `push` a `main`:
+1. Ejecuta todas las pruebas de Rust (`cargo test --locked`) y del frontend (`tsc`, `vitest`, `vite build`).
+2. Si todo pasa, entra por SSH al VPS, hace `git pull --ff-only origin main` y actualiza el contenedor con `docker compose up -d --build --wait --remove-orphans`.
+
+Para activarlo, crea estos secrets en **GitHub → Settings → Secrets and variables → Actions**:
+
+| Secret | Obligatorio | Ejemplo |
+|---|---|---|
+| `VPS_HOST` | Sí | `mantalia-flota.duckdns.org` o IP del VPS |
+| `VPS_USER` | Sí | `ubuntu` o `root` |
+| `VPS_SSH_KEY` | Sí | Contenido de la llave privada SSH (ed25519) |
+| `VPS_PORT` | No | `22` (por defecto) |
+| `VPS_APP_DIR` | No | `~/mantalia` (ruta donde clonaste el repo en el VPS) |
+
+Para generar una llave SSH dedicada desde el VPS:
+
+```bash
+ssh-keygen -t ed25519 -C "github-actions-mantalia" -f ~/.ssh/mantalia_deploy -N ""
+cat ~/.ssh/mantalia_deploy.pub >> ~/.ssh/authorized_keys
+cat ~/.ssh/mantalia_deploy   # copia esta llave privada en el secret VPS_SSH_KEY
+```
+
+Mientras no configures esos secrets, el workflow igual corre las pruebas de CI en verde y omite el paso de despliegue con un aviso.
+
+---
+
+## 8. Actualizar manualmente (si alguna vez lo necesitas)
 
 ```bash
 git pull
