@@ -16,6 +16,8 @@ interface ChoicePickerProps {
   onChange: (key: string) => void
   /** Agrega uno que no está en la lista y devuelve su clave. */
   onAdd: (name: string) => string
+  /** Se puede dejar sin elegir: la clave vacía. */
+  optional?: boolean
   'aria-label'?: string
   'aria-invalid'?: boolean
   'aria-describedby'?: string
@@ -28,6 +30,7 @@ export function ChoicePicker({
   value,
   onChange,
   onAdd,
+  optional,
   ...props
 }: ChoicePickerProps) {
   const [open, setOpen] = useState(false)
@@ -63,7 +66,9 @@ export function ChoicePicker({
           {...props}
         >
           <span className="truncate">
-            {selected ? selected.label : <span className="text-ink-muted">Elegir {noun}</span>}
+            {selected?.label ?? (
+              <span className="text-ink-muted">{optional ? 'Sin indicar' : `Elegir ${noun}`}</span>
+            )}
           </span>
           <ChevronDown className="size-4 shrink-0 text-ink-secondary" aria-hidden="true" />
         </button>
@@ -81,6 +86,15 @@ export function ChoicePicker({
               <Command.List className="scrollbar-slim max-h-56 overflow-y-auto p-1">
                 {matches.length === 0 && (
                   <p className="px-3 py-6 text-center text-xs text-ink-secondary">Sin resultados</p>
+                )}
+                {optional && value && !search && (
+                  <Command.Item
+                    value="none"
+                    onSelect={() => choose('')}
+                    className="flex min-h-9 cursor-pointer items-center rounded-md px-2 text-sm text-ink-secondary data-[selected=true]:bg-line"
+                  >
+                    Sin indicar
+                  </Command.Item>
                 )}
                 {matches.map(({ key, label }) => (
                   <Command.Item

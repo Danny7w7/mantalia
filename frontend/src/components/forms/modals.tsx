@@ -1,4 +1,5 @@
 import { SegmentedControl } from '@/components/fleet/segmented-control'
+import { PaymentDetail } from '@/components/fleet/payment-detail'
 import { VisitDetail } from '@/components/fleet/visit-detail'
 import { CloseContractForm } from '@/components/forms/close-contract-form'
 import { ContractForm } from '@/components/forms/contract-form'
@@ -15,12 +16,14 @@ import { RefuelForm } from '@/components/forms/refuel-form'
 import { VehicleForm } from '@/components/forms/vehicle-form'
 import { Dialog, DialogContent, DialogHeader } from '@/components/ui/dialog'
 import { useLast } from '@/hooks/use-last'
+import { useLinkedModal } from '@/hooks/use-linked-modal'
 import { useUi, type ModalState } from '@/store/ui-store'
 
 /** Los registros rápidos. Se abren desde cualquier vista con `openModal`. */
 export function Modals() {
   const { modal, closeModal } = useUi()
   const shown = useLast(modal)
+  useLinkedModal()
   return (
     <Dialog open={modal !== null} onOpenChange={(open) => !open && closeModal()}>
       {shown && (
@@ -47,6 +50,13 @@ function ModalBody({ modal }: { modal: ModalState }) {
             contractId={modal.contractId}
             onDone={closeModal}
           />
+        </>
+      )
+    case 'payment-detail':
+      return (
+        <>
+          <DialogHeader title="Detalle del pago" description="Lo que se recibió y sus archivos." />
+          <PaymentDetail paymentId={modal.paymentId} />
         </>
       )
     case 'maintenance':

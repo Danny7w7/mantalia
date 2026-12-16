@@ -311,7 +311,7 @@ pub async fn set_vehicles(c: &mut PgConnection, account_id: Uuid, member_id: Uui
 }
 
 /// Miembros activos que se pueden elegir como conductor de un vehículo.
-#[derive(Debug, Clone, FromRow)]
+#[derive(Debug, Clone, FromRow, serde::Serialize)]
 pub struct DriverOption {
     pub id: Uuid,
     pub name: String,

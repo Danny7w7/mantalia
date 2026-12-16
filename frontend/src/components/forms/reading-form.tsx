@@ -3,7 +3,7 @@ import { useState, type FormEvent } from 'react'
 import { toast } from 'sonner'
 import { Field } from '@/components/forms/field'
 import { FormFooter } from '@/components/forms/form-footer'
-import { NumberInput } from '@/components/forms/number-input'
+import { OdometerInput } from '@/components/forms/odometer-input'
 import { VehiclePicker } from '@/components/forms/vehicle-picker'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -77,9 +77,9 @@ export function ReadingForm({ vehicleId, onDone }: { vehicleId?: string; onDone:
             hint={unit && `Marca ${formatDistance(current)}`}
           >
             {(control) => (
-              <NumberInput
+              <OdometerInput
                 {...control}
-                unit="distance"
+                distanceUnit={unit?.vehicle.distanceUnit}
                 value={odometer}
                 onChange={setOdometer}
                 data-autofocus={(vehicleId && hasMouse()) || undefined}

@@ -18,6 +18,17 @@ export function todayISO(now = new Date()): ISODate {
   return isoInAccountZone.format(now)
 }
 
+const timeInAccountZone = new Intl.DateTimeFormat('en-GB', {
+  timeZone: account.timeZone,
+  hour: '2-digit',
+  minute: '2-digit',
+})
+
+/** La hora de la cuenta, `HH:MM` en 24 horas. */
+export function currentTime(now = new Date()): string {
+  return timeInAccountZone.format(now)
+}
+
 export function addDays(date: ISODate, days: number): ISODate {
   return fromUtc(new Date(toUtc(date).getTime() + days * DAY_MS))
 }

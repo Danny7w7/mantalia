@@ -139,6 +139,7 @@ describe('contratos', () => {
       averageDailyKm: 0,
       driverId: null,
       fuelKinds: ['liquid'],
+      distanceUnit: 'km',
     }
     const today = '2026-12-15'
     const reduce = (data: FleetData, ...actions: Parameters<typeof fleetReducer>[1][]) =>
@@ -181,6 +182,7 @@ describe('contratos', () => {
           averageDailyKm: 0,
           driverId: null,
           fuelKinds: ['liquid'],
+          distanceUnit: 'km',
         },
       ],
       payments: [

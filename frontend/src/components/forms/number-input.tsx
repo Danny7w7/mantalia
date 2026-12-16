@@ -13,12 +13,21 @@ interface NumberInputProps extends Omit<ComponentProps<'input'>, 'value' | 'onCh
   value: number | null
   onChange: (value: number | null) => void
   unit?: 'money' | 'distance' | 'days'
+  /** Otra unidad que la de la cuenta, al lado del número. */
+  suffix?: string
 }
 
 const SUFFIX = { distance: account.distanceUnit, days: 'días' }
 
 /** Enteros con separador de miles mientras se escribe. */
-export function NumberInput({ value, onChange, unit, className, ...props }: NumberInputProps) {
+export function NumberInput({
+  value,
+  onChange,
+  unit,
+  suffix,
+  className,
+  ...props
+}: NumberInputProps) {
   return (
     <div className="relative">
       {unit === 'money' && (
@@ -46,7 +55,7 @@ export function NumberInput({ value, onChange, unit, className, ...props }: Numb
       />
       {(unit === 'distance' || unit === 'days') && (
         <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-sm text-ink-secondary">
-          {SUFFIX[unit]}
+          {suffix ?? SUFFIX[unit]}
         </span>
       )}
     </div>

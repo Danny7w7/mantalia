@@ -3,6 +3,7 @@ import { toast } from 'sonner'
 import { SegmentedControl } from '@/components/fleet/segmented-control'
 import { AccountPill } from '@/components/fleet/unit-cells'
 import { Field } from '@/components/forms/field'
+import { FilesField } from '@/components/forms/files-field'
 import { FormFooter } from '@/components/forms/form-footer'
 import { NumberInput } from '@/components/forms/number-input'
 import { VehiclePicker } from '@/components/forms/vehicle-picker'
@@ -68,7 +69,7 @@ interface PaymentFormProps {
 }
 
 export function PaymentForm({ vehicleId, contractId, onDone }: PaymentFormProps) {
-  const { units, today, dispatch } = useFleet()
+  const { units, today, dispatch, attach } = useFleet()
   const payable = units.filter((u) => u.vehicle.driverId || u.vehicle.id === vehicleId)
   const accountOf = (unit: FleetUnit | undefined) =>
     unit && (unitAccounts(unit).find((a) => a.contract.id === contractId) ?? openAccount(unit))
@@ -80,6 +81,7 @@ export function PaymentForm({ vehicleId, contractId, onDone }: PaymentFormProps)
   const [method, setMethod] = useState<PaymentMethod>('cash')
   const [odometer, setOdometer] = useState<number | null>(null)
   const [reference, setReference] = useState('')
+  const [files, setFiles] = useState<File[]>([])
   const [submitted, setSubmitted] = useState(false)
 
   const contract = account?.contract
@@ -126,6 +128,7 @@ export function PaymentForm({ vehicleId, contractId, onDone }: PaymentFormProps)
     if (Object.values(errors).some(Boolean) || !payment || !unit) return
     const saved = { ...payment, id: newId() }
     dispatch({ type: 'payment/added', payment: saved })
+    attach(saved.id, files)
     toast.success(`Pago de ${formatMoney(saved.amount)} registrado`, {
       description: `${unit.vehicle.plate} · ${resultText(after)}`,
       action: {
@@ -256,6 +259,12 @@ export function PaymentForm({ vehicleId, contractId, onDone }: PaymentFormProps)
             )}
           </Field>
         </div>
+        <FilesField
+          entryIds={[]}
+          pending={files}
+          onAdd={(added) => setFiles([...files, ...added])}
+          onDiscard={(file) => setFiles(files.filter((f) => f !== file))}
+        />
       </div>
       <FormFooter submit="Registrar pago">
         {after && (

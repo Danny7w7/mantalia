@@ -1,5 +1,5 @@
 import { account } from '@/lib/account'
-import type { Expense, Refuel } from '@/types/fleet'
+import type { CostDetails, Expense, Refuel } from '@/types/fleet'
 
 const sum = (values: number[]) => values.reduce((total, value) => total + value, 0)
 
@@ -9,6 +9,23 @@ export const expenseTotal = ({ items, discount }: Pick<Expense, 'items' | 'disco
 
 export const refuelTotal = ({ lines, discount }: Pick<Refuel, 'lines' | 'discount'>) =>
   sum(lines.map((line) => line.total)) - discount
+
+export const emptyDetails: CostDetails = {
+  time: null,
+  driverId: null,
+  reason: '',
+  paymentMethod: '',
+  discount: 0,
+}
+
+/** Solo los detalles de un gasto o repostaje. */
+export const pickDetails = (cost: CostDetails): CostDetails => ({
+  time: cost.time,
+  driverId: cost.driverId,
+  reason: cost.reason,
+  paymentMethod: cost.paymentMethod,
+  discount: cost.discount,
+})
 
 export type FuelField = 'price' | 'total' | 'quantity'
 

@@ -33,88 +33,24 @@
     <label class="field">Hora
       <input type="time" name="time" value="{{ v.get("time") }}">{{ errors.html("time")|safe }}
     </label>
-    <label class="field {% if kind == "route" %}span-2{% endif %}">{% if unit == "h" %}Horómetro{% else %}Odómetro{% endif %}{% if kind == "route" %} inicial{% endif %} ({{ unit }}){% if kind == "refuel" || kind == "reading" || kind == "route" %} *{% endif %}
+    <label class="field {% if kind == "route" %}span-2{% endif %}">{% if unit == "h" %}Horómetro{% else %}Odómetro{% endif %}{% if kind == "route" %} inicial{% endif %} ({{ unit }}){% if kind == "route" %} *{% endif %}
       <input type="number" name="odometer" value="{{ v.get("odometer") }}" step="0.1" min="0" inputmode="decimal" class="{{ errors.cls("odometer") }}" data-odometer>
       {% if !last_odo.is_empty() %}<small class="hint">{{ last_odo }}{% if !last_odo_value.is_empty() %} · <button type="button" class="link-button" data-fill="odometer" data-value="{{ last_odo_value }}">Usar este valor</button>{% endif %}</small>{% endif %}
       {{ errors.html("odometer")|safe }}
     </label>
   </div>
 
-  {% if kind == "refuel" %}
-  <fieldset class="group" data-fuel-line>
-    <legend>Combustible</legend>
-    <div class="form-grid">
-      <label class="field span-2">Combustible
-        <select name="fuel" data-fuel-select data-quick-add="fuels" class="{{ errors.cls("fuel") }}">
-          {% for f in fuels %}<option value="{{ f.id }}" data-kind="{{ f.kind }}" data-unit="{{ f.unit }}" {% if v.is("fuel", f.id.as_str()) %}selected{% endif %}>{{ f.name }}</option>{% endfor %}
-          {% if ctx.can_str("fuels", "create") %}<option value="__new__">+ Agregar nuevo…</option>{% endif %}
-        </select>
-        {{ errors.html("fuel")|safe }}
-      </label>
-      <label class="field"><span>Precio por <span data-unit-label>L</span></span>
-        <input type="number" name="price" value="{{ v.get("price") }}" step="any" min="0" inputmode="decimal" data-calc="price">{{ errors.html("price")|safe }}
-      </label>
-      <label class="field">Total ({{ currency }})
-        <input type="number" name="total" value="{{ v.get("total") }}" step="any" min="0" inputmode="decimal" data-calc="total">{{ errors.html("total")|safe }}
-      </label>
-      <label class="field"><span>Cantidad (<span data-unit-label>L</span>)</span>
-        <input type="number" name="qty" value="{{ v.get("qty") }}" step="any" min="0" inputmode="decimal" data-calc="qty" class="{{ errors.cls("qty") }}">
-        {{ errors.html("qty")|safe }}
-      </label>
-      <div class="field">
-        <span class="hint">Escribe dos de los tres valores y el tercero se calcula.</span>
-        <label class="check"><input type="checkbox" name="full" {% if v.checked("full") %}checked{% endif %}> Llené el tanque</label>
-      </div>
-      <div class="form-grid span-2" data-ev hidden>
-        <label class="field">Batería al empezar (%)<input type="number" name="bat_start" value="{{ v.get("bat_start") }}" min="0" max="100" step="any">{{ errors.html("bat_start")|safe }}</label>
-        <label class="field">Batería al terminar (%)<input type="number" name="bat_end" value="{{ v.get("bat_end") }}" min="0" max="100" step="any">{{ errors.html("bat_end")|safe }}</label>
-        <label class="field">Duración de la carga (min)<input type="number" name="duration" value="{{ v.get("duration") }}" min="0" step="1">{{ errors.html("duration")|safe }}</label>
-      </div>
-    </div>
-  </fieldset>
-
-  {% if has_second_tank %}
+  {% if kind == "service" %}
   <fieldset class="group">
-    <label class="check"><input type="checkbox" name="has2" {% if v.checked("has2") %}checked{% endif %}> También cargué el segundo tanque</label>
-    <div class="form-grid" data-show-when="has2" data-fuel-line>
-      <label class="field span-2">Combustible del segundo tanque
-        <select name="fuel2" data-fuel-select class="{{ errors.cls("fuel2") }}">
-          {% for f in fuels %}<option value="{{ f.id }}" data-kind="{{ f.kind }}" data-unit="{{ f.unit }}" {% if v.is("fuel2", f.id.as_str()) %}selected{% endif %}>{{ f.name }}</option>{% endfor %}
-        </select>
-        {{ errors.html("fuel2")|safe }}
-      </label>
-      <label class="field"><span>Precio por <span data-unit-label>L</span></span>
-        <input type="number" name="price2" value="{{ v.get("price2") }}" step="any" min="0" data-calc="price">{{ errors.html("price2")|safe }}
-      </label>
-      <label class="field">Total ({{ currency }})
-        <input type="number" name="total2" value="{{ v.get("total2") }}" step="any" min="0" data-calc="total">{{ errors.html("total2")|safe }}
-      </label>
-      <label class="field"><span>Cantidad (<span data-unit-label>L</span>)</span>
-        <input type="number" name="qty2" value="{{ v.get("qty2") }}" step="any" min="0" data-calc="qty" class="{{ errors.cls("qty2") }}">
-        {{ errors.html("qty2")|safe }}
-      </label>
-      <label class="check"><input type="checkbox" name="full2" {% if v.checked("full2") %}checked{% endif %}> Llené el segundo tanque</label>
-      <div class="form-grid span-2" data-ev hidden>
-        <label class="field">Batería al empezar (%)<input type="number" name="bat_start2" value="{{ v.get("bat_start2") }}" min="0" max="100" step="any">{{ errors.html("bat_start2")|safe }}</label>
-        <label class="field">Batería al terminar (%)<input type="number" name="bat_end2" value="{{ v.get("bat_end2") }}" min="0" max="100" step="any">{{ errors.html("bat_end2")|safe }}</label>
-        <label class="field">Duración (min)<input type="number" name="duration2" value="{{ v.get("duration2") }}" min="0" step="1">{{ errors.html("duration2")|safe }}</label>
-      </div>
-    </div>
-  </fieldset>
-  {% endif %}
-  {% endif %}
-
-  {% if kind == "expense" || kind == "service" %}
-  <fieldset class="group">
-    <legend>{% if kind == "service" %}Servicios realizados{% else %}Gastos{% endif %}</legend>
+    <legend>Servicios realizados</legend>
     {{ errors.html("items")|safe }}
     <div class="rows" id="item-rows" data-sum-group>
       {% for it in items %}
       <div class="row-line">
-        <select name="item_type" data-quick-add="{{ types_slug }}" aria-label="Tipo">
+        <select name="item_type" data-quick-add="service-types" aria-label="Tipo">
           <option value="">Elige el tipo…</option>
           {% for o in types %}<option value="{{ o.value }}" {% if it.a == o.value %}selected{% endif %}>{{ o.label }}</option>{% endfor %}
-          {% if ctx.can_str(types_module, "create") %}<option value="__new__">+ Agregar nuevo…</option>{% endif %}
+          {% if ctx.can_str("service_types", "create") %}<option value="__new__">+ Agregar nuevo…</option>{% endif %}
         </select>
         <input type="number" name="item_amount" value="{{ it.b }}" step="any" min="0" placeholder="Valor ({{ currency }})" aria-label="Valor" data-sum>
         <button type="button" class="icon-button" data-remove-row aria-label="Quitar fila">×</button>
@@ -123,10 +59,10 @@
     </div>
     <template id="item-row-template">
       <div class="row-line">
-        <select name="item_type" data-quick-add="{{ types_slug }}" aria-label="Tipo">
+        <select name="item_type" data-quick-add="service-types" aria-label="Tipo">
           <option value="">Elige el tipo…</option>
           {% for o in types %}<option value="{{ o.value }}">{{ o.label }}</option>{% endfor %}
-          {% if ctx.can_str(types_module, "create") %}<option value="__new__">+ Agregar nuevo…</option>{% endif %}
+          {% if ctx.can_str("service_types", "create") %}<option value="__new__">+ Agregar nuevo…</option>{% endif %}
         </select>
         <input type="number" name="item_amount" step="any" min="0" placeholder="Valor ({{ currency }})" aria-label="Valor" data-sum>
         <button type="button" class="icon-button" data-remove-row aria-label="Quitar fila">×</button>
@@ -294,7 +230,7 @@
   </fieldset>
   {% endif %}
 
-  {% if kind == "expense" || kind == "service" || kind == "income" %}
+  {% if kind == "service" || kind == "income" %}
   <fieldset class="group">
     {% include "entries/_installments.html" %}
   </fieldset>
@@ -303,16 +239,7 @@
   <fieldset class="group">
     <legend>Más detalles</legend>
     <div class="form-grid">
-      {% if kind == "refuel" %}
-      <label class="field span-2">Gasolinera
-        <select name="place" data-quick-add="gas-stations">
-          <option value="">Sin indicar</option>
-          {% for o in stations %}<option value="{{ o.value }}" {% if v.is("place", o.value.as_str()) %}selected{% endif %}>{{ o.label }}</option>{% endfor %}
-          {% if ctx.can_str("gas_stations", "create") %}<option value="__new__">+ Agregar nueva…</option>{% endif %}
-        </select>
-      </label>
-      {% endif %}
-      {% if kind == "expense" || kind == "service" %}
+      {% if kind == "service" %}
       <label class="field span-2">Lugar
         <select name="place" data-quick-add="places">
           <option value="">Sin indicar</option>
@@ -329,7 +256,7 @@
         </select>
       </label>
       {% endif %}
-      {% if kind == "refuel" || kind == "expense" || kind == "route" %}
+      {% if kind == "route" %}
       <label class="field">Motivo
         <select name="reason" data-quick-add="reasons">
           <option value="">Sin indicar</option>
@@ -338,7 +265,7 @@
         </select>
       </label>
       {% endif %}
-      {% if kind == "refuel" || kind == "expense" || kind == "service" || kind == "income" %}
+      {% if kind == "service" || kind == "income" %}
       <label class="field">Método de pago
         <select name="payment" data-quick-add="payment-methods">
           <option value="">Sin indicar</option>
@@ -347,14 +274,11 @@
         </select>
       </label>
       {% endif %}
-      {% if kind == "refuel" || kind == "expense" || kind == "service" %}
+      {% if kind == "service" %}
       <label class="field">Descuento ({{ currency }})
         <input type="number" name="discount" value="{{ v.get("discount") }}" step="any" min="0" class="{{ errors.cls("discount") }}">
         {{ errors.html("discount")|safe }}
       </label>
-      {% endif %}
-      {% if kind == "refuel" %}
-      <label class="check span-2"><input type="checkbox" name="missed" {% if v.checked("missed") %}checked{% endif %}> No registré el repostaje anterior <small class="muted">(el consumo empieza de nuevo desde aquí)</small></label>
       {% endif %}
       <label class="field span-2">Notas
         <textarea name="notes" rows="2">{{ v.get("notes") }}</textarea>

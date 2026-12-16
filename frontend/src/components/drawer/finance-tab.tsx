@@ -66,6 +66,7 @@ export function FinanceTab({ unit }: { unit: FleetUnit }) {
             ],
             note: payment.note,
             amount: payment.amount,
+            onOpen: () => openModal({ kind: 'payment-detail', paymentId: payment.id }),
           }))}
         />
       </div>

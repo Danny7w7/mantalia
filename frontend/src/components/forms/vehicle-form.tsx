@@ -12,6 +12,7 @@ import { FormFooter } from '@/components/forms/form-footer'
 import { NumberInput } from '@/components/forms/number-input'
 import { Input } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
+import { account } from '@/lib/account'
 import { options, VEHICLE_TYPE_LABEL } from '@/lib/catalog'
 import { normalize } from '@/lib/format'
 import { newId } from '@/lib/id'
@@ -72,6 +73,7 @@ export function VehicleForm({ onDone }: { onDone: () => void }) {
       averageDailyKm: DEFAULT_DAILY_KM,
       driverId: null,
       fuelKinds: ['liquid'],
+      distanceUnit: account.distanceUnit,
     }
     const plans: MaintenancePlan[] = oilKm
       ? [

@@ -32,10 +32,6 @@
     const n = Number(el.value);
     return Number.isFinite(n) ? n : null;
   };
-  // Escribe un número en un input numérico, sin ceros de relleno.
-  const put = (el, n, decimals) => {
-    el.value = String(Number(n.toFixed(decimals)));
-  };
 
   // ---------- Generales ----------
   document.addEventListener("change", (e) => {
@@ -228,8 +224,6 @@
     targets.forEach((s) => {
       if ($$("option", s).some((o) => o.value === item.id)) return;
       const opt = new Option(item.name, item.id);
-      const like = $('option[data-kind="liquid"]', s);
-      if (like) Object.assign(opt.dataset, like.dataset);
       const last = $('option[value="__new__"]', s);
       s.insertBefore(opt, last);
     });
@@ -253,41 +247,6 @@
         location.href = `/entries/new/${form.dataset.kind}?${p}`;
       });
     }
-
-    // Precio, total y cantidad: se calcula el valor editado hace más tiempo.
-    $$("[data-fuel-line]", form).forEach((line) => {
-      const field = (n) => $(`[data-calc="${n}"]`, line);
-      const decimals = { price: 4, total: 2, qty: 3 };
-      const filled = ["total", "qty"].every((n) => val(field(n)) !== null);
-      let order = filled ? ["qty", "price", "total"] : ["price", "total", "qty"];
-      line.addEventListener("input", (e) => {
-        const name = e.target.dataset?.calc;
-        if (!name) return;
-        order = [name, ...order.filter((n) => n !== name)];
-        const target = order[2];
-        const p = val(field("price"));
-        const t = val(field("total"));
-        const q = val(field("qty"));
-        let result = null;
-        if (target === "price" && t !== null && q) result = t / q;
-        if (target === "total" && p !== null && q !== null) result = p * q;
-        if (target === "qty" && t !== null && p) result = t / p;
-        if (result !== null && Number.isFinite(result)) put(field(target), result, decimals[target]);
-      });
-
-      const fuel = $("[data-fuel-select]", line);
-      const refreshFuel = () => {
-        const opt = fuel.selectedOptions[0];
-        if (!opt || !opt.dataset.unit) return;
-        $$("[data-unit-label]", line).forEach((s) => (s.textContent = opt.dataset.unit));
-        const ev = $("[data-ev]", line);
-        if (ev) ev.hidden = opt.dataset.kind !== "electric";
-      };
-      if (fuel) {
-        fuel.addEventListener("change", refreshFuel);
-        refreshFuel();
-      }
-    });
 
     // Ruta: distancia y valor calculado con la tarifa.
     const end = $("[data-end-odometer]", form);

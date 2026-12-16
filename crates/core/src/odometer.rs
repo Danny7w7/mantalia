@@ -87,11 +87,6 @@ pub fn is_suspicious_jump(previous: f64, new_value: f64, hours: bool) -> bool {
     new_value - previous > limit && new_value > previous * 1.5
 }
 
-/// Un precio o total mucho mayor que el último del mismo combustible.
-pub fn is_suspicious_price(previous: f64, new_value: f64) -> bool {
-    previous > 0.0 && new_value > previous * 2.0
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

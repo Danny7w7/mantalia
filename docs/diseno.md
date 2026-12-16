@@ -80,10 +80,12 @@ Usa los mismos datos que las páginas: lo que se registra en un lado se ve en el
 | Gasto | Registro de gasto, con un `entry_items` por concepto |
 | Repostaje | Registro de repostaje, con un `refuel_lines` por tanque; el consumo lo calcula el servidor |
 | Lectura de odómetro | Registro de lectura |
-| Fotos y archivos | `attachments` del gasto, repostaje o servicio |
+| Fotos y archivos | `attachments` del gasto, repostaje, servicio o pago |
 
-Al corregir un gasto o repostaje se conserva lo que el panel no muestra: descuento, cuotas,
-motivo, método de pago y conductor. Esos datos solo se escriben en las páginas.
+Los gastos, repostajes y lecturas se crean y corrigen solo en el panel
+(`EntryKind::in_panel`). Sus direcciones viejas, `/entries/new/{tipo}` y
+`/entries/{id}/edit`, abren el formulario del panel con `?new=…` o `?edit=…`. El histórico
+los sigue mostrando. Para corregir uno de un vehículo inactivo hay que activarlo.
 
 Los contratos siguen el permiso de *Ingresos* y los documentos, el de *Gastos*. Solo
 salen los vehículos activos. Los recordatorios de una sola vez y los de gasto se ven

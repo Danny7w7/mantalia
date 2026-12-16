@@ -25,6 +25,8 @@ export interface Vehicle {
   driverId: string | null
   /** Tipo de combustible de cada tanque: uno o dos. */
   fuelKinds: FuelKind[]
+  /** `km`, `mi` o, con horómetro, `h`. */
+  distanceUnit: string
 }
 
 export type FuelKind = 'liquid' | 'lpg' | 'cng' | 'electric'
@@ -180,17 +182,39 @@ export interface VehicleDocument {
 // Otros gastos
 // ---------------------------------------------------------------------------
 
-/** Un gasto que no es servicio ni documento: GPS, financiación, parqueadero. */
-export interface Expense {
+/** Lo que comparten los gastos y los repostajes; todo es opcional. */
+export interface CostDetails {
+  /** `HH:MM`. Sin ella, el servidor toma la hora actual o el mediodía de otro día. */
+  time: string | null
+  /** A quién se le anota: puede ser cualquier persona de la cuenta. */
+  driverId: string | null
+  /** Nombres de las listas de la cuenta; vacío es ninguno. */
+  reason: string
+  paymentMethod: string
+  discount: number
+}
+
+export type InstallmentPeriod = 'monthly' | 'biweekly' | 'weekly'
+
+/** Un gasto que se paga por partes: cada cuota cuenta el día en que vence. */
+export interface Installments {
+  count: number
+  firstOn: ISODate
+  period: InstallmentPeriod
+}
+
+/** Un gasto que no es servicio: GPS, financiación, parqueadero. */
+export interface Expense extends CostDetails {
   id: string
   vehicleId: string
   spentOn: ISODate
   items: { name: string; amount: number }[]
-  /** Se registró en las páginas del servidor; aquí solo se resta. */
-  discount: number
   odometer: number | null
   place: string
   note: string | null
+  installments: Installments | null
+  /** Pagó un documento: se muestra con él y no como otro gasto. */
+  forDocument: boolean
 }
 
 /** Un combustible de la lista de la cuenta. */
@@ -211,17 +235,19 @@ export interface RefuelLine {
   quantity: number
   unit: string
   fullTank: boolean
+  /** Solo en una carga eléctrica: porcentaje de batería y minutos. */
+  batteryStart: number | null
+  batteryEnd: number | null
+  durationMinutes: number | null
 }
 
-export interface Refuel {
+export interface Refuel extends CostDetails {
   id: string
   vehicleId: string
   filledOn: ISODate
   odometer: number
   /** Uno por tanque. */
   lines: RefuelLine[]
-  /** Como en `Expense`. */
-  discount: number
   station: string
   /** Faltó registrar el anterior: el consumo se vuelve a contar desde aquí. */
   missedPrevious: boolean
@@ -262,6 +288,10 @@ export interface FleetData {
   expenses: Expense[]
   /** Nombres de los tipos de gasto de la cuenta. */
   expenseTypes: string[]
+  reasons: string[]
+  paymentMethods: string[]
+  /** Personas de la cuenta; vacío si el usuario solo registra lo suyo. */
+  people: { id: string; name: string }[]
   fuels: Fuel[]
   refuels: Refuel[]
   readings: Reading[]

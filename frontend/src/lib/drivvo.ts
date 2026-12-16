@@ -1,6 +1,7 @@
 import { DOCUMENTS, serviceKey } from '@/lib/catalog'
 import { addDays, addMonths, daysBetween } from '@/lib/dates'
 import { normalize } from '@/lib/format'
+import { emptyDetails } from '@/lib/refuel'
 import type {
   DocumentType,
   Driver,
@@ -136,10 +137,12 @@ export function parseDrivvo(text: string): FleetData {
           ...base,
           spentOn: paidOn,
           items: [{ name, amount }],
-          discount: 0,
           odometer: odometer(row) || null,
           place: '',
           note,
+          installments: null,
+          forDocument: false,
+          ...emptyDetails,
         })
       }
     }
@@ -187,6 +190,7 @@ export function parseDrivvo(text: string): FleetData {
       averageDailyKm: averageDailyKm(own),
       driverId: active && latest ? driverId(latest.row) : null,
       fuelKinds: ['liquid'],
+      distanceUnit: 'km',
     }
   })
 
@@ -201,6 +205,9 @@ export function parseDrivvo(text: string): FleetData {
     documents,
     expenses,
     expenseTypes: [...new Set(expenses.flatMap((e) => e.items.map((item) => item.name)))],
+    reasons: [],
+    paymentMethods: [],
+    people: [],
     fuels: [],
     refuels: [],
     readings: [],

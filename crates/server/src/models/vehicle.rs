@@ -82,7 +82,6 @@ pub struct VehicleBrief {
     pub name: Option<String>,
     pub plate: Option<String>,
     pub distance_unit: String,
-    pub fuel_kind: String,
     pub second_fuel_kind: Option<String>,
     pub active: bool,
 }
@@ -122,9 +121,6 @@ impl VehicleBrief {
     pub fn unit(&self) -> DistanceUnit {
         DistanceUnit::parse(&self.distance_unit).unwrap_or(DistanceUnit::Km)
     }
-    pub fn fuel(&self) -> FuelKind {
-        FuelKind::parse(&self.fuel_kind).unwrap_or(FuelKind::Liquid)
-    }
     pub fn second_fuel(&self) -> Option<FuelKind> {
         self.second_fuel_kind.as_deref().and_then(FuelKind::parse)
     }
@@ -149,7 +145,7 @@ const COLUMNS: &str = "id, vehicle_type, brand, model, year, name, plate, chassi
     tank_capacity, second_fuel_kind, second_tank_capacity, ownership, owner_name, purchase_price, sale_price,
     speed_limit, custom_fields, notes, active";
 
-const BRIEF: &str = "id, brand, model, name, plate, distance_unit, fuel_kind, second_fuel_kind, active";
+const BRIEF: &str = "id, brand, model, name, plate, distance_unit, second_fuel_kind, active";
 
 /// Vehículos que puede ver un miembro (todos o solo los asignados).
 pub async fn accessible(c: &mut PgConnection, member_id: Uuid, only_assigned: bool) -> sqlx::Result<Vec<VehicleBrief>> {

@@ -1,0 +1,52 @@
+import { useEffect } from 'react'
+import { useSearchParams } from 'react-router'
+import { toast } from 'sonner'
+import { useFleet } from '@/store/fleet-store'
+import { useUi, type ModalState } from '@/store/ui-store'
+import type { FleetData } from '@/types/fleet'
+
+/**
+ * El formulario que pide la dirección: `?new=expense&vehicle=…` o
+ * `?edit=expense&id=…`. Así enlazan las páginas del servidor.
+ */
+export function linkedModal(params: URLSearchParams, data: FleetData): ModalState | null {
+  const vehicleId = data.vehicles.find((v) => v.id === params.get('vehicle'))?.id
+  switch (params.get('new')) {
+    case 'expense':
+      return { kind: 'expense', vehicleId }
+    case 'refuel':
+      return { kind: 'refuel', vehicleId }
+    case 'reading':
+      return { kind: 'reading', vehicleId }
+  }
+  const find = <T extends { id: string }>(rows: T[]) => rows.find((r) => r.id === params.get('id'))
+  switch (params.get('edit')) {
+    case 'expense': {
+      const found = find(data.expenses)
+      return found ? { kind: 'expense', vehicleId: found.vehicleId, expenseId: found.id } : null
+    }
+    case 'refuel': {
+      const found = find(data.refuels)
+      return found ? { kind: 'refuel', vehicleId: found.vehicleId, refuelId: found.id } : null
+    }
+    case 'reading': {
+      const found = find(data.readings)
+      return found ? { kind: 'reading', vehicleId: found.vehicleId } : null
+    }
+  }
+  return null
+}
+
+export function useLinkedModal() {
+  const { status, data } = useFleet()
+  const { openModal } = useUi()
+  const [params, setParams] = useSearchParams()
+  useEffect(() => {
+    if (status !== 'ready' || !(params.has('new') || params.has('edit'))) return
+    const modal = linkedModal(params, data)
+    if (modal) openModal(modal)
+    else toast.error('No se encontró el registro')
+    // Sin los parámetros, recargar no vuelve a abrirlo.
+    setParams({}, { replace: true })
+  }, [status, data, params, setParams, openModal])
+}

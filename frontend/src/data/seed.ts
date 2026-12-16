@@ -516,6 +516,9 @@ export function buildSeed(today: ISODate): FleetData {
     documents: [],
     expenses: [],
     expenseTypes: ['Lavado', 'Multa', 'Parqueadero', 'Peaje'],
+    reasons: ['Personal', 'Trabajo'],
+    paymentMethods: ['Efectivo', 'Transferencia'],
+    people: [],
     fuels: [
       { id: 'fuel-1', name: 'Gasolina', kind: 'liquid', unit: 'gal', active: true },
       { id: 'fuel-2', name: 'Diésel', kind: 'liquid', unit: 'gal', active: true },
@@ -541,6 +544,7 @@ export function buildSeed(today: ISODate): FleetData {
       averageDailyKm: seed.dailyKm,
       driverId: seed.contract?.closedOn ? null : driverId,
       fuelKinds: ['liquid'],
+      distanceUnit: 'km',
     })
 
     if (seed.driver && driverId) {

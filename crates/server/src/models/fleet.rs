@@ -13,6 +13,8 @@ use sqlx::{FromRow, PgConnection};
 use uuid::Uuid;
 
 use super::entry::Entry;
+use super::member::DriverOption;
+use crate::fmt::Fmt;
 
 /// Recorrido diario que se supone mientras no haya lecturas suficientes.
 const DEFAULT_DAILY_KM: f64 = 100.0;
@@ -176,6 +178,9 @@ pub struct Vehicle {
     /// Tipo de combustible de cada tanque: uno o dos.
     #[serde(default)]
     pub fuel_kinds: Vec<String>,
+    /// `km`, `mi` o `h`, para maquinaria con horómetro.
+    #[serde(default)]
+    pub distance_unit: String,
 }
 
 #[derive(Debug, Clone, FromRow, Serialize, Deserialize)]
@@ -300,7 +305,42 @@ pub struct Document {
     pub cost: f64,
 }
 
-/// Un gasto que no es servicio ni documento, con uno o varios conceptos.
+/// Lo que comparten los gastos y los repostajes.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CostDetails {
+    /// `HH:MM`. Sin ella se toma la hora actual o, en otro día, el mediodía.
+    pub time: Option<String>,
+    pub driver_id: Option<Uuid>,
+    /// Nombres de las listas de la cuenta; vacío es ninguno.
+    pub reason: String,
+    pub payment_method: String,
+    pub discount: f64,
+}
+
+impl CostDetails {
+    fn from_entry(e: &Entry, fmt: &Fmt) -> Self {
+        Self {
+            time: Some(fmt.input_time(&e.row.occurred_at)),
+            driver_id: e.row.member_id,
+            reason: e.row.reason_name.clone().unwrap_or_default(),
+            payment_method: e.row.payment_name.clone().unwrap_or_default(),
+            discount: float(e.row.discount),
+        }
+    }
+}
+
+/// Cuotas en las que se reparte un gasto.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Installments {
+    pub count: i32,
+    pub first_on: NaiveDate,
+    /// `monthly`, `biweekly` o `weekly`.
+    pub period: String,
+}
+
+/// Un gasto que no es servicio, con uno o varios conceptos.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Expense {
@@ -308,12 +348,15 @@ pub struct Expense {
     pub vehicle_id: Uuid,
     pub spent_on: NaiveDate,
     pub items: Vec<ExpenseItem>,
-    /// Solo de lectura: el panel no lo cambia.
-    #[serde(default)]
-    pub discount: f64,
     pub odometer: Option<f64>,
     pub place: String,
     pub note: Option<String>,
+    pub installments: Option<Installments>,
+    /// Pagó un documento: el panel lo muestra con él y no como otro gasto.
+    #[serde(default)]
+    pub for_document: bool,
+    #[serde(flatten)]
+    pub details: CostDetails,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -323,16 +366,23 @@ pub struct ExpenseItem {
 }
 
 impl Expense {
-    pub fn from_entry(e: &Entry, spent_on: NaiveDate) -> Self {
+    pub fn from_entry(e: &Entry, fmt: &Fmt, for_document: bool) -> Self {
+        let r = &e.row;
         Self {
             id: e.row.id,
             vehicle_id: e.row.vehicle_id,
-            spent_on,
+            spent_on: fmt.local_date(&e.row.occurred_at),
             items: e.items.iter().map(|i| ExpenseItem { name: i.type_name.clone(), amount: float(i.amount) }).collect(),
-            discount: float(e.row.discount),
-            odometer: e.row.odometer.map(float),
-            place: e.row.place_name.clone().unwrap_or_default(),
-            note: e.row.notes.clone(),
+            odometer: r.odometer.map(float),
+            place: r.place_name.clone().unwrap_or_default(),
+            note: r.notes.clone(),
+            installments: r
+                .installments_count
+                .zip(r.installment_first)
+                .zip(r.installment_period.clone())
+                .map(|((count, first_on), period)| Installments { count, first_on, period }),
+            for_document,
+            details: CostDetails::from_entry(e, fmt),
         }
     }
 }
@@ -357,9 +407,6 @@ pub struct Refuel {
     pub odometer: f64,
     /// Uno por tanque.
     pub lines: Vec<RefuelLine>,
-    /// Solo de lectura: el panel no lo cambia.
-    #[serde(default)]
-    pub discount: f64,
     pub station: String,
     /// No se registró el repostaje anterior: el consumo se vuelve a contar desde aquí.
     pub missed_previous: bool,
@@ -367,6 +414,8 @@ pub struct Refuel {
     /// Ya con su unidad. Lo calcula el servidor.
     #[serde(default)]
     pub consumption: Option<String>,
+    #[serde(flatten)]
+    pub details: CostDetails,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -380,14 +429,18 @@ pub struct RefuelLine {
     #[serde(default)]
     pub unit: String,
     pub full_tank: bool,
+    /// Solo en una carga eléctrica: batería al empezar y al terminar, y lo que tardó.
+    pub battery_start: Option<f64>,
+    pub battery_end: Option<f64>,
+    pub duration_minutes: Option<i32>,
 }
 
 impl Refuel {
-    pub fn from_entry(e: &Entry, filled_on: NaiveDate, consumption: Option<String>) -> Self {
+    pub fn from_entry(e: &Entry, fmt: &Fmt, consumption: Option<String>) -> Self {
         Self {
             id: e.row.id,
             vehicle_id: e.row.vehicle_id,
-            filled_on,
+            filled_on: fmt.local_date(&e.row.occurred_at),
             odometer: e.row.odometer.map(float).unwrap_or_default(),
             lines: e
                 .lines
@@ -400,13 +453,16 @@ impl Refuel {
                     quantity: float(l.quantity),
                     unit: l.unit().symbol().into(),
                     full_tank: l.full_tank,
+                    battery_start: l.battery_start_pct.map(float),
+                    battery_end: l.battery_end_pct.map(float),
+                    duration_minutes: l.duration_minutes,
                 })
                 .collect(),
-            discount: float(e.row.discount),
             station: e.row.place_name.clone().unwrap_or_default(),
             missed_previous: e.row.missed_previous,
             note: e.row.notes.clone(),
             consumption,
+            details: CostDetails::from_entry(e, fmt),
         }
     }
 }
@@ -448,6 +504,10 @@ pub struct FleetData {
     pub expenses: Vec<Expense>,
     /// Nombres de los tipos de gasto de la cuenta.
     pub expense_types: Vec<String>,
+    pub reasons: Vec<String>,
+    pub payment_methods: Vec<String>,
+    /// A quién se le puede anotar un gasto: cualquier miembro activo.
+    pub people: Vec<DriverOption>,
     pub fuels: Vec<Fuel>,
     pub refuels: Vec<Refuel>,
     pub readings: Vec<Reading>,

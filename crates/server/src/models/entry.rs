@@ -82,6 +82,10 @@ impl EntryKind {
             Self::Checklist => "Inspección del vehículo",
         }
     }
+    /// Se crea y se corrige en el panel; las páginas solo lo muestran.
+    pub fn in_panel(self) -> bool {
+        matches!(self, Self::Refuel | Self::Expense | Self::Reading)
+    }
     pub fn module(self) -> Module {
         match self {
             Self::Refuel => Module::Refuel,
@@ -785,25 +789,6 @@ pub async fn readings(c: &mut PgConnection, vehicle_id: Uuid, exclude: Option<Uu
         .collect())
 }
 
-/// Último precio unitario y total pagados por un combustible en un vehículo.
-pub async fn last_fuel_price(
-    c: &mut PgConnection,
-    vehicle_id: Uuid,
-    fuel_id: Uuid,
-    exclude: Option<Uuid>,
-) -> sqlx::Result<Option<(Decimal, Decimal)>> {
-    sqlx::query_as::<_, (Decimal, Decimal)>(
-        "SELECT rl.unit_price, rl.total FROM refuel_lines rl JOIN entries e ON e.id = rl.entry_id
-         WHERE e.vehicle_id = $1 AND rl.fuel_id = $2 AND ($3::uuid IS NULL OR e.id <> $3)
-         ORDER BY e.occurred_at DESC LIMIT 1",
-    )
-    .bind(vehicle_id)
-    .bind(fuel_id)
-    .bind(exclude)
-    .fetch_optional(c)
-    .await
-}
-
 /// Repostaje con el mismo odómetro (se considera duplicado).
 pub async fn refuel_at_odometer(
     c: &mut PgConnection,
@@ -897,19 +882,6 @@ pub async fn last_of_type(
     )
     .bind(vehicle_id)
     .bind(type_id)
-    .fetch_optional(c)
-    .await
-}
-
-/// Combustible del último repostaje de un vehículo (para sugerirlo).
-pub async fn last_fuel(c: &mut PgConnection, vehicle_id: Uuid, tank: i16) -> sqlx::Result<Option<Uuid>> {
-    sqlx::query_scalar::<_, Uuid>(
-        "SELECT rl.fuel_id FROM refuel_lines rl JOIN entries e ON e.id = rl.entry_id
-           JOIN catalog_items f ON f.id = rl.fuel_id
-         WHERE e.vehicle_id = $1 AND rl.tank = $2 AND f.active AND NOT f.separate_average ORDER BY e.occurred_at DESC LIMIT 1",
-    )
-    .bind(vehicle_id)
-    .bind(tank)
     .fetch_optional(c)
     .await
 }

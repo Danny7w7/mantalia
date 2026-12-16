@@ -1,24 +1,42 @@
 import { useState, type FormEvent } from 'react'
 import { toast } from 'sonner'
 import { Checkbox } from '@/components/forms/checkbox'
+import { CostDetailsFields } from '@/components/forms/cost-details-fields'
 import { DecimalInput } from '@/components/forms/decimal-input'
 import { DeleteButton } from '@/components/forms/delete-button'
 import { Field } from '@/components/forms/field'
 import { FilesField } from '@/components/forms/files-field'
 import { FormFooter } from '@/components/forms/form-footer'
 import { MoneyInput } from '@/components/forms/money-input'
-import { NumberInput } from '@/components/forms/number-input'
+import { OdometerInput } from '@/components/forms/odometer-input'
 import { VehiclePicker } from '@/components/forms/vehicle-picker'
 import { Input } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
-import { isValidISODate } from '@/lib/dates'
+import { currentTime, isValidISODate } from '@/lib/dates'
 import { vehicleName, type FleetUnit } from '@/lib/fleet'
 import { formatMoney } from '@/lib/format'
 import { newId } from '@/lib/id'
 import { odometerError, odometerWarning } from '@/lib/odometer'
-import { refuelTotal, typeAmount, type FuelAmounts, type FuelField } from '@/lib/refuel'
+import {
+  emptyDetails,
+  pickDetails,
+  refuelTotal,
+  typeAmount,
+  type FuelAmounts,
+  type FuelField,
+} from '@/lib/refuel'
 import { useFleet } from '@/store/fleet-store'
 import type { FleetData, Refuel, RefuelLine } from '@/types/fleet'
+
+type Battery = Pick<RefuelLine, 'batteryStart' | 'batteryEnd' | 'durationMinutes'>
+
+const noBattery: Battery = { batteryStart: null, batteryEnd: null, durationMinutes: null }
+
+const BATTERY_FIELDS: { key: keyof Battery; label: string; suffix: string }[] = [
+  { key: 'batteryStart', label: 'Batería al empezar', suffix: '%' },
+  { key: 'batteryEnd', label: 'Batería al terminar', suffix: '%' },
+  { key: 'durationMinutes', label: 'Duración de la carga', suffix: 'min' },
+]
 
 /** Lo que se puso en un tanque. */
 interface Tank extends FuelAmounts {
@@ -27,6 +45,7 @@ interface Tank extends FuelAmounts {
   used: boolean
   fuelId: string
   full: boolean
+  battery: Battery
   /** Unidad con la que se guardó, mientras no cambie el combustible. */
   saved?: RefuelLine
 }
@@ -55,6 +74,7 @@ function emptyTanks({ fuels, refuels }: FleetData, unit: FleetUnit | undefined):
       quantity: null,
       typed: ['price'],
       full: true,
+      battery: noBattery,
     }
   })
 }
@@ -68,14 +88,21 @@ const savedTank = (line: RefuelLine): Tank => ({
   quantity: line.quantity,
   typed: ['price', 'total'],
   full: line.fullTank,
+  battery: {
+    batteryStart: line.batteryStart,
+    batteryEnd: line.batteryEnd,
+    durationMinutes: line.durationMinutes,
+  },
   saved: line,
 })
 
-const tankError = ({ used, fuelId, price, total, quantity }: Tank) =>
+const tankError = ({ used, fuelId, price, total, quantity, battery }: Tank) =>
   used &&
   ((!fuelId && 'Elige el combustible') ||
     ((price === null || total === null || !quantity) &&
-      'Escribe dos de estos: precio, total y cantidad'))
+      'Escribe dos de estos: precio, total y cantidad') ||
+    (Math.max(battery.batteryStart ?? 0, battery.batteryEnd ?? 0) > 100 &&
+      'La batería va de 0 a 100'))
 
 interface RefuelFormProps {
   vehicleId?: string
@@ -100,6 +127,7 @@ export function RefuelForm({ vehicleId, refuelId, onDone }: RefuelFormProps) {
   const [station, setStation] = useState(refuel?.station ?? '')
   const [missedPrevious, setMissedPrevious] = useState(refuel?.missedPrevious ?? false)
   const [note, setNote] = useState(refuel?.note ?? '')
+  const [details, setDetails] = useState(() => pickDetails(refuel ?? emptyDetails))
   const [files, setFiles] = useState<File[]>([])
   const [submitted, setSubmitted] = useState(false)
 
@@ -111,6 +139,8 @@ export function RefuelForm({ vehicleId, refuelId, onDone }: RefuelFormProps) {
 
   const unitOf = ({ saved, fuelId }: Tank) =>
     saved?.fuelId === fuelId ? saved.unit : (data.fuels.find((f) => f.id === fuelId)?.unit ?? '')
+  const isElectric = (tank: Tank) =>
+    data.fuels.find((f) => f.id === tank.fuelId)?.kind === 'electric'
   const lines = tanks
     .filter((t) => t.used)
     .map((t): RefuelLine => ({
@@ -121,9 +151,9 @@ export function RefuelForm({ vehicleId, refuelId, onDone }: RefuelFormProps) {
       quantity: t.quantity ?? 0,
       unit: unitOf(t),
       fullTank: t.full,
+      ...(isElectric(t) ? t.battery : noBattery),
     }))
-  const discount = refuel?.discount ?? 0
-  const total = refuelTotal({ lines, discount })
+  const total = refuelTotal({ lines, discount: details.discount })
 
   const current = unit?.vehicle.odometer ?? 0
   const errors = {
@@ -136,7 +166,13 @@ export function RefuelForm({ vehicleId, refuelId, onDone }: RefuelFormProps) {
     filledOn:
       (!isValidISODate(filledOn) && 'Elige una fecha') ||
       (filledOn > today && filledOn !== refuel?.filledOn && 'La fecha no puede ser futura'),
-    total: total < 0 && 'El descuento es mayor que el total',
+    time:
+      filledOn === today &&
+      details.time !== null &&
+      details.time !== refuel?.time &&
+      details.time > currentTime() &&
+      'La hora no puede ser futura',
+    discount: total < 0 && 'Es mayor que el total',
   }
 
   /** Un dígito de más en el precio se nota contra la última vez. */
@@ -164,11 +200,11 @@ export function RefuelForm({ vehicleId, refuelId, onDone }: RefuelFormProps) {
         filledOn,
         odometer,
         lines,
-        discount,
         station: station.trim(),
         missedPrevious,
         note: note.trim() || null,
         consumption: null,
+        ...details,
       },
     })
     attach(id, files)
@@ -214,7 +250,12 @@ export function RefuelForm({ vehicleId, refuelId, onDone }: RefuelFormProps) {
             warning={unit && odometerWarning(odometer, current)}
           >
             {(control) => (
-              <NumberInput {...control} unit="distance" value={odometer} onChange={setOdometer} />
+              <OdometerInput
+                {...control}
+                distanceUnit={unit?.vehicle.distanceUnit}
+                value={odometer}
+                onChange={setOdometer}
+              />
             )}
           </Field>
           <Field label="Fecha" error={submitted && errors.filledOn}>
@@ -304,6 +345,36 @@ export function RefuelForm({ vehicleId, refuelId, onDone }: RefuelFormProps) {
                   >
                     Quedó lleno
                   </Checkbox>
+                  {isElectric(tank) && (
+                    <div className="grid grid-cols-2 gap-3">
+                      {BATTERY_FIELDS.map(({ key, label, suffix }) => (
+                        <Field
+                          key={key}
+                          label={label}
+                          className={key === 'durationMinutes' ? 'col-span-2' : undefined}
+                        >
+                          {(control) => (
+                            <DecimalInput
+                              {...control}
+                              suffix={suffix}
+                              value={tank.battery[key]}
+                              onChange={(value) =>
+                                changeTank(tank.tank, {
+                                  battery: {
+                                    ...tank.battery,
+                                    [key]:
+                                      value !== null && key === 'durationMinutes'
+                                        ? Math.round(value)
+                                        : value,
+                                  },
+                                })
+                              }
+                            />
+                          )}
+                        </Field>
+                      ))}
+                    </div>
+                  )}
                 </>
               )}
             </fieldset>
@@ -340,6 +411,12 @@ export function RefuelForm({ vehicleId, refuelId, onDone }: RefuelFormProps) {
             />
           )}
         </Field>
+        <CostDetailsFields
+          value={details}
+          onChange={setDetails}
+          timeError={submitted && errors.time}
+          discountError={submitted && errors.discount}
+        />
         <FilesField
           entryIds={[id]}
           pending={files}
@@ -358,16 +435,16 @@ export function RefuelForm({ vehicleId, refuelId, onDone }: RefuelFormProps) {
         )}
       </div>
       <FormFooter submit={refuel ? 'Guardar cambios' : 'Guardar repostaje'}>
-        {submitted && (errors.empty || errors.total) && (
+        {submitted && errors.empty && (
           <p role="alert" className="text-xs text-danger">
-            {errors.empty || errors.total}
+            {errors.empty}
           </p>
         )}
         <p
           className="flex items-baseline justify-between text-xs text-ink-secondary"
           aria-live="polite"
         >
-          {discount > 0 ? `Total con descuento de ${formatMoney(discount)}` : 'Total'}
+          {details.discount > 0 ? 'Total con descuento' : 'Total'}
           <span className="font-mono text-base font-semibold tabular-nums text-ink">
             {formatMoney(total)}
           </span>

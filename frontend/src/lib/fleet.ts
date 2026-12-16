@@ -109,15 +109,17 @@ export function buildUnits(data: FleetData, today: ISODate): FleetUnit[] {
         detail: [d.issuer],
         note: null,
       })),
-      ...(expenses.get(vehicle.id) ?? []).map((e): Outlay => ({
-        id: e.id,
-        kind: 'expense',
-        name: e.items.map((item) => item.name).join(', '),
-        on: e.spentOn,
-        amount: expenseTotal(e),
-        detail: [e.place],
-        note: e.note,
-      })),
+      ...(expenses.get(vehicle.id) ?? [])
+        .filter((e) => !e.forDocument)
+        .map((e): Outlay => ({
+          id: e.id,
+          kind: 'expense',
+          name: e.items.map((item) => item.name).join(', '),
+          on: e.spentOn,
+          amount: expenseTotal(e),
+          detail: [e.place, e.installments ? `${e.installments.count} cuotas` : ''],
+          note: e.note,
+        })),
       ...(refuels.get(vehicle.id) ?? []).map((r): Outlay => ({
         id: r.id,
         kind: 'refuel',

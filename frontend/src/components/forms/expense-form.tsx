@@ -2,21 +2,23 @@ import { Plus, Trash2 } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
 import { toast } from 'sonner'
 import { ChoicePicker } from '@/components/forms/choice-picker'
+import { CostDetailsFields } from '@/components/forms/cost-details-fields'
 import { DeleteButton } from '@/components/forms/delete-button'
 import { Field } from '@/components/forms/field'
 import { FilesField } from '@/components/forms/files-field'
 import { FormFooter } from '@/components/forms/form-footer'
+import { InstallmentsFields } from '@/components/forms/installments-fields'
 import { MoneyInput } from '@/components/forms/money-input'
-import { NumberInput } from '@/components/forms/number-input'
+import { OdometerInput } from '@/components/forms/odometer-input'
 import { VehiclePicker } from '@/components/forms/vehicle-picker'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { isValidISODate } from '@/lib/dates'
+import { currentTime, isValidISODate } from '@/lib/dates'
 import { vehicleName } from '@/lib/fleet'
 import { formatMoney, normalize } from '@/lib/format'
 import { newId } from '@/lib/id'
 import { odometerWarning } from '@/lib/odometer'
-import { expenseTotal } from '@/lib/refuel'
+import { emptyDetails, expenseTotal, pickDetails } from '@/lib/refuel'
 import { useFleet } from '@/store/fleet-store'
 
 /** Un concepto del gasto; sin nombre mientras no se elige. */
@@ -50,7 +52,9 @@ export function ExpenseForm({ vehicleId, expenseId, onDone }: ExpenseFormProps) 
   const [spentOn, setSpentOn] = useState(expense?.spentOn ?? today)
   const [odometer, setOdometer] = useState(expense?.odometer ?? null)
   const [place, setPlace] = useState(expense?.place ?? '')
+  const [installments, setInstallments] = useState(expense?.installments ?? null)
   const [note, setNote] = useState(expense?.note ?? '')
+  const [details, setDetails] = useState(() => pickDetails(expense ?? emptyDetails))
   const [files, setFiles] = useState<File[]>([])
   const [submitted, setSubmitted] = useState(false)
 
@@ -58,17 +62,26 @@ export function ExpenseForm({ vehicleId, expenseId, onDone }: ExpenseFormProps) 
   const choices = names.map((name) => ({ key: name, label: name }))
   const changeLine = (lineId: string, change: Partial<Line>) =>
     setLines(lines.map((line) => (line.id === lineId ? { ...line, ...change } : line)))
-  const discount = expense?.discount ?? 0
   const items = lines.map(({ name, amount }) => ({ name, amount: amount ?? 0 }))
-  const total = expenseTotal({ items, discount })
+  const total = expenseTotal({ items, discount: details.discount })
 
   const errors = {
     vehicle: !unit && 'Elige el vehículo',
     spentOn:
       (!isValidISODate(spentOn) && 'Elige una fecha') ||
       (spentOn > today && spentOn !== expense?.spentOn && 'La fecha no puede ser futura'),
+    installments:
+      installments !== null &&
+      (((installments.count < 2 || installments.count > 99) && 'Escribe entre 2 y 99 cuotas') ||
+        (!isValidISODate(installments.firstOn) && 'Elige la fecha de la primera cuota')),
     lines: lines.some((line) => lineError(line)) && 'Faltan datos de un concepto',
-    total: total < 0 && 'El descuento es mayor que el total',
+    time:
+      spentOn === today &&
+      details.time !== null &&
+      details.time !== expense?.time &&
+      details.time > currentTime() &&
+      'La hora no puede ser futura',
+    discount: total < 0 && 'Es mayor que el total',
   }
 
   const submit = (event: FormEvent) => {
@@ -82,10 +95,12 @@ export function ExpenseForm({ vehicleId, expenseId, onDone }: ExpenseFormProps) 
         vehicleId: unit.vehicle.id,
         spentOn,
         items,
-        discount,
         odometer,
         place: place.trim(),
         note: note.trim() || null,
+        installments,
+        forDocument: expense?.forDocument ?? false,
+        ...details,
       },
     })
     attach(id, files)
@@ -191,10 +206,21 @@ export function ExpenseForm({ vehicleId, expenseId, onDone }: ExpenseFormProps) 
             warning={unit && odometerWarning(odometer, unit.vehicle.odometer)}
           >
             {(control) => (
-              <NumberInput {...control} unit="distance" value={odometer} onChange={setOdometer} />
+              <OdometerInput
+                {...control}
+                distanceUnit={unit?.vehicle.distanceUnit}
+                value={odometer}
+                onChange={setOdometer}
+              />
             )}
           </Field>
         </div>
+        <InstallmentsFields
+          value={installments}
+          onChange={setInstallments}
+          startsOn={spentOn}
+          error={submitted && errors.installments}
+        />
         <Field label="Lugar (opcional)">
           {(control) => (
             <Input
@@ -215,6 +241,12 @@ export function ExpenseForm({ vehicleId, expenseId, onDone }: ExpenseFormProps) 
             />
           )}
         </Field>
+        <CostDetailsFields
+          value={details}
+          onChange={setDetails}
+          timeError={submitted && errors.time}
+          discountError={submitted && errors.discount}
+        />
         <FilesField
           entryIds={[id]}
           pending={files}
@@ -233,16 +265,11 @@ export function ExpenseForm({ vehicleId, expenseId, onDone }: ExpenseFormProps) 
         )}
       </div>
       <FormFooter submit={expense ? 'Guardar cambios' : 'Guardar gasto'}>
-        {submitted && errors.total && (
-          <p role="alert" className="text-xs text-danger">
-            {errors.total}
-          </p>
-        )}
         <p
           className="flex items-baseline justify-between text-xs text-ink-secondary"
           aria-live="polite"
         >
-          {discount > 0 ? `Total con descuento de ${formatMoney(discount)}` : 'Total'}
+          {details.discount > 0 ? 'Total con descuento' : 'Total'}
           <span className="font-mono text-base font-semibold tabular-nums text-ink">
             {formatMoney(total)}
           </span>

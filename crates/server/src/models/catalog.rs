@@ -170,18 +170,6 @@ pub async fn get(c: &mut PgConnection, id: Uuid) -> sqlx::Result<CatalogItem> {
         .await
 }
 
-/// Combustible sugerido para un vehículo nuevo: el primero de su tipo que no
-/// se promedia aparte (los id v7 conservan el orden de creación).
-pub async fn default_fuel(c: &mut PgConnection, kind: FuelKind) -> sqlx::Result<Option<Uuid>> {
-    sqlx::query_scalar::<_, Uuid>(
-        "SELECT id FROM catalog_items WHERE kind = $1 AND fuel_kind = $2 AND active ORDER BY separate_average, id LIMIT 1",
-    )
-    .bind(CatalogKind::Fuel.as_str())
-    .bind(kind.as_str())
-    .fetch_optional(c)
-    .await
-}
-
 pub struct NewItem<'a> {
     pub kind: CatalogKind,
     pub name: &'a str,

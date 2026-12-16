@@ -16,7 +16,7 @@ use mantalia_core::installments::{self, Period};
 use mantalia_core::odometer;
 use mantalia_core::permissions::{Action as Can, Module, VehicleScope};
 use mantalia_core::reminders::{self, RepeatUnit};
-use mantalia_core::units::DistanceUnit;
+use mantalia_core::units::{DistanceUnit, FuelKind};
 use rust_decimal::prelude::*;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -29,7 +29,7 @@ use crate::error::{sentence, AppError, AppResult};
 use crate::models::catalog::{self, CatalogKind, NewItem};
 use crate::models::entry::{Entry, EntryInput, EntryKind, LineInput, Target};
 use crate::models::fleet::{
-    self, Contract, ContractKind, Document, Driver, Expense, FleetData, Frequency, Fuel, MaintenanceLog,
+    self, Contract, ContractKind, CostDetails, Document, Driver, Expense, FleetData, Frequency, Fuel, MaintenanceLog,
     MaintenancePlan, Payment, Rate, RateException, Reading, Refuel, Scope, ServiceRef, ServiceType, Vehicle,
 };
 use crate::models::vehicle::VEHICLE_TYPES;
@@ -163,23 +163,33 @@ async fn fleet_data(tx: &mut Tx, ctx: &Ctx) -> AppResult<FleetData> {
     if sees(Module::Reading) {
         data.readings = fleet::readings(tx, &scope).await?;
     }
-    let with_files: Vec<&str> = [EntryKind::Expense, EntryKind::Refuel, EntryKind::Service]
+    let with_files: Vec<&str> =
+        [EntryKind::Expense, EntryKind::Refuel, EntryKind::Service, EntryKind::Income, EntryKind::Route]
         .into_iter()
         .filter(|k| sees(k.module()))
         .map(EntryKind::as_str)
         .collect();
     data.attachments = fleet::attachments(tx, &scope, &with_files).await?;
     let mut lists = catalog::all(tx).await?;
-    // El primero de cada tipo es el que se sugiere, como en `catalog::default_fuel`.
+    // El panel sugiere el primero de cada tipo: el más antiguo que no se promedia aparte.
     lists.sort_by_key(|i| (i.separate_average, i.id));
     for item in lists {
         if item.kind == CatalogKind::Fuel.as_str() {
             let kind = item.fuel();
             let unit = ctx.fmt.quantity_unit(kind).symbol();
             data.fuels.push(Fuel { id: item.id, name: item.name, kind: kind.as_str(), unit, active: item.active });
-        } else if item.kind == CatalogKind::ExpenseType.as_str() && item.active {
-            data.expense_types.push(item.name);
+        } else if item.active {
+            match CatalogKind::ALL.into_iter().find(|k| k.as_str() == item.kind) {
+                Some(CatalogKind::ExpenseType) => data.expense_types.push(item.name),
+                Some(CatalogKind::Reason) => data.reasons.push(item.name),
+                Some(CatalogKind::PaymentMethod) => data.payment_methods.push(item.name),
+                _ => {}
+            }
         }
+    }
+    // Con alcance propio, todo lo que se registra es de uno mismo.
+    if ctx.own_scope().is_none() {
+        data.people = member::drivers(tx, ctx.account.id).await?;
     }
 
     data.drivers = fleet::drivers(tx, &scope).await?;
@@ -222,6 +232,7 @@ async fn fleet_data(tx: &mut Tx, ctx: &Ctx) -> AppResult<FleetData> {
                 average_daily_km: fleet::average_daily(own),
                 driver_id,
                 fuel_kinds: [Some(v.fuel_kind), v.second_fuel_kind].into_iter().flatten().collect(),
+                distance_unit: v.distance_unit,
             }
         })
         .collect();
@@ -243,8 +254,7 @@ async fn expenses(tx: &mut Tx, ctx: &Ctx, vehicles: &[Uuid]) -> AppResult<Vec<Ex
     let entries = entry::list(tx, &costs(vehicles, EntryKind::Expense, ctx.own_scope())).await?;
     Ok(entries
         .iter()
-        .filter(|e| !documents.contains(&e.row.id))
-        .map(|e| Expense::from_entry(e, ctx.fmt.local_date(&e.row.occurred_at)))
+        .map(|e| Expense::from_entry(e, &ctx.fmt, documents.contains(&e.row.id)))
         .collect())
 }
 
@@ -265,7 +275,7 @@ async fn refuels(tx: &mut Tx, ctx: &Ctx, vehicles: &[Uuid]) -> AppResult<Vec<Ref
         .filter(|e| visible(ctx, e))
         .map(|e| {
             let consumption = insights.remove(&e.row.id).map(|i| i.consumption).filter(|c| !c.is_empty());
-            Refuel::from_entry(e, ctx.fmt.local_date(&e.row.occurred_at), consumption)
+            Refuel::from_entry(e, &ctx.fmt, consumption)
         })
         .collect())
 }
@@ -704,9 +714,22 @@ impl Change<'_> {
         Ok(Some(current))
     }
 
-    /// Lo que ya tenía el registro, con la fecha nueva. La hora se conserva si la
-    /// fecha no cambió.
-    fn draft(&self, current: Option<&Entry>, vehicle_id: Uuid, kind: EntryKind, on: NaiveDate) -> AppResult<EntryInput> {
+    /// Lo que ya tenía el registro, con la fecha y los detalles nuevos.
+    async fn draft(
+        &mut self,
+        current: Option<&Entry>,
+        vehicle_id: Uuid,
+        kind: EntryKind,
+        on: NaiveDate,
+        details: &CostDetails,
+    ) -> AppResult<EntryInput> {
+        let time = match details.time.as_deref() {
+            Some(t) => match NaiveTime::parse_from_str(t, "%H:%M") {
+                Ok(t) => Some(t),
+                Err(_) => return bad("la hora no es válida"),
+            },
+            None => None,
+        };
         let mut input = match current {
             Some(e) => EntryInput::from_cost(e),
             None => {
@@ -715,10 +738,28 @@ impl Change<'_> {
                 input
             }
         };
-        if current.is_none() || self.ctx.fmt.local_date(&input.occurred_at) != on {
+        // Sin cambios se conserva tal cual, hasta los segundos.
+        let fmt = &self.ctx.fmt;
+        let same = current.is_some()
+            && fmt.local_date(&input.occurred_at) == on
+            && time.is_none_or(|t| fmt.input_time(&input.occurred_at) == t.format("%H:%M").to_string());
+        if !same {
             self.not_future(on)?;
-            input.occurred_at = self.moment(on);
+            input.occurred_at = time.map_or_else(|| self.moment(on), |t| fmt.to_utc(on.and_time(t)));
+            if input.occurred_at > Utc::now() {
+                return bad("la hora no puede ser futura");
+            }
         }
+        if self.ctx.own_scope().is_none() && input.member_id != details.driver_id {
+            if let Some(id) = details.driver_id {
+                self.check_member(id).await?;
+            }
+            input.member_id = details.driver_id;
+        }
+        input.reason_id = self.optional_item(CatalogKind::Reason, &details.reason, "el motivo").await?;
+        input.payment_method_id =
+            self.optional_item(CatalogKind::PaymentMethod, &details.payment_method, "el método de pago").await?;
+        input.discount = money(details.discount)?;
         Ok(input)
     }
 
@@ -730,7 +771,7 @@ impl Change<'_> {
 
     async fn expense_saved(&mut self, x: Expense) -> AppResult<()> {
         let current = self.editing(x.id, x.vehicle_id, EntryKind::Expense).await?;
-        let mut input = self.draft(current.as_ref(), x.vehicle_id, EntryKind::Expense, x.spent_on)?;
+        let mut input = self.draft(current.as_ref(), x.vehicle_id, EntryKind::Expense, x.spent_on, &x.details).await?;
         if x.items.is_empty() || x.items.len() > 50 {
             return bad("agrega entre 1 y 50 conceptos");
         }
@@ -741,11 +782,21 @@ impl Change<'_> {
             input.items.push((type_id, money(item.amount)?));
         }
         input.amount = net(input.items.iter().map(|(_, amount)| *amount).sum(), input.discount)?;
+        input.installments = match &x.installments {
+            Some(parts) => {
+                let Some(period) = Period::parse(&parts.period).filter(|_| (2..=99).contains(&parts.count)) else {
+                    return bad("escribe entre 2 y 99 cuotas");
+                };
+                valid_date(parts.first_on)?;
+                Some((parts.count, parts.first_on, period))
+            }
+            None => None,
+        };
         input.odometer = x.odometer.map(distance).transpose()?;
         if let Some(value) = x.odometer {
             self.check_odometer(x.vehicle_id, x.spent_on, value, &[x.id]).await?;
         }
-        input.place_id = self.place(CatalogKind::Place, &x.place, "el lugar").await?;
+        input.place_id = self.optional_item(CatalogKind::Place, &x.place, "el lugar").await?;
         input.notes = optional(x.note.as_deref(), 2000, "la nota")?;
         self.store(x.id, current.as_ref(), &input).await?;
         if current.is_none() {
@@ -757,7 +808,7 @@ impl Change<'_> {
 
     async fn refuel_saved(&mut self, x: Refuel) -> AppResult<()> {
         let current = self.editing(x.id, x.vehicle_id, EntryKind::Refuel).await?;
-        let mut input = self.draft(current.as_ref(), x.vehicle_id, EntryKind::Refuel, x.filled_on)?;
+        let mut input = self.draft(current.as_ref(), x.vehicle_id, EntryKind::Refuel, x.filled_on, &x.details).await?;
         let tanks: Vec<i16> = x.lines.iter().map(|l| l.tank).collect();
         if !matches!(tanks[..], [1] | [2] | [1, 2]) {
             return bad("revisa los tanques del repostaje");
@@ -776,7 +827,11 @@ impl Change<'_> {
             if quantity.is_zero() {
                 return bad("escribe cuánto combustible se puso");
             }
-            // La unidad y la batería de la carga se conservan si es el mismo combustible.
+            let electric = fuel.fuel() == FuelKind::Electric;
+            if l.duration_minutes.is_some_and(|m| !(0..=100_000).contains(&m)) {
+                return bad("la duración de la carga no es válida");
+            }
+            // La unidad se conserva si es el mismo combustible.
             let same = before.iter().find(|b| b.tank == l.tank && b.fuel_id == l.fuel_id);
             input.lines.push(LineInput {
                 fuel_id: fuel.id,
@@ -789,9 +844,9 @@ impl Change<'_> {
                     |b| b.quantity_unit.clone(),
                 ),
                 full_tank: l.full_tank,
-                battery_start_pct: same.and_then(|b| b.battery_start_pct),
-                battery_end_pct: same.and_then(|b| b.battery_end_pct),
-                duration_minutes: same.and_then(|b| b.duration_minutes),
+                battery_start_pct: l.battery_start.filter(|_| electric).map(percent).transpose()?,
+                battery_end_pct: l.battery_end.filter(|_| electric).map(percent).transpose()?,
+                duration_minutes: l.duration_minutes.filter(|_| electric),
             });
         }
         input.amount = net(input.lines.iter().map(|l| l.total).sum(), input.discount)?;
@@ -802,7 +857,7 @@ impl Change<'_> {
         }
         input.odometer = Some(odometer);
         input.missed_previous = x.missed_previous;
-        input.place_id = self.place(CatalogKind::GasStation, &x.station, "la estación").await?;
+        input.place_id = self.optional_item(CatalogKind::GasStation, &x.station, "la estación").await?;
         input.notes = optional(x.note.as_deref(), 2000, "la nota")?;
         self.store(x.id, current.as_ref(), &input).await
     }
@@ -824,8 +879,8 @@ impl Change<'_> {
         .await
     }
 
-    /// Un lugar escrito a mano; vacío es ninguno.
-    async fn place(&mut self, kind: CatalogKind, name: &str, what: &str) -> AppResult<Option<Uuid>> {
+    /// Un elemento opcional de una lista, por su nombre; vacío es ninguno.
+    async fn optional_item(&mut self, kind: CatalogKind, name: &str, what: &str) -> AppResult<Option<Uuid>> {
         match optional(Some(name), 120, what)? {
             Some(name) => Ok(Some(self.named_item(kind, &name).await?)),
             None => Ok(None),
@@ -844,7 +899,7 @@ impl Change<'_> {
         self.not_future(first.performed_on)?;
         let odometer = distance(first.odometer)?;
         self.check_odometer(first.vehicle_id, first.performed_on, first.odometer, editing).await?;
-        let place = self.place(CatalogKind::Place, &first.workshop, "el taller").await?;
+        let place = self.optional_item(CatalogKind::Place, &first.workshop, "el taller").await?;
         Ok((odometer, place))
     }
 
@@ -1291,10 +1346,17 @@ fn distance(value: f64) -> AppResult<Decimal> {
     }
 }
 
-/// Lo que se pagó, con el descuento que ya tenía el registro.
+fn percent(value: f64) -> AppResult<Decimal> {
+    match Decimal::from_f64(value) {
+        Some(d) if (0.0..=100.0).contains(&value) => Ok(d.round_dp(2)),
+        _ => bad("la batería debe estar entre 0 y 100"),
+    }
+}
+
+/// Lo que se pagó, ya con el descuento.
 fn net(gross: Decimal, discount: Decimal) -> AppResult<Decimal> {
     if discount > gross {
-        return bad("el descuento de este registro es mayor que el total");
+        return bad("el descuento es mayor que el total");
     }
     Ok(gross - discount)
 }
@@ -1382,12 +1444,15 @@ mod tests {
           {"type":"service/added","service":{"service":"other","name":"Bujías"}},
           {"type":"expense/saved","expense":{"id":"018f0000-0000-7000-8000-000000000004",
             "vehicleId":"018f0000-0000-7000-8000-000000000002","spentOn":"2026-12-16",
-            "items":[{"name":"Peaje","amount":12000}],"discount":0,"odometer":null,"place":"","note":null}},
+            "items":[{"name":"Peaje","amount":12000}],"odometer":null,"place":"","note":null,"time":null,
+            "driverId":null,"reason":"","paymentMethod":"Efectivo","discount":0,"forDocument":false,
+            "installments":{"count":3,"firstOn":"2026-12-16","period":"monthly"}}},
           {"type":"refuel/saved","refuel":{"id":"018f0000-0000-7000-8000-000000000005",
             "vehicleId":"018f0000-0000-7000-8000-000000000002","filledOn":"2026-12-16","odometer":1100,
             "lines":[{"tank":1,"fuelId":"018f0000-0000-7000-8000-000000000006","unitPrice":16000,"total":50000,
-              "quantity":3.125,"unit":"gal","fullTank":true}],
-            "discount":0,"station":"","missedPrevious":false,"note":null,"consumption":null}},
+              "quantity":3.125,"unit":"gal","fullTank":true,"batteryStart":null,"batteryEnd":null,"durationMinutes":null}],
+            "time":"08:30","driverId":null,"reason":"","paymentMethod":"","discount":500,"station":"",
+            "missedPrevious":false,"note":null,"consumption":null}},
           {"type":"reading/removed","readingId":"018f0000-0000-7000-8000-000000000007"},
           {"type":"contracts/updated","contracts":[{"id":"018f0000-0000-7000-8000-000000000003",
             "vehicleId":"018f0000-0000-7000-8000-000000000002","driverId":"018f0000-0000-7000-8000-000000000004",

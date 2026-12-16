@@ -5,25 +5,25 @@ use std::collections::HashMap;
 use askama::Template;
 use axum::extract::{Multipart, Path, Query, State};
 use axum::http::header;
-use axum::response::{IntoResponse, Response};
+use axum::response::{IntoResponse, Redirect, Response};
 use axum_extra::extract::CookieJar;
 use chrono::{DateTime, NaiveDateTime, Utc};
 use mantalia_core::checklist::{self, Answers, Question};
 use mantalia_core::installments::Period;
 use mantalia_core::odometer::{self, OdometerProblem};
 use mantalia_core::permissions::Action;
-use mantalia_core::units::{DistanceUnit, FuelKind};
+use mantalia_core::units::DistanceUnit;
 use rust_decimal::prelude::*;
 use uuid::Uuid;
 
-use super::{done, render};
+use super::{done, render, PANEL};
 use crate::auth::Ctx;
 use crate::error::{AppError, AppResult};
 use crate::fmt::Fmt;
 use crate::forms::{self, FormErrors, FormValues, Reader, Upload};
 use crate::models::attachment::{self, AttachmentRow};
 use crate::models::catalog::{self, CatalogItem, CatalogKind};
-use crate::models::entry::{self, Entry, EntryInput, EntryKind, LineInput, StopInput, Target};
+use crate::models::entry::{self, Entry, EntryInput, EntryKind, StopInput, Target};
 use crate::models::vehicle::{self, VehicleBrief};
 use crate::models::{form, member, reminder};
 use crate::views::{self, InsightView, Opt};
@@ -62,13 +62,6 @@ pub async fn choose_kind(ctx: Ctx) -> AppResult<Response> {
 // ---------------------------------------------------------------------------
 // Formulario
 // ---------------------------------------------------------------------------
-
-pub struct FuelOpt {
-    pub id: String,
-    pub name: String,
-    pub kind: &'static str,
-    pub unit: &'static str,
-}
 
 pub struct ChoiceView {
     pub value: String,
@@ -114,16 +107,11 @@ struct FormPage {
     unit: &'static str,
     last_odo: String,
     last_odo_value: String,
-    has_second_tank: bool,
-    fuels: Vec<FuelOpt>,
-    stations: Vec<Opt>,
     places: Vec<Opt>,
     reasons: Vec<Opt>,
     payments: Vec<Opt>,
     drivers: Vec<Opt>,
     types: Vec<Opt>,
-    types_slug: &'static str,
-    types_module: &'static str,
     income_types: Vec<Opt>,
     forms: Vec<Opt>,
     items: Vec<RowPair>,
@@ -263,7 +251,6 @@ async fn form_page(
     }
     tx.commit().await?;
 
-    let fmt = &ctx.fmt;
     let questions = questions_src
         .iter()
         .map(|q| {
@@ -280,18 +267,6 @@ async fn form_page(
         })
         .collect();
 
-    let fuels = lk
-        .items
-        .iter()
-        .filter(|i| i.kind == "fuel" && (i.active || v.contains("fuel", &i.id.to_string()) || v.contains("fuel2", &i.id.to_string())))
-        .map(|i| FuelOpt {
-            id: i.id.to_string(),
-            name: i.name.clone(),
-            kind: i.fuel().as_str(),
-            unit: fmt.quantity_unit(i.fuel()).symbol(),
-        })
-        .collect();
-
     let mut vehicles: Vec<Opt> = ctx
         .vehicles
         .iter()
@@ -302,13 +277,8 @@ async fn form_page(
         vehicles = Vec::new();
     }
 
-    let (types_kind, types_slug, types_module) = if kind == EntryKind::Service {
-        (CatalogKind::ServiceType, "service-types", "service_types")
-    } else {
-        (CatalogKind::ExpenseType, "expense-types", "expense_types")
-    };
     let item_types: Vec<&str> = v.all("item_type");
-    let types = lk.opts_multi(types_kind, &item_types);
+    let types = lk.opts_multi(CatalogKind::ServiceType, &item_types);
     let mut items: Vec<RowPair> = item_types
         .iter()
         .zip(v.all("item_amount").iter().chain(std::iter::repeat(&"")))
@@ -344,18 +314,13 @@ async fn form_page(
         editing: editing.is_some(),
         entry_id: editing.map(|e| e.row.id.to_string()).unwrap_or_default(),
         unit: vehicle.as_ref().map(|x| x.unit().label()).unwrap_or("km"),
-        has_second_tank: vehicle.as_ref().map(|x| x.second_fuel().is_some()).unwrap_or(false),
         last_odo,
         last_odo_value,
-        fuels,
-        stations: lk.opts(CatalogKind::GasStation, v.get("place")),
         places: lk.opts(CatalogKind::Place, v.get("place")),
         reasons: lk.opts(CatalogKind::Reason, v.get("reason")),
         payments: lk.opts(CatalogKind::PaymentMethod, v.get("payment")),
         drivers,
         types,
-        types_slug,
-        types_module,
         income_types: lk.opts(CatalogKind::IncomeType, v.get("income_type")),
         forms,
         items,
@@ -385,6 +350,11 @@ pub async fn new_page(
     let kind = EntryKind::parse(&kind).ok_or(AppError::NotFound)?;
     ctx.require(kind.module(), Action::Create)?;
     let q = FormValues::new(q);
+    if kind.in_panel() {
+        let vehicle = vehicle_from(&ctx, q.get("vehicle")).filter(|v| v.active).or_else(|| ctx.current.clone());
+        let vehicle = vehicle.filter(|v| v.active).map(|v| format!("&vehicle={}", v.id)).unwrap_or_default();
+        return Ok(Redirect::to(&format!("{PANEL}?new={}{vehicle}", kind.as_str())).into_response());
+    }
     let Some(vehicle) = vehicle_from(&ctx, q.get("vehicle")).filter(|v| v.active).or_else(|| default_vehicle(&ctx)) else {
         let jar = CookieJar::new();
         return Ok(done(jar, "Primero agrega un vehículo activo.", "/vehicles/new").into_response());
@@ -403,30 +373,7 @@ pub async fn new_page(
     }
     let mut tx = ctx.tx(&state.db).await?;
     match kind {
-        EntryKind::Refuel => {
-            v.set("full", "on");
-            v.set("full2", "on");
-            let fuel = match entry::last_fuel(&mut tx, vehicle.id, 1).await? {
-                Some(f) => Some(f),
-                None => catalog::default_fuel(&mut tx, vehicle.fuel()).await?,
-            };
-            if let Some(f) = fuel {
-                v.set("fuel", f.to_string());
-                if let Some((price, _)) = entry::last_fuel_price(&mut tx, vehicle.id, f, None).await? {
-                    v.set("price", price.normalize().to_string());
-                }
-            }
-            if let Some(kind2) = vehicle.second_fuel() {
-                let fuel2 = match entry::last_fuel(&mut tx, vehicle.id, 2).await? {
-                    Some(f) => Some(f),
-                    None => catalog::default_fuel(&mut tx, kind2).await?,
-                };
-                if let Some(f) = fuel2 {
-                    v.set("fuel2", f.to_string());
-                }
-            }
-        }
-        EntryKind::Expense | EntryKind::Service => {
+        EntryKind::Service => {
             if q.has("type") {
                 v.push("item_type", q.get("type"));
                 v.push("item_amount", "");
@@ -473,9 +420,6 @@ fn values_from(fmt: &Fmt, e: &Entry) -> FormValues {
     if !r.discount.is_zero() {
         v.set("discount", s(r.discount));
     }
-    if r.missed_previous {
-        v.set("missed", "on");
-    }
     // En una ruta, el valor calculado con la tarifa se deja vacío para que se
     // recalcule si cambian los odómetros.
     let distance = r.end_odometer.zip(r.odometer).map(|(b, a)| b - a).unwrap_or_default();
@@ -498,28 +442,6 @@ fn values_from(fmt: &Fmt, e: &Entry) -> FormValues {
     for i in &e.items {
         v.push("item_type", i.type_id.to_string());
         v.push("item_amount", s(i.amount));
-    }
-    for l in &e.lines {
-        let suffix = if l.tank == 2 { "2" } else { "" };
-        if l.tank == 2 {
-            v.set("has2", "on");
-        }
-        v.set(&format!("fuel{suffix}"), l.fuel_id.to_string());
-        v.set(&format!("price{suffix}"), s(l.unit_price));
-        v.set(&format!("total{suffix}"), s(l.total));
-        v.set(&format!("qty{suffix}"), s(l.quantity));
-        if l.full_tank {
-            v.set(&format!("full{suffix}"), "on");
-        }
-        if let Some(b) = l.battery_start_pct {
-            v.set(&format!("bat_start{suffix}"), s(b));
-        }
-        if let Some(b) = l.battery_end_pct {
-            v.set(&format!("bat_end{suffix}"), s(b));
-        }
-        if let Some(d) = l.duration_minutes {
-            v.set(&format!("duration{suffix}"), d.to_string());
-        }
     }
     // Rutas
     if let Some(t) = r.ended_at {
@@ -578,6 +500,13 @@ pub async fn edit_page(State(state): State<AppState>, ctx: Ctx, Path(id): Path<U
     tx.commit().await?;
     check_visible(&ctx, &e)?;
     ctx.require(e.kind().module(), Action::Edit)?;
+    if e.kind().in_panel() {
+        // El panel solo trabaja con los vehículos activos.
+        if !ctx.vehicle(e.row.vehicle_id)?.active {
+            return Err(AppError::BadRequest("el vehículo está inactivo. Actívalo para corregir este registro".into()));
+        }
+        return Ok(Redirect::to(&format!("{PANEL}?edit={}&id={id}", e.kind().as_str())).into_response());
+    }
     let v = values_from(&ctx.fmt, &e);
     form_page(&state, ctx, e.kind(), Some(&e), v, FormErrors::default(), vec![]).await
 }
@@ -595,53 +524,6 @@ fn local_dt(fmt: &Fmt, r: &mut Reader, date_key: &str, time_key: &str) -> Option
     let d = r.date(date_key)?;
     let t = r.time(time_key);
     Some(fmt.to_utc(NaiveDateTime::new(d, t)))
-}
-
-fn parse_line(r: &mut Reader, lk: &Lookups, fmt: &Fmt, suffix: &str, tank: i16) -> Option<LineInput> {
-    let k = |name: &str| format!("{name}{suffix}");
-    let fuel_id = r.uuid(&k("fuel"));
-    let fuel = lk.check(fuel_id, CatalogKind::Fuel).and_then(|id| lk.by_id.get(&id));
-    if fuel.is_none() {
-        r.errors.add(&k("fuel"), "Elige el combustible.");
-    }
-    let price = r.non_negative(&k("price"));
-    let total = r.non_negative(&k("total"));
-    let qty = r.non_negative(&k("qty"));
-    let (price, total, qty) = match (price, total, qty) {
-        (Some(p), Some(t), Some(q)) => (p, t, q),
-        (Some(p), Some(t), None) if !p.is_zero() => (p, t, (t / p).round_dp(3)),
-        (Some(p), None, Some(q)) => (p, (p * q).round_dp(2), q),
-        (None, Some(t), Some(q)) if !q.is_zero() => ((t / q).round_dp(3), t, q),
-        _ => {
-            r.errors.add(&k("qty"), "Completa dos de estos tres: precio, total y cantidad.");
-            return None;
-        }
-    };
-    if qty <= Decimal::ZERO {
-        r.errors.add(&k("qty"), "La cantidad debe ser mayor que cero.");
-    }
-    let bat_start = r.non_negative(&k("bat_start"));
-    let bat_end = r.non_negative(&k("bat_end"));
-    for (key, val) in [(k("bat_start"), bat_start), (k("bat_end"), bat_end)] {
-        if val.map(|b| b > Decimal::ONE_HUNDRED).unwrap_or(false) {
-            r.errors.add(&key, "Debe estar entre 0 y 100.");
-        }
-    }
-    let duration = r.int(&k("duration"));
-    let fuel = fuel?;
-    let is_ev = fuel.fuel() == FuelKind::Electric;
-    Some(LineInput {
-        fuel_id: fuel.id,
-        tank,
-        unit_price: price,
-        total,
-        quantity: qty,
-        quantity_unit: fmt.quantity_unit(fuel.fuel()).as_str().to_string(),
-        full_tank: r.v.checked(&k("full")),
-        battery_start_pct: bat_start.filter(|_| is_ev),
-        battery_end_pct: bat_end.filter(|_| is_ev),
-        duration_minutes: duration.filter(|_| is_ev),
-    })
 }
 
 fn parse_installments(r: &mut Reader, date: Option<DateTime<Utc>>, fmt: &Fmt) -> Option<(i32, chrono::NaiveDate, Period)> {
@@ -666,16 +548,15 @@ fn parse(ctx: &Ctx, kind: EntryKind, v: &FormValues, lk: &Lookups, vehicle: &Veh
         r.errors.add("date", "La fecha es obligatoria.");
     }
     let odometer = r.non_negative("odometer").map(|o| o.round_dp(1));
-    if odometer.is_none() && matches!(kind, EntryKind::Refuel | EntryKind::Reading | EntryKind::Route) && !r.errors.has("odometer") {
+    if odometer.is_none() && kind == EntryKind::Route && !r.errors.has("odometer") {
         r.errors.add("odometer", "Falta el odómetro.");
     }
     let member_id = match ctx.own_scope() {
         Some(own) => Some(own),
         None => r.uuid("member").filter(|id| lk.drivers.iter().any(|d| d.id == *id)),
     };
-    let place_kind = if kind == EntryKind::Refuel { CatalogKind::GasStation } else { CatalogKind::Place };
     let place_raw = r.uuid("place");
-    let place_id = lk.check(place_raw, place_kind);
+    let place_id = lk.check(place_raw, CatalogKind::Place);
     let reason_raw = r.uuid("reason");
     let reason_id = lk.check(reason_raw, CatalogKind::Reason);
     let payment_raw = r.uuid("payment");
@@ -684,64 +565,16 @@ fn parse(ctx: &Ctx, kind: EntryKind, v: &FormValues, lk: &Lookups, vehicle: &Veh
     let discount = r.non_negative("discount").unwrap_or(Decimal::ZERO);
 
     let mut input = EntryInput {
-        vehicle_id: vehicle.id,
-        kind,
-        occurred_at: occurred_at.unwrap_or_else(Utc::now),
         odometer,
-        title: None,
-        amount: Decimal::ZERO,
-        discount: Decimal::ZERO,
         member_id,
-        place_id: None,
-        reason_id: None,
-        payment_method_id: None,
-        income_type_id: None,
         notes,
-        missed_previous: false,
-        installments: None,
-        ended_at: None,
-        end_odometer: None,
-        origin_id: None,
-        destination_id: None,
-        rate_per_distance: None,
-        is_freight: false,
-        cargo_type: None,
-        contractor: None,
-        cargo_quantity: None,
-        cargo_unit: None,
-        cargo_weight_kg: None,
-        cargo_volume_m3: None,
-        form_id: None,
-        form_snapshot: None,
-        answers: None,
-        items: vec![],
-        lines: vec![],
-        stops: vec![],
+        ..EntryInput::new(vehicle.id, kind, occurred_at.unwrap_or_else(Utc::now))
     };
 
     match kind {
-        EntryKind::Refuel => {
-            input.place_id = place_id;
-            input.reason_id = reason_id;
-            input.payment_method_id = payment_method_id;
-            input.missed_previous = v.checked("missed");
-            if let Some(l) = parse_line(&mut r, lk, fmt, "", 1) {
-                input.lines.push(l);
-            }
-            if vehicle.second_fuel().is_some() && v.checked("has2") {
-                if let Some(l) = parse_line(&mut r, lk, fmt, "2", 2) {
-                    input.lines.push(l);
-                }
-            }
-            let gross: Decimal = input.lines.iter().map(|l| l.total).sum();
-            if discount > gross {
-                r.errors.add("discount", "El descuento no puede ser mayor que el total.");
-            }
-            input.discount = discount;
-            input.amount = gross - discount.min(gross);
-        }
-        EntryKind::Expense | EntryKind::Service => {
-            let type_kind = if kind == EntryKind::Service { CatalogKind::ServiceType } else { CatalogKind::ExpenseType };
+        // Van en el panel: ver `EntryKind::in_panel`.
+        EntryKind::Refuel | EntryKind::Expense | EntryKind::Reading => {}
+        EntryKind::Service => {
             let types = v.all("item_type");
             let amounts = v.all("item_amount");
             for (i, t) in types.iter().enumerate() {
@@ -749,7 +582,7 @@ fn parse(ctx: &Ctx, kind: EntryKind, v: &FormValues, lk: &Lookups, vehicle: &Veh
                 if t.trim().is_empty() && amount_raw.trim().is_empty() {
                     continue;
                 }
-                let type_id = lk.check(Uuid::parse_str(t.trim()).ok(), type_kind);
+                let type_id = lk.check(Uuid::parse_str(t.trim()).ok(), CatalogKind::ServiceType);
                 let amount = forms::parse_decimal_field(amount_raw).flatten();
                 match (type_id, amount) {
                     (Some(id), Some(a)) if !a.is_sign_negative() => input.items.push((id, a)),
@@ -768,9 +601,6 @@ fn parse(ctx: &Ctx, kind: EntryKind, v: &FormValues, lk: &Lookups, vehicle: &Veh
             input.amount = gross - discount.min(gross);
             input.place_id = place_id;
             input.payment_method_id = payment_method_id;
-            if kind == EntryKind::Expense {
-                input.reason_id = reason_id;
-            }
             input.installments = parse_installments(&mut r, occurred_at, fmt);
         }
         EntryKind::Income => {
@@ -788,7 +618,6 @@ fn parse(ctx: &Ctx, kind: EntryKind, v: &FormValues, lk: &Lookups, vehicle: &Veh
             input.payment_method_id = payment_method_id;
             input.installments = parse_installments(&mut r, occurred_at, fmt);
         }
-        EntryKind::Reading => {}
         EntryKind::Route => {
             let o = r.uuid("origin");
             input.origin_id = lk.check(o, CatalogKind::Place);
@@ -996,6 +825,9 @@ async fn save_entry(
     existing: Option<Entry>,
     mp: Multipart,
 ) -> AppResult<Response> {
+    if kind.in_panel() {
+        return Err(AppError::BadRequest("este registro ahora se guarda desde el panel".into()));
+    }
     let (v, uploads) = forms::read_multipart(mp).await?;
     let Some(vehicle) = vehicle_from(&ctx, v.get("vehicle")) else {
         let mut errors = FormErrors::default();
@@ -1058,31 +890,6 @@ async fn save_entry(
                 errors.add("end_odometer", odometer_message(&ctx.fmt, unit, &e));
             }
         }
-        if kind == EntryKind::Refuel {
-            if let Some(o) = input.odometer {
-                if entry::refuel_at_odometer(&mut tx, vehicle.id, o, exclude).await? {
-                    errors.add("odometer", "Ya hay un repostaje con este mismo odómetro.");
-                }
-            }
-            for l in &input.lines {
-                if let Some((price, total)) = entry::last_fuel_price(&mut tx, vehicle.id, l.fuel_id, exclude).await? {
-                    let sym = ctx.fmt.quantity_unit(lk.by_id.get(&l.fuel_id).map(|f| f.fuel()).unwrap_or(FuelKind::Liquid)).symbol();
-                    if odometer::is_suspicious_price(price.to_f64().unwrap_or(0.0), l.unit_price.to_f64().unwrap_or(0.0)) {
-                        warnings.push(format!(
-                            "El precio por {sym} ({}) es más del doble que el último ({}).",
-                            ctx.fmt.unit_price(&l.unit_price),
-                            ctx.fmt.unit_price(&price)
-                        ));
-                    } else if odometer::is_suspicious_price(total.to_f64().unwrap_or(0.0), l.total.to_f64().unwrap_or(0.0)) {
-                        warnings.push(format!(
-                            "El total ({}) es más del doble que el del último repostaje ({}).",
-                            ctx.fmt.money(&l.total),
-                            ctx.fmt.money(&total)
-                        ));
-                    }
-                }
-            }
-        }
         if kind == EntryKind::Route && input.end_odometer.is_none() {
             if entry::open_route(&mut tx, vehicle.id, exclude).await?.is_some() {
                 errors.add("end_odometer", "Este vehículo ya tiene una ruta en curso. Termínala antes de iniciar otra.");
@@ -1108,7 +915,7 @@ async fn save_entry(
         }
     };
     let mut fulfilled = 0;
-    if existing.is_none() && matches!(kind, EntryKind::Expense | EntryKind::Service) {
+    if existing.is_none() && kind == EntryKind::Service {
         let types: Vec<Uuid> = input.items.iter().map(|(t, _)| *t).collect();
         fulfilled = reminder::fulfil(
             &mut tx,
@@ -1446,7 +1253,11 @@ pub async fn add_files(state: &AppState, ctx: &Ctx, id: Uuid, mp: Multipart) -> 
     let mut tx = ctx.tx(&state.db).await?;
     let e = entry::get(&mut tx, id).await?;
     check_visible(ctx, &e)?;
-    ctx.require(e.kind().module(), Action::Edit)?;
+    // Quien registra sin permiso de editar también adjunta el recibo de lo que registró.
+    let mine = e.row.created_by == Some(ctx.member.id) && ctx.can(e.kind().module(), Action::Create);
+    if !mine {
+        ctx.require(e.kind().module(), Action::Edit)?;
+    }
     let mut errors = FormErrors::default();
     check_uploads(&uploads, &mut errors);
     if let Some(msg) = errors.fields.values().next() {
