@@ -27,6 +27,30 @@ export interface Vehicle {
   fuelKinds: FuelKind[]
   /** `km`, `mi` o, con horómetro, `h`. */
   distanceUnit: string
+  /** Ya tiene registros en esa unidad: no se puede cambiar. */
+  unitLocked: boolean
+  /** Lo que se ve al editar; `null` si el usuario no puede hacerlo. */
+  details: VehicleDetails | null
+}
+
+export type Ownership = 'own' | 'partner' | 'third_party' | 'rented' | 'leased' | 'financed'
+
+/** La ficha completa. Los textos vacíos son datos sin llenar. */
+export interface VehicleDetails {
+  plate: string
+  /** Apodo: identifica al que no tiene placa. */
+  name: string
+  chassis: string
+  vin: string
+  tankCapacity: number | null
+  secondTankCapacity: number | null
+  ownership: Ownership
+  ownerName: string
+  purchasePrice: number | null
+  salePrice: number | null
+  speedLimit: number | null
+  customFields: { label: string; value: string }[]
+  notes: string
 }
 
 export type FuelKind = 'liquid' | 'lpg' | 'cng' | 'electric'
@@ -136,15 +160,33 @@ export interface ServiceRef {
   name?: string
 }
 
-/** Cada cuánto toca un servicio: por distancia, por tiempo o lo que pase primero. */
+export type PeriodUnit = 'day' | 'week' | 'month' | 'year'
+
+export interface Period {
+  count: number
+  unit: PeriodUnit
+}
+
+/**
+ * Un recordatorio. Con intervalo se repite, por distancia, por tiempo o lo que pase
+ * primero; sin `everyKm` ni `every` es de una sola vez.
+ *
+ * Un servicio que se repite se cuenta desde la última vez que se hizo. Los demás
+ * tocan en `dueKm` o `dueOn`.
+ */
 export interface MaintenancePlan extends ServiceRef {
   id: string
   vehicleId: string
+  /** En un gasto, `name` es el tipo de gasto. */
+  target: 'service' | 'expense'
   everyKm: number | null
-  everyDays: number | null
+  every: Period | null
+  dueKm: number | null
+  dueOn: ISODate | null
   /** Punto de partida mientras no haya un servicio registrado de este tipo. */
   baselineKm: number
   baselineOn: ISODate
+  note: string | null
 }
 
 export interface MaintenanceLog extends ServiceRef {
@@ -277,6 +319,8 @@ export interface Attachment {
 
 export interface FleetData {
   vehicles: Vehicle[]
+  /** Fuera de servicio: solo su ficha, sin lo que tienen registrado. */
+  inactiveVehicles: Vehicle[]
   drivers: Driver[]
   contracts: Contract[]
   payments: PaymentRecord[]

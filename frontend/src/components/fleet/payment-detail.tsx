@@ -27,7 +27,12 @@ export function PaymentDetail({ paymentId }: { paymentId: string }) {
             payment.method ? PAYMENT_METHOD_LABEL[payment.method] : 'Sin registrar',
           ],
           ['Referencia', payment.reference ?? 'Sin registrar'],
-          ['Odómetro', payment.odometer ? formatDistance(payment.odometer) : 'Sin registrar'],
+          [
+            'Odómetro',
+            payment.odometer
+              ? formatDistance(payment.odometer, vehicle.distanceUnit)
+              : 'Sin registrar',
+          ],
         ]}
       />
       {payment.note && <p className="text-sm text-ink">{payment.note}</p>}

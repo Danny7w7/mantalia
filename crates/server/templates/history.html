@@ -130,14 +130,6 @@
         {% endfor %}
       </ul>
       {% if reminders_more > 0 %}<p class="small"><a href="/reminders">Ver {{ reminders_more }} más</a></p>{% endif %}
-      {% if !suggestions.is_empty() %}
-      <h3 class="subhead">Sugeridos</h3>
-      <ul class="suggestions">
-        {% for s in suggestions %}
-        <li><a href="{{ s.url }}"><span>+ {{ s.title }}</span><small>{{ s.hint }}</small></a></li>
-        {% endfor %}
-      </ul>
-      {% endif %}
     </section>
     {% endif %}
   </aside>

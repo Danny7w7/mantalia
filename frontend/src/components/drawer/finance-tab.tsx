@@ -62,7 +62,7 @@ export function FinanceTab({ unit }: { unit: FleetUnit }) {
               closed.length > 0 && payment.driverId && drivers.get(payment.driverId),
               payment.method && PAYMENT_METHOD_LABEL[payment.method],
               payment.reference,
-              payment.odometer && formatDistance(payment.odometer),
+              payment.odometer && formatDistance(payment.odometer, unit.vehicle.distanceUnit),
             ],
             note: payment.note,
             amount: payment.amount,

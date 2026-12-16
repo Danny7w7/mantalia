@@ -5,11 +5,12 @@ import { planRemaining } from '@/components/fleet/unit-cells'
 import { Field } from '@/components/forms/field'
 import { FormFooter } from '@/components/forms/form-footer'
 import { NumberInput } from '@/components/forms/number-input'
+import { OdometerInput } from '@/components/forms/odometer-input'
 import { ServicePicker } from '@/components/forms/service-picker'
 import { VehiclePicker } from '@/components/forms/vehicle-picker'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { serviceKey, serviceLabel, SERVICES } from '@/lib/catalog'
+import { planKey, serviceKey, serviceLabel, SERVICES } from '@/lib/catalog'
 import { isValidISODate } from '@/lib/dates'
 import { hasMouse } from '@/lib/device'
 import { findVisit, vehicleName, type FleetUnit } from '@/lib/fleet'
@@ -77,7 +78,8 @@ export function MaintenanceForm({
         note: log.notes ?? undefined,
       }))
     }
-    const service = initial ?? (unit?.plans[0] ? serviceKey(unit.plans[0].plan) : 'oil_change')
+    const next = unit?.plans.find((p) => p.plan.target === 'service')
+    const service = initial ?? (next ? serviceKey(next.plan) : 'oil_change')
     return [{ id: newId(), service, cost: suggest(unit, service) }]
   })
   const [performedOn, setPerformedOn] = useState(visit?.performedOn ?? today)
@@ -103,7 +105,7 @@ export function MaintenanceForm({
     odometer:
       (odometer === null && 'Escribe el odómetro') ||
       // Al corregir, la lectura equivocada puede ser justo la que marca el vehículo.
-      (!visit && odometerError(odometer, current, performedOn, today)),
+      (!visit && odometerError(odometer, unit?.vehicle, performedOn, today)),
     lines: lines.some((line) => lineError(line)) && 'Faltan datos de un servicio',
   }
 
@@ -201,7 +203,7 @@ export function MaintenanceForm({
           {lines.map((line, i) => {
             const error = submitted && lineError(line)
             // Al corregir una visita, el próximo se cuenta desde ella misma: no dice nada.
-            const plan = !visit && unit?.plans.find((p) => serviceKey(p.plan) === line.service)
+            const plan = !visit && unit?.plans.find((p) => planKey(p.plan) === line.service)
             return (
               <div key={line.id}>
                 <div className="flex items-center gap-2">
@@ -273,12 +275,12 @@ export function MaintenanceForm({
           <Field
             label="Odómetro"
             error={submitted && errors.odometer}
-            warning={unit && odometerWarning(odometer, current)}
+            warning={odometerWarning(odometer, unit?.vehicle)}
           >
             {(control) => (
-              <NumberInput
+              <OdometerInput
                 {...control}
-                unit="distance"
+                distanceUnit={unit?.vehicle.distanceUnit}
                 value={odometer}
                 onChange={setOdometer}
                 data-autofocus={(vehicleId && hasMouse()) || undefined}

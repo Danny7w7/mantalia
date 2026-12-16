@@ -15,10 +15,9 @@ use super::render;
 use crate::auth::Ctx;
 use crate::error::AppResult;
 use crate::forms::FormValues;
-use crate::models::catalog::{self, CatalogKind};
 use crate::models::entry::{self, Entry, EntryKind, Filter};
 use crate::models::{reminder, vehicle};
-use crate::views::{self, InsightView, MonthGroup, Opt, ReminderView, Suggestion};
+use crate::views::{self, InsightView, MonthGroup, Opt, ReminderView};
 use crate::{stats, AppState};
 
 pub struct Step {
@@ -41,7 +40,6 @@ struct HistoryPage {
     more_url: String,
     reminders: Vec<ReminderView>,
     reminders_more: usize,
-    suggestions: Vec<Suggestion>,
     steps: Vec<Step>,
     show_onboarding: bool,
     no_vehicles: bool,
@@ -103,7 +101,6 @@ pub async fn page(State(state): State<AppState>, ctx: Ctx, Query(q): Query<Vec<(
             more_url: String::new(),
             reminders: vec![],
             reminders_more: 0,
-            suggestions: vec![],
             steps,
             show_onboarding,
             no_vehicles: true,
@@ -154,17 +151,10 @@ pub async fn page(State(state): State<AppState>, ctx: Ctx, Query(q): Query<Vec<(
 
     // Recordatorios.
     let mut reminders = Vec::new();
-    let mut suggestions = Vec::new();
     if ctx.can(Module::Reminder, Action::View) {
         let rows = reminder::list(&mut tx, &selected, false).await?;
         let odos = vehicle::last_odometers(&mut tx, &selected).await?;
         reminders = views::reminder_views(&ctx, &rows, &odos, ctx.current.is_none());
-        if let Some(cur) = ctx.current.as_ref().filter(|_| ctx.can(Module::Reminder, Action::Create)) {
-            let expense_types = catalog::list(&mut tx, CatalogKind::ExpenseType, true).await?;
-            let service_types = catalog::list(&mut tx, CatalogKind::ServiceType, true).await?;
-            suggestions = views::suggestions(cur.id, &rows, &expense_types, &service_types);
-            suggestions.truncate(4);
-        }
     }
     tx.commit().await?;
 
@@ -183,7 +173,6 @@ pub async fn page(State(state): State<AppState>, ctx: Ctx, Query(q): Query<Vec<(
         more_url: format!("/history?{}", query_string(&more)),
         reminders,
         reminders_more,
-        suggestions,
         steps,
         show_onboarding,
         no_vehicles: false,

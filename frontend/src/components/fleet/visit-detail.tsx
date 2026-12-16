@@ -4,7 +4,7 @@ import { CurrencyText } from '@/components/fleet/currency-text'
 import { planRemaining } from '@/components/fleet/unit-cells'
 import { FilesField } from '@/components/forms/files-field'
 import { Button } from '@/components/ui/button'
-import { serviceKey, serviceLabel } from '@/lib/catalog'
+import { planKey, serviceKey, serviceLabel } from '@/lib/catalog'
 import { formatDate } from '@/lib/dates'
 import { findVisit, vehicleName } from '@/lib/fleet'
 import { formatDistance } from '@/lib/format'
@@ -26,8 +26,8 @@ export function VisitDetail({ vehicleId, visitId }: { vehicleId: string; visitId
 
   /** Cuándo toca de nuevo; solo si nadie lo ha vuelto a hacer desde esta visita. */
   const next = (log: MaintenanceLog) => {
-    const plan = unit.plans.find((p) => serviceKey(p.plan) === serviceKey(log))
-    const isLatest = plan?.lastOn === visit.performedOn && plan.lastKm === visit.odometer
+    const plan = unit.plans.find((p) => planKey(p.plan) === serviceKey(log))
+    const isLatest = plan?.last?.on === visit.performedOn && plan.last.km === visit.odometer
     return plan && isLatest && planRemaining(plan)
   }
 
@@ -38,7 +38,7 @@ export function VisitDetail({ vehicleId, visitId }: { vehicleId: string; visitId
           items={[
             ['Vehículo', `${unit.vehicle.plate} · ${vehicleName(unit.vehicle)}`],
             ['Fecha', formatDate(visit.performedOn)],
-            ['Odómetro', formatDistance(visit.odometer)],
+            ['Odómetro', formatDistance(visit.odometer, unit.vehicle.distanceUnit)],
             ['Taller', visit.workshop || 'Sin registrar'],
           ]}
         />

@@ -9,7 +9,6 @@ pub struct ReminderRow {
     pub id: Uuid,
     pub vehicle_id: Uuid,
     pub target_kind: String,
-    pub type_id: Uuid,
     pub type_name: String,
     pub repeat: bool,
     pub due_odometer: Option<Decimal>,
@@ -17,7 +16,6 @@ pub struct ReminderRow {
     pub repeat_distance: Option<Decimal>,
     pub repeat_every: Option<i32>,
     pub repeat_unit: Option<String>,
-    pub notes: Option<String>,
     pub completed_at: Option<DateTime<Utc>>,
     pub last_notified_at: Option<DateTime<Utc>>,
 }
@@ -51,9 +49,9 @@ impl ReminderRow {
     }
 }
 
-const SELECT: &str = "SELECT r.id, r.vehicle_id, r.target_kind, r.type_id, c.name AS type_name,
+const SELECT: &str = "SELECT r.id, r.vehicle_id, r.target_kind, c.name AS type_name,
         r.repeat, r.due_odometer, r.due_date, r.repeat_distance, r.repeat_every,
-        r.repeat_unit, r.notes, r.completed_at, r.last_notified_at
+        r.repeat_unit, r.completed_at, r.last_notified_at
     FROM reminders r JOIN catalog_items c ON c.id = r.type_id";
 
 pub async fn list(c: &mut PgConnection, vehicle_ids: &[Uuid], include_completed: bool) -> sqlx::Result<Vec<ReminderRow>> {
@@ -69,76 +67,6 @@ pub async fn list(c: &mut PgConnection, vehicle_ids: &[Uuid], include_completed:
 
 pub async fn get(c: &mut PgConnection, id: Uuid) -> sqlx::Result<ReminderRow> {
     sqlx::query_as::<_, ReminderRow>(&format!("{SELECT} WHERE r.id = $1")).bind(id).fetch_one(c).await
-}
-
-pub struct ReminderInput {
-    pub vehicle_id: Uuid,
-    pub target_kind: String,
-    pub type_id: Uuid,
-    pub repeat: bool,
-    pub due_odometer: Option<Decimal>,
-    pub due_date: Option<NaiveDate>,
-    pub repeat_distance: Option<Decimal>,
-    pub repeat_every: Option<i32>,
-    pub repeat_unit: Option<RepeatUnit>,
-    pub notes: Option<String>,
-}
-
-pub async fn save(
-    c: &mut PgConnection,
-    account_id: Uuid,
-    id: Option<Uuid>,
-    created_by: Uuid,
-    r: &ReminderInput,
-) -> sqlx::Result<Uuid> {
-    match id {
-        None => {
-            let id = Uuid::now_v7();
-            sqlx::query(
-                "INSERT INTO reminders (id, account_id, vehicle_id, target_kind, type_id, repeat, due_odometer, due_date,
-                    repeat_distance, repeat_every, repeat_unit, notes, created_by)
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)",
-            )
-            .bind(id)
-            .bind(account_id)
-            .bind(r.vehicle_id)
-            .bind(&r.target_kind)
-            .bind(r.type_id)
-            .bind(r.repeat)
-            .bind(r.due_odometer)
-            .bind(r.due_date)
-            .bind(r.repeat_distance)
-            .bind(r.repeat_every)
-            .bind(r.repeat_unit.map(|u| u.as_str()))
-            .bind(&r.notes)
-            .bind(created_by)
-            .execute(c)
-            .await?;
-            Ok(id)
-        }
-        Some(id) => {
-            sqlx::query(
-                "UPDATE reminders SET vehicle_id = $2, target_kind = $3, type_id = $4, repeat = $5, due_odometer = $6,
-                    due_date = $7, repeat_distance = $8, repeat_every = $9, repeat_unit = $10, notes = $11,
-                    completed_at = NULL, last_notified_at = NULL, updated_at = now()
-                 WHERE id = $1",
-            )
-            .bind(id)
-            .bind(r.vehicle_id)
-            .bind(&r.target_kind)
-            .bind(r.type_id)
-            .bind(r.repeat)
-            .bind(r.due_odometer)
-            .bind(r.due_date)
-            .bind(r.repeat_distance)
-            .bind(r.repeat_every)
-            .bind(r.repeat_unit.map(|u| u.as_str()))
-            .bind(&r.notes)
-            .execute(c)
-            .await?;
-            Ok(id)
-        }
-    }
 }
 
 pub async fn delete(c: &mut PgConnection, id: Uuid) -> sqlx::Result<()> {

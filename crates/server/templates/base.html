@@ -39,11 +39,11 @@
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20V10M12 20V4M19 20v-7"/></svg>Informes</a>
       {% endif %}
       {% if ctx.can_str("reminder", "view") %}
-      <a href="/reminders" {% if nav == "reminders" %}class="active" aria-current="page"{% endif %}>
+      <a href="/panel/mantenimiento">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16V11a6 6 0 1 1 12 0v5l2 2H4l2-2zM10 21h4"/></svg>Recordatorios</a>
       {% endif %}
       {% if ctx.can_str("vehicles", "view") %}
-      <a href="/vehicles" {% if nav == "vehicles" %}class="active" aria-current="page"{% endif %}>
+      <a href="/panel/vehiculos">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 16v-4l2-5h14l2 5v4H3zM3 16v2h3v-2M18 16v2h3v-2M7 12h.01M17 12h.01"/></svg>Vehículos</a>
       {% endif %}
       {% if ctx.can_str("members", "view") %}

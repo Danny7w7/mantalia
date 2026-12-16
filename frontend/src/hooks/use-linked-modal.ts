@@ -18,6 +18,10 @@ export function linkedModal(params: URLSearchParams, data: FleetData): ModalStat
       return { kind: 'refuel', vehicleId }
     case 'reading':
       return { kind: 'reading', vehicleId }
+    case 'plan':
+      return { kind: 'plan', vehicleId }
+    case 'vehicle':
+      return { kind: 'vehicle' }
   }
   const find = <T extends { id: string }>(rows: T[]) => rows.find((r) => r.id === params.get('id'))
   switch (params.get('edit')) {
@@ -32,6 +36,14 @@ export function linkedModal(params: URLSearchParams, data: FleetData): ModalStat
     case 'reading': {
       const found = find(data.readings)
       return found ? { kind: 'reading', vehicleId: found.vehicleId } : null
+    }
+    case 'plan': {
+      const found = find(data.maintenancePlans)
+      return found ? { kind: 'plan', vehicleId: found.vehicleId, planId: found.id } : null
+    }
+    case 'vehicle': {
+      const found = find([...data.vehicles, ...data.inactiveVehicles])
+      return found?.details ? { kind: 'vehicle', vehicleId: found.id } : null
     }
   }
   return null

@@ -129,7 +129,6 @@ pub struct CatalogItem {
     pub address: Option<String>,
     pub fuel_kind: Option<String>,
     pub separate_average: bool,
-    pub system_key: Option<String>,
     pub active: bool,
 }
 

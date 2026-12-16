@@ -137,7 +137,7 @@ export function KpiStrip({ kpis }: { kpis: FleetKpis }) {
           </span>{' '}
           ·{' '}
           <span className="font-medium text-ink">
-            {plural(kpis.upcomingMaintenance, 'mantenimiento', 'mantenimientos')}
+            {plural(kpis.upcomingMaintenance, 'recordatorio', 'recordatorios')}
           </span>
         </p>
         {kpis.expired > 0 ? (

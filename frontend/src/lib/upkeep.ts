@@ -1,6 +1,8 @@
 import { account } from '@/lib/account'
-import { serviceKey } from '@/lib/catalog'
-import { addDays, daysBetween } from '@/lib/dates'
+import { formatPeriod, serviceKey, serviceLabel } from '@/lib/catalog'
+import { addDays, addPeriod, daysBetween } from '@/lib/dates'
+import { formatDistance } from '@/lib/format'
+import type { ModalState } from '@/store/ui-store'
 import type {
   DocumentType,
   ISODate,
@@ -28,9 +30,32 @@ export interface PlanStatus {
   dueKm: number | null
   /** Avance del intervalo, de 0 a 1. */
   progress: number
-  lastKm: number
-  lastOn: ISODate
+  /** Desde dónde se cuenta un servicio que se repite; `null` en los demás. */
+  last: { km: number; on: ISODate } | null
+  /** La del vehículo. */
+  distanceUnit: string
 }
+
+export const planRepeats = (plan: MaintenancePlan) => plan.everyKm !== null || plan.every !== null
+
+/** «Cada 5.000 km o 6 meses» o «Una sola vez». */
+export function planInterval({ plan, distanceUnit }: PlanStatus): string {
+  if (!planRepeats(plan)) return 'Una sola vez'
+  if (plan.everyKm === null && plan.every?.count === 1) {
+    return `Cada ${formatPeriod(plan.every).slice(2)}`
+  }
+  const parts = [
+    plan.everyKm !== null && formatDistance(plan.everyKm, distanceUnit),
+    plan.every !== null && formatPeriod(plan.every),
+  ].filter(Boolean)
+  return `Cada ${parts.join(' o ')}`
+}
+
+/** El formulario con el que se cumple un recordatorio. */
+export const fulfilModal = (plan: MaintenancePlan): ModalState =>
+  plan.target === 'expense'
+    ? { kind: 'expense', vehicleId: plan.vehicleId, expenseType: serviceLabel(plan) }
+    : { kind: 'maintenance', vehicleId: plan.vehicleId, service: serviceKey(plan) }
 
 /** La última vez que se hizo un servicio, según el historial. */
 export const lastService = (ref: ServiceRef, logs: MaintenanceLog[]) =>
@@ -47,28 +72,39 @@ export function planStatus(
   logs: MaintenanceLog[],
   today: ISODate,
 ): PlanStatus {
-  const last = lastService(plan, logs)
-  const lastKm = last?.odometer ?? plan.baselineKm
-  const lastOn = last?.performedOn ?? plan.baselineOn
+  const { everyKm, every } = plan
+  let last: PlanStatus['last'] = null
+  let { dueKm, dueOn: dueDate, baselineKm: fromKm, baselineOn: fromOn } = plan
+  if (plan.target === 'service' && planRepeats(plan)) {
+    const log = lastService(plan, logs)
+    last = { km: log?.odometer ?? plan.baselineKm, on: log?.performedOn ?? plan.baselineOn }
+    fromKm = last.km
+    fromOn = last.on
+    dueKm = everyKm === null ? null : fromKm + everyKm
+    dueDate = every && addPeriod(fromOn, every)
+  } else {
+    // El intervalo en curso empieza uno antes del próximo vencimiento.
+    if (everyKm !== null && dueKm !== null) fromKm = dueKm - everyKm
+    if (every && dueDate) fromOn = addPeriod(dueDate, every, -1)
+  }
 
   const candidates: { daysLeft: number; progress: number }[] = []
-  let dueKm: number | null = null
+  const progress = (done: number, total: number) => (total > 0 ? done / total : 1)
   let kmLeft: number | null = null
 
-  if (plan.everyKm !== null) {
-    dueKm = lastKm + plan.everyKm
+  if (dueKm !== null) {
     kmLeft = dueKm - vehicle.odometer
     const perDay = Math.max(1, vehicle.averageDailyKm)
     candidates.push({
       // Pasarse por pocos kilómetros ya es un vencimiento, no «hoy».
       daysLeft: kmLeft < 0 ? Math.min(-1, Math.ceil(kmLeft / perDay)) : Math.floor(kmLeft / perDay),
-      progress: (vehicle.odometer - lastKm) / plan.everyKm,
+      progress: progress(vehicle.odometer - fromKm, dueKm - fromKm),
     })
   }
-  if (plan.everyDays !== null) {
+  if (dueDate !== null) {
     candidates.push({
-      daysLeft: daysBetween(today, addDays(lastOn, plan.everyDays)),
-      progress: daysBetween(lastOn, today) / plan.everyDays,
+      daysLeft: daysBetween(today, dueDate),
+      progress: progress(daysBetween(fromOn, today), daysBetween(fromOn, dueDate)),
     })
   }
 
@@ -81,8 +117,8 @@ export function planStatus(
     dueOn: addDays(today, daysLeft),
     dueKm,
     progress: Math.min(1, Math.max(0, ...candidates.map((c) => c.progress))),
-    lastKm,
-    lastOn,
+    last,
+    distanceUnit: vehicle.distanceUnit,
   }
 }
 

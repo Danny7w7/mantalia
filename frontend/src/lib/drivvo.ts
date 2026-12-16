@@ -191,11 +191,14 @@ export function parseDrivvo(text: string): FleetData {
       driverId: active && latest ? driverId(latest.row) : null,
       fuelKinds: ['liquid'],
       distanceUnit: 'km',
+      unitLocked: true,
+      details: null,
     }
   })
 
   return {
     vehicles,
+    inactiveVehicles: [],
     drivers: [...drivers.values()],
     contracts: [],
     payments,
@@ -244,10 +247,14 @@ function reminderPlan(
     {
       ...base,
       ...ref,
+      target: 'service',
       everyKm: km > 0 ? km : null,
-      everyDays: days > 0 ? days : null,
+      every: days > 0 ? { count: days, unit: 'day' } : null,
+      dueKm: null,
+      dueOn: null,
       baselineKm: last.odometer,
       baselineOn: last.performedOn,
+      note: null,
     },
   ]
 }

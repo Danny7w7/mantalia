@@ -3,8 +3,13 @@ import type {
   ChargeFrequency,
   ContractKind,
   DocumentType,
+  FuelKind,
+  MaintenancePlan,
   OperationalStatus,
+  Ownership,
   PaymentMethod,
+  Period,
+  PeriodUnit,
   ServiceRef,
   ServiceType,
   StatusTone,
@@ -19,6 +24,49 @@ export const VEHICLE_TYPE_LABEL: Record<VehicleType, string> = {
   machinery: 'Maquinaria',
   other: 'Otro',
 }
+
+export const DISTANCE_UNIT_LABEL: Record<string, string> = {
+  km: 'Kilómetros',
+  mi: 'Millas',
+  h: 'Horas de uso',
+}
+
+export const FUEL_KIND_LABEL: Record<FuelKind, string> = {
+  liquid: 'Líquido (gasolina, diésel…)',
+  lpg: 'GLP',
+  cng: 'Gas natural (GNV)',
+  electric: 'Eléctrico',
+}
+
+export const OWNERSHIP_LABEL: Record<Ownership, string> = {
+  own: 'Propio',
+  partner: 'De un socio',
+  third_party: 'De un tercero',
+  rented: 'Alquilado',
+  leased: 'Leasing',
+  financed: 'Financiado',
+}
+
+/** Marcas comunes para sugerir mientras se escribe. */
+export const BRANDS =
+  'Audi,Bajaj,BMW,BYD,Chery,Chevrolet,Citroën,Dacia,DFSK,Dodge,Ducati,Fiat,Ford,Foton,Freightliner,Great Wall,Haval,Hero,Hino,Honda,Hyundai,International,Isuzu,Iveco,JAC,Jeep,John Deere,Kawasaki,Kenworth,Kia,KTM,Land Rover,Lexus,Mahindra,MAN,Mazda,Mercedes-Benz,MG,Mini,Mitsubishi,Nissan,Opel,Peugeot,Porsche,RAM,Renault,Royal Enfield,Scania,SEAT,Škoda,Subaru,Suzuki,Tesla,Toyota,TVS,Volkswagen,Volvo,Yamaha'.split(
+    ',',
+  )
+
+const PERIOD_LABEL: Record<PeriodUnit, [one: string, many: string]> = {
+  day: ['día', 'días'],
+  week: ['semana', 'semanas'],
+  month: ['mes', 'meses'],
+  year: ['año', 'años'],
+}
+export const PERIOD_UNITS = (Object.keys(PERIOD_LABEL) as PeriodUnit[]).map((value) => ({
+  value,
+  label: PERIOD_LABEL[value][1],
+}))
+
+/** «6 meses» */
+export const formatPeriod = ({ count, unit }: Period) =>
+  `${count} ${PERIOD_LABEL[unit][count === 1 ? 0 : 1]}`
 
 export const OPERATIONAL_STATUS: Record<OperationalStatus, { label: string; tone: StatusTone }> = {
   active: { label: 'Operativa', tone: 'active' },
@@ -77,6 +125,10 @@ export const serviceKey = ({ service, name }: ServiceRef) =>
   name && normalize(name) !== normalize(SERVICES[service].label)
     ? `${service}:${normalize(name)}`
     : service
+
+/** Como `serviceKey`, sin confundir un gasto con un servicio que se llame igual. */
+export const planKey = (plan: MaintenancePlan) =>
+  plan.target === 'expense' ? `expense:${normalize(serviceLabel(plan))}` : serviceKey(plan)
 
 interface DocumentInfo {
   label: string

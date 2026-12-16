@@ -6,6 +6,7 @@ import { Field } from '@/components/forms/field'
 import { FilesField } from '@/components/forms/files-field'
 import { FormFooter } from '@/components/forms/form-footer'
 import { NumberInput } from '@/components/forms/number-input'
+import { OdometerInput } from '@/components/forms/odometer-input'
 import { VehiclePicker } from '@/components/forms/vehicle-picker'
 import { Input } from '@/components/ui/input'
 import { options, PAYMENT_METHOD_LABEL } from '@/lib/catalog'
@@ -88,8 +89,6 @@ export function PaymentForm({ vehicleId, contractId, onDone }: PaymentFormProps)
   const remaining = account?.finance.remaining ?? Infinity
   const driverId = contract?.driverId ?? unit?.vehicle.driverId ?? null
 
-  const currentOdometer = unit?.vehicle.odometer ?? 0
-
   const errors = {
     vehicle: !unit && 'Elige el vehículo que paga',
     amount:
@@ -100,7 +99,7 @@ export function PaymentForm({ vehicleId, contractId, onDone }: PaymentFormProps)
     paidOn:
       (!isValidISODate(paidOn) && 'Elige una fecha') ||
       (paidOn > today && 'La fecha no puede ser futura'),
-    odometer: odometerError(odometer, currentOdometer, paidOn, today),
+    odometer: odometerError(odometer, unit?.vehicle, paidOn, today),
   }
 
   const payment: PaymentRecord | null =
@@ -137,7 +136,7 @@ export function PaymentForm({ vehicleId, contractId, onDone }: PaymentFormProps)
           dispatch({
             type: 'payment/removed',
             paymentId: saved.id,
-            previousOdometer: currentOdometer,
+            previousOdometer: unit.vehicle.odometer,
           }),
       },
     })
@@ -239,11 +238,19 @@ export function PaymentForm({ vehicleId, contractId, onDone }: PaymentFormProps)
           <Field
             label="Odómetro (opcional)"
             error={submitted && errors.odometer}
-            warning={unit && odometerWarning(odometer, currentOdometer)}
-            hint={unit && `Última lectura: ${formatDistance(currentOdometer)}`}
+            warning={odometerWarning(odometer, unit?.vehicle)}
+            hint={
+              unit &&
+              `Última lectura: ${formatDistance(unit.vehicle.odometer, unit.vehicle.distanceUnit)}`
+            }
           >
             {(control) => (
-              <NumberInput {...control} unit="distance" value={odometer} onChange={setOdometer} />
+              <OdometerInput
+                {...control}
+                distanceUnit={unit?.vehicle.distanceUnit}
+                value={odometer}
+                onChange={setOdometer}
+              />
             )}
           </Field>
           <Field label="Referencia (opcional)" className="col-span-2">

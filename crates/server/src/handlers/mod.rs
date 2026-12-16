@@ -4,7 +4,6 @@ pub mod entries;
 pub mod history;
 pub mod members;
 pub mod public;
-pub mod reminders;
 pub mod reports;
 pub mod settings;
 pub mod vehicles;

@@ -5,7 +5,8 @@
 use std::collections::{BTreeMap, HashSet};
 
 use chrono::{DateTime, Days, Months, NaiveDate, Utc};
-use mantalia_core::reminders::{add_period, RepeatUnit};
+use mantalia_core::reminders::RepeatUnit;
+use mantalia_core::units::DistanceUnit;
 use rust_decimal::prelude::*;
 use serde::{Deserialize, Serialize};
 use sqlx::types::Json;
@@ -14,10 +15,17 @@ use uuid::Uuid;
 
 use super::entry::Entry;
 use super::member::DriverOption;
+use super::vehicle::{CustomField, VehicleRow};
 use crate::fmt::Fmt;
 
-/// Recorrido diario que se supone mientras no haya lecturas suficientes.
-const DEFAULT_DAILY_KM: f64 = 100.0;
+/// Uso diario que se supone mientras no haya lecturas suficientes.
+fn default_daily(unit: DistanceUnit) -> f64 {
+    match unit {
+        DistanceUnit::Km => 100.0,
+        DistanceUnit::Mi => 60.0,
+        DistanceUnit::H => 8.0,
+    }
+}
 
 // ---------------------------------------------------------------------------
 // Códigos del panel y su nombre en las listas de la cuenta
@@ -181,6 +189,53 @@ pub struct Vehicle {
     /// `km`, `mi` o `h`, para maquinaria con horómetro.
     #[serde(default)]
     pub distance_unit: String,
+    /// Ya tiene registros en esa unidad: no se puede cambiar.
+    #[serde(default)]
+    pub unit_locked: bool,
+    /// Lo que se ve al editar; `None` si el usuario no puede hacerlo.
+    #[serde(default)]
+    pub details: Option<VehicleDetails>,
+}
+
+/// La ficha completa de un vehículo. Los textos vacíos son datos sin llenar.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VehicleDetails {
+    pub plate: String,
+    pub name: String,
+    pub chassis: String,
+    pub vin: String,
+    pub tank_capacity: Option<f64>,
+    pub second_tank_capacity: Option<f64>,
+    /// Un código de `vehicle::OWNERSHIP`.
+    pub ownership: String,
+    pub owner_name: String,
+    pub purchase_price: Option<f64>,
+    pub sale_price: Option<f64>,
+    pub speed_limit: Option<i32>,
+    pub custom_fields: Vec<CustomField>,
+    pub notes: String,
+}
+
+impl From<&VehicleRow> for VehicleDetails {
+    fn from(r: &VehicleRow) -> Self {
+        let text = |value: &Option<String>| value.clone().unwrap_or_default();
+        Self {
+            plate: text(&r.plate),
+            name: text(&r.name),
+            chassis: text(&r.chassis),
+            vin: text(&r.vin),
+            tank_capacity: r.tank_capacity.map(float),
+            second_tank_capacity: r.second_tank_capacity.map(float),
+            ownership: r.ownership.clone(),
+            owner_name: text(&r.owner_name),
+            purchase_price: r.purchase_price.map(float),
+            sale_price: r.sale_price.map(float),
+            speed_limit: r.speed_limit,
+            custom_fields: r.custom_fields.0.clone(),
+            notes: text(&r.notes),
+        }
+    }
 }
 
 #[derive(Debug, Clone, FromRow, Serialize, Deserialize)]
@@ -250,17 +305,49 @@ pub struct Payment {
     pub is_deposit: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PlanTarget {
+    Service,
+    Expense,
+}
+
+impl PlanTarget {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Service => "service",
+            Self::Expense => "expense",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Period {
+    pub count: i32,
+    /// `day`, `week`, `month` o `year`.
+    pub unit: String,
+}
+
+/// Un recordatorio. Sin `every_km` ni `every` es de una sola vez.
+///
+/// Un servicio que se repite se cuenta desde la última vez que se hizo o, si no
+/// hay ninguna, desde el punto de partida. Los demás tocan en `due_km` o `due_on`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MaintenancePlan {
     pub id: Uuid,
     pub vehicle_id: Uuid,
+    pub target: PlanTarget,
+    /// En un gasto, `name` es el tipo de gasto.
     #[serde(flatten)]
     pub service: ServiceRef,
     pub every_km: Option<f64>,
-    pub every_days: Option<i32>,
+    pub every: Option<Period>,
+    pub due_km: Option<f64>,
+    pub due_on: Option<NaiveDate>,
     pub baseline_km: f64,
     pub baseline_on: NaiveDate,
+    pub note: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -494,6 +581,8 @@ pub struct Attachment {
 #[serde(rename_all = "camelCase")]
 pub struct FleetData {
     pub vehicles: Vec<Vehicle>,
+    /// Fuera de servicio: solo su ficha, sin lo que tienen registrado.
+    pub inactive_vehicles: Vec<Vehicle>,
     pub drivers: Vec<Driver>,
     pub contracts: Vec<Contract>,
     pub payments: Vec<Payment>,
@@ -740,8 +829,11 @@ pub async fn documents(c: &mut PgConnection, s: &Scope<'_>) -> sqlx::Result<Vec<
 struct PlanRow {
     id: Uuid,
     vehicle_id: Uuid,
+    target_kind: String,
     type_key: Option<String>,
     type_name: String,
+    notes: Option<String>,
+    repeat: bool,
     repeat_distance: Option<f64>,
     repeat_every: Option<i32>,
     repeat_unit: Option<String>,
@@ -753,32 +845,32 @@ struct PlanRow {
 }
 
 impl PlanRow {
-    /// `None` si no se repite ni por distancia ni por tiempo.
-    fn into_plan(self) -> Option<MaintenancePlan> {
+    fn into_plan(self) -> MaintenancePlan {
         let unit = self.repeat_unit.as_deref().and_then(RepeatUnit::parse);
-        let period = self.repeat_every.filter(|n| *n > 0).zip(unit);
-        // Un mes no siempre dura lo mismo: se cuenta desde donde empezó este periodo.
+        let period = self.repeat_every.filter(|n| self.repeat && *n > 0).zip(unit);
         let start = period.zip(self.due_date).and_then(|((n, unit), due)| sub_period(due, n, unit));
-        let every_days = period.and_then(|(n, unit)| {
-            let from = start.unwrap_or(self.created_on);
-            Some((add_period(from, n, unit)? - from).num_days() as i32)
-        });
-        let every_km = self.repeat_distance.filter(|d| *d > 0.0);
-        if every_km.is_none() && every_days.is_none() {
-            return None;
-        }
-        Some(MaintenancePlan {
+        let every_km = self.repeat_distance.filter(|d| self.repeat && *d > 0.0);
+        let (target, service) = if self.target_kind == PlanTarget::Service.as_str() {
+            (PlanTarget::Service, ServiceRef::from_item(self.type_key.as_deref(), &self.type_name))
+        } else {
+            (PlanTarget::Expense, ServiceRef { service: ServiceType::Other, name: Some(self.type_name) })
+        };
+        MaintenancePlan {
             id: self.id,
             vehicle_id: self.vehicle_id,
-            service: ServiceRef::from_item(self.type_key.as_deref(), &self.type_name),
+            target,
+            service,
             every_km,
-            every_days,
+            every: period.map(|(count, unit)| Period { count, unit: unit.as_str().into() }),
+            due_km: self.due_odometer,
+            due_on: self.due_date,
+            note: self.notes,
             baseline_km: self
                 .baseline_odometer
                 .or_else(|| Some((self.due_odometer? - every_km?).max(0.0)))
                 .unwrap_or(0.0),
             baseline_on: self.baseline_date.or(start).unwrap_or(self.created_on),
-        })
+        }
     }
 }
 
@@ -792,22 +884,22 @@ fn sub_period(date: NaiveDate, n: i32, unit: RepeatUnit) -> Option<NaiveDate> {
     }
 }
 
-/// Los recordatorios de servicio que se repiten.
+/// Los recordatorios que faltan por cumplir.
 pub async fn maintenance_plans(c: &mut PgConnection, s: &Scope<'_>) -> sqlx::Result<Vec<MaintenancePlan>> {
     let rows = sqlx::query_as::<_, PlanRow>(
-        "SELECT r.id, r.vehicle_id, t.system_key AS type_key, t.name AS type_name,
+        "SELECT r.id, r.vehicle_id, r.target_kind, t.system_key AS type_key, t.name AS type_name, r.notes, r.repeat,
                 r.repeat_distance::float8 AS repeat_distance, r.repeat_every, r.repeat_unit,
                 r.due_odometer::float8 AS due_odometer, r.due_date, r.baseline_odometer::float8 AS baseline_odometer,
                 r.baseline_date, (r.created_at AT TIME ZONE $2)::date AS created_on
          FROM reminders r JOIN catalog_items t ON t.id = r.type_id
-         WHERE r.vehicle_id = ANY($1) AND r.target_kind = 'service' AND r.repeat AND r.completed_at IS NULL
+         WHERE r.vehicle_id = ANY($1) AND r.completed_at IS NULL
          ORDER BY r.created_at",
     )
     .bind(s.vehicles)
     .bind(s.timezone)
     .fetch_all(c)
     .await?;
-    Ok(rows.into_iter().filter_map(PlanRow::into_plan).collect())
+    Ok(rows.into_iter().map(PlanRow::into_plan).collect())
 }
 
 /// Servicios propios de la cuenta, además de los del catálogo del panel.
@@ -825,15 +917,16 @@ pub async fn services(c: &mut PgConnection) -> sqlx::Result<Vec<ServiceRef>> {
 }
 
 /// Promedio diario según las lecturas de los 30 días anteriores a la última.
-pub fn average_daily(readings: &[(DateTime<Utc>, f64)]) -> f64 {
-    let Some(last) = readings.iter().max_by_key(|(at, _)| *at) else { return DEFAULT_DAILY_KM };
+pub fn average_daily(readings: &[(DateTime<Utc>, f64)], unit: DistanceUnit) -> f64 {
+    let default = default_daily(unit);
+    let Some(last) = readings.iter().max_by_key(|(at, _)| *at) else { return default };
     let since = last.0 - chrono::Duration::days(30);
     let recent = || readings.iter().filter(|(at, _)| *at >= since);
-    let Some(first) = recent().min_by_key(|(at, _)| *at) else { return DEFAULT_DAILY_KM };
+    let Some(first) = recent().min_by_key(|(at, _)| *at) else { return default };
     let days = (last.0 - first.0).num_hours() as f64 / 24.0;
     // Con menos de una semana, un viaje largo daría un promedio exagerado.
     if days < 7.0 {
-        return DEFAULT_DAILY_KM;
+        return default;
     }
     ((last.1 - first.1).max(0.0) / days).round()
 }
@@ -859,12 +952,15 @@ mod tests {
     }
 
     #[test]
-    fn monthly_plan_becomes_exact_days() {
-        let row = PlanRow {
+    fn plans_keep_their_period_and_due_date() {
+        let row = || PlanRow {
             id: Uuid::nil(),
             vehicle_id: Uuid::nil(),
+            target_kind: "service".into(),
             type_key: None,
             type_name: "Lavado".into(),
+            notes: None,
+            repeat: true,
             repeat_distance: Some(5_000.0),
             repeat_every: Some(1),
             repeat_unit: Some("month".into()),
@@ -874,17 +970,25 @@ mod tests {
             baseline_date: None,
             created_on: d(2026, 1, 1),
         };
-        let plan = row.into_plan().unwrap();
-        assert_eq!(plan.every_days, Some(28));
+        let plan = row().into_plan();
+        assert_eq!(plan.every, Some(Period { count: 1, unit: "month".into() }));
         assert_eq!(plan.baseline_on, d(2026, 2, 15));
         assert_eq!(plan.baseline_km, 20_000.0);
+
+        let once = PlanRow { repeat: false, target_kind: "expense".into(), ..row() }.into_plan();
+        assert_eq!(once.target, PlanTarget::Expense);
+        assert_eq!(once.service.name.as_deref(), Some("Lavado"));
+        assert_eq!((once.every_km, once.every), (None, None));
+        assert_eq!(once.due_on, Some(d(2026, 3, 15)));
     }
 
     #[test]
     fn average_needs_a_week_of_readings() {
         let at = |day| Utc.with_ymd_and_hms(2026, 12, day, 12, 0, 0).unwrap();
-        assert_eq!(average_daily(&[]), DEFAULT_DAILY_KM);
-        assert_eq!(average_daily(&[(at(1), 1_000.0), (at(3), 5_000.0)]), DEFAULT_DAILY_KM);
-        assert_eq!(average_daily(&[(at(11), 2_500.0), (at(1), 1_000.0)]), 150.0);
+        let km = DistanceUnit::Km;
+        assert_eq!(average_daily(&[], km), 100.0);
+        assert_eq!(average_daily(&[], DistanceUnit::H), 8.0);
+        assert_eq!(average_daily(&[(at(1), 1_000.0), (at(3), 5_000.0)], km), 100.0);
+        assert_eq!(average_daily(&[(at(11), 2_500.0), (at(1), 1_000.0)], km), 150.0);
     }
 }

@@ -13,6 +13,7 @@ import { PlanForm } from '@/components/forms/plan-form'
 import { RateForm } from '@/components/forms/rate-form'
 import { ReadingForm } from '@/components/forms/reading-form'
 import { RefuelForm } from '@/components/forms/refuel-form'
+import { VehicleEditForm } from '@/components/forms/vehicle-edit-form'
 import { VehicleForm } from '@/components/forms/vehicle-form'
 import { Dialog, DialogContent, DialogHeader } from '@/components/ui/dialog'
 import { useLast } from '@/hooks/use-last'
@@ -121,8 +122,8 @@ function ModalBody({ modal }: { modal: ModalState }) {
       return (
         <>
           <DialogHeader
-            title={modal.planId ? 'Editar recordatorio' : 'Programar mantenimiento'}
-            description="Avisa cuando se acerca y vuelve a contar al registrar el servicio."
+            title={modal.planId ? 'Editar recordatorio' : 'Nuevo recordatorio'}
+            description="Avisa cuando se acerca y se cumple solo al registrar el servicio o gasto."
           />
           <PlanForm vehicleId={modal.vehicleId} planId={modal.planId} onDone={closeModal} />
         </>
@@ -137,6 +138,7 @@ function ModalBody({ modal }: { modal: ModalState }) {
           <ExpenseForm
             vehicleId={modal.vehicleId}
             expenseId={modal.expenseId}
+            expenseType={modal.expenseType}
             onDone={closeModal}
           />
         </>
@@ -165,10 +167,18 @@ function ModalBody({ modal }: { modal: ModalState }) {
       return (
         <>
           <DialogHeader
-            title="Nuevo vehículo"
-            description="Con su conductor y contrato, si ya los tiene."
+            title={modal.vehicleId ? 'Editar vehículo' : 'Nuevo vehículo'}
+            description={
+              modal.vehicleId
+                ? 'Sus datos, si está en servicio o borrarlo del todo.'
+                : 'Con su conductor y contrato, si ya los tiene.'
+            }
           />
-          <VehicleForm onDone={closeModal} />
+          {modal.vehicleId ? (
+            <VehicleEditForm vehicleId={modal.vehicleId} onDone={closeModal} />
+          ) : (
+            <VehicleForm onDone={closeModal} />
+          )}
         </>
       )
     case 'driver':

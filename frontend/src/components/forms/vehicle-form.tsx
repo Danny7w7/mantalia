@@ -10,46 +10,46 @@ import { newDriver } from '@/components/forms/driver-form'
 import { Field } from '@/components/forms/field'
 import { FormFooter } from '@/components/forms/form-footer'
 import { NumberInput } from '@/components/forms/number-input'
+import { OdometerInput } from '@/components/forms/odometer-input'
+import { VehicleMainFields, VehicleMoreFields } from '@/components/forms/vehicle-fields'
 import { Input } from '@/components/ui/input'
-import { Select } from '@/components/ui/select'
-import { account } from '@/lib/account'
-import { options, VEHICLE_TYPE_LABEL } from '@/lib/catalog'
-import { normalize } from '@/lib/format'
 import { newId } from '@/lib/id'
+import { readDraft, vehicleDraft, vehicleErrors, type VehicleDraft } from '@/lib/vehicle'
 import { useFleet } from '@/store/fleet-store'
 import { useUi } from '@/store/ui-store'
 import type { MaintenancePlan, Vehicle, VehicleType } from '@/types/fleet'
 
 const DEFAULT_DAILY_KM = 100
 const OIL_CHANGE_KM: Partial<Record<VehicleType, number>> = { motorcycle: 3_000, truck: 10_000 }
-const oilChangeKm = (type: VehicleType) => OIL_CHANGE_KM[type] ?? 5_000
+
+function oilChange({ type, distanceUnit }: VehicleDraft): number {
+  if (distanceUnit === 'h') return 250
+  const km = OIL_CHANGE_KM[type] ?? 5_000
+  return distanceUnit === 'mi' ? Math.round((km * 0.6) / 1_000) * 1_000 : km
+}
 
 export function VehicleForm({ onDone }: { onDone: () => void }) {
-  const { units, today, dispatch } = useFleet()
+  const { data, today, dispatch } = useFleet()
   const { openDrawer } = useUi()
-  const thisYear = Number(today.slice(0, 4))
 
-  const [plate, setPlate] = useState('')
-  const [type, setType] = useState<VehicleType>('car')
-  const [brand, setBrand] = useState('')
-  const [model, setModel] = useState('')
-  const [year, setYear] = useState('')
+  const [vehicle, setVehicle] = useState(() => vehicleDraft())
   const [odometer, setOdometer] = useState<number | null>(null)
-  const [oilKm, setOilKm] = useState<number | null>(oilChangeKm('car'))
+  const [oilKm, setOilKm] = useState<number | null>(() => oilChange(vehicle))
   const [driverName, setDriverName] = useState('')
   const [phone, setPhone] = useState('')
   const [draft, setDraft] = useState(() => newContractDraft(today))
   const [submitted, setSubmitted] = useState(false)
 
   const hasDriver = driverName.trim() !== ''
-  const taken = units.some((u) => normalize(u.vehicle.plate) === normalize(plate))
-  const yearNumber = Number(year)
   const errors = {
-    plate: (!plate.trim() && 'Escribe la placa') || (taken && 'Ya hay un vehículo con esta placa'),
-    brand: !brand.trim() && 'Escribe la marca',
-    model: !model.trim() && 'Escribe el modelo',
-    year: !(yearNumber >= 1950 && yearNumber <= thisYear + 1) && `Entre 1950 y ${thisYear + 1}`,
-    odometer: odometer === null && 'Escribe el odómetro',
+    ...vehicleErrors(vehicle, [...data.vehicles, ...data.inactiveVehicles], today),
+    odometer: odometer === null && 'Escribe cuánto marca hoy',
+  }
+  const change = (next: VehicleDraft) => {
+    setVehicle(next)
+    if (next.type !== vehicle.type || next.distanceUnit !== vehicle.distanceUnit) {
+      setOilKm(oilChange(next))
+    }
   }
 
   const terms = hasDriver ? contractErrors(draft) : {}
@@ -61,37 +61,36 @@ export function VehicleForm({ onDone }: { onDone: () => void }) {
     if (pending || odometer === null) return
 
     const driver = hasDriver ? newDriver(driverName, phone) : null
-    const vehicle: Vehicle = {
+    const added: Vehicle = {
+      ...readDraft(vehicle),
       id: newId(),
-      plate: plate.trim(),
-      type,
-      brand: brand.trim(),
-      model: model.trim(),
-      year: yearNumber,
       status: 'idle',
       odometer,
       averageDailyKm: DEFAULT_DAILY_KM,
       driverId: null,
-      fuelKinds: ['liquid'],
-      distanceUnit: account.distanceUnit,
+      unitLocked: false,
     }
     const plans: MaintenancePlan[] = oilKm
       ? [
           {
             id: newId(),
-            vehicleId: vehicle.id,
+            vehicleId: added.id,
+            target: 'service',
             service: 'oil_change',
             everyKm: oilKm,
-            everyDays: null,
+            every: null,
+            dueKm: null,
+            dueOn: null,
             baselineKm: odometer,
             baselineOn: today,
+            note: null,
           },
         ]
       : []
 
-    dispatch({ type: 'vehicle/added', vehicle, plans })
+    dispatch({ type: 'vehicle/added', vehicle: added, plans })
     if (driver) {
-      const ids = { id: newId(), vehicleId: vehicle.id, driverId: driver.id }
+      const ids = { id: newId(), vehicleId: added.id, driverId: driver.id }
       dispatch({ type: 'driver/saved', driver })
       dispatch({
         type: 'contract/started',
@@ -99,9 +98,9 @@ export function VehicleForm({ onDone }: { onDone: () => void }) {
         deposit: null,
       })
     }
-    toast.success(`${vehicle.plate} ya está en la flota`, {
+    toast.success(`${added.plate} ya está en la flota`, {
       description: 'Falta registrar sus documentos.',
-      action: { label: 'Abrir ficha', onClick: () => openDrawer(vehicle.id, 'documents') },
+      action: { label: 'Abrir ficha', onClick: () => openDrawer(added.id, 'documents') },
     })
     onDone()
   }
@@ -109,80 +108,38 @@ export function VehicleForm({ onDone }: { onDone: () => void }) {
   return (
     <form onSubmit={submit} noValidate>
       <div className="space-y-5 p-5">
-        <div className="grid grid-cols-2 gap-3">
-          <Field label="Placa" error={submitted && errors.plate}>
+        <VehicleMainFields draft={vehicle} onChange={change} errors={submitted ? errors : {}}>
+          <Field
+            label={vehicle.distanceUnit === 'h' ? 'Horómetro' : 'Odómetro'}
+            error={submitted && errors.odometer}
+          >
             {(control) => (
-              <Input
+              <OdometerInput
                 {...control}
-                value={plate}
-                maxLength={12}
-                data-autofocus
-                autoComplete="off"
-                onChange={(event) => setPlate(event.target.value.toUpperCase())}
-                className="font-mono font-semibold tabular-nums tracking-wide"
+                distanceUnit={vehicle.distanceUnit}
+                value={odometer}
+                onChange={setOdometer}
               />
             )}
           </Field>
-          <Field label="Tipo">
-            {({ id }) => (
-              <Select
-                id={id}
-                value={type}
-                options={options(VEHICLE_TYPE_LABEL)}
-                onValueChange={(next) => {
-                  setType(next)
-                  setOilKm(oilChangeKm(next))
-                }}
-              />
-            )}
-          </Field>
-          <Field label="Marca" error={submitted && errors.brand}>
-            {(control) => (
-              <Input
-                {...control}
-                value={brand}
-                maxLength={40}
-                onChange={(event) => setBrand(event.target.value)}
-              />
-            )}
-          </Field>
-          <Field label="Modelo" error={submitted && errors.model}>
-            {(control) => (
-              <Input
-                {...control}
-                value={model}
-                maxLength={40}
-                onChange={(event) => setModel(event.target.value)}
-              />
-            )}
-          </Field>
-          <Field label="Año" error={submitted && errors.year}>
-            {(control) => (
-              <Input
-                {...control}
-                value={year}
-                inputMode="numeric"
-                maxLength={4}
-                onChange={(event) => setYear(event.target.value.replace(/\D/g, ''))}
-                className="tabular-nums"
-              />
-            )}
-          </Field>
-          <Field label="Odómetro" error={submitted && errors.odometer}>
-            {(control) => (
-              <NumberInput {...control} unit="distance" value={odometer} onChange={setOdometer} />
-            )}
-          </Field>
-        </div>
+        </VehicleMainFields>
 
         <Field
           label="Cambio de aceite cada"
           hint="Se cuenta desde el odómetro de hoy. Déjalo vacío si no aplica."
         >
           {(control) => (
-            <NumberInput {...control} unit="distance" value={oilKm} onChange={setOilKm} />
+            <NumberInput
+              {...control}
+              unit="distance"
+              suffix={vehicle.distanceUnit}
+              value={oilKm}
+              onChange={setOilKm}
+            />
           )}
         </Field>
+
+        <VehicleMoreFields draft={vehicle} onChange={change} errors={submitted ? errors : {}} />
 
         <fieldset className="space-y-3 border-t border-line pt-4">
           <legend className="float-left mb-3 w-full text-sm font-semibold text-ink">

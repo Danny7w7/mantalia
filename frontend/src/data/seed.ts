@@ -1,5 +1,6 @@
 import { addDays, addMonths } from '@/lib/dates'
 import { chargesUntil } from '@/lib/finance'
+import { emptyDetails } from '@/lib/vehicle'
 import type {
   Contract,
   ContractTerms,
@@ -507,6 +508,7 @@ function seedLogs(seed: VehicleSeed, vehicleId: string, today: ISODate): Mainten
 export function buildSeed(today: ISODate): FleetData {
   const data: FleetData = {
     vehicles: [],
+    inactiveVehicles: [],
     drivers: [],
     contracts: [],
     payments: [],
@@ -545,6 +547,8 @@ export function buildSeed(today: ISODate): FleetData {
       driverId: seed.contract?.closedOn ? null : driverId,
       fuelKinds: ['liquid'],
       distanceUnit: 'km',
+      unitLocked: true,
+      details: { ...emptyDetails, plate: seed.plate },
     })
 
     if (seed.driver && driverId) {
@@ -566,8 +570,12 @@ export function buildSeed(today: ISODate): FleetData {
         id: `plan-${vehicleId}-${plan.service}`,
         vehicleId,
         service: plan.service,
+        target: 'service',
         everyKm: plan.everyKm,
-        everyDays: plan.everyDays,
+        every: plan.everyDays === null ? null : { count: plan.everyDays, unit: 'day' },
+        dueKm: null,
+        dueOn: null,
+        note: null,
         baselineKm: seed.odometer - plan.usedKm,
         baselineOn: addDays(today, -plan.daysAgo),
       })),

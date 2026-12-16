@@ -2,8 +2,18 @@ import { Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { Button } from '@/components/ui/button'
 
+interface DeleteButtonProps {
+  what: string
+  warning?: string
+  onDelete: () => void
+}
+
 /** Borra al segundo clic: con los archivos no se puede deshacer. */
-export function DeleteButton({ what, onDelete }: { what: string; onDelete: () => void }) {
+export function DeleteButton({
+  what,
+  warning = 'Se borra con sus archivos y no se puede deshacer.',
+  onDelete,
+}: DeleteButtonProps) {
   const [asking, setAsking] = useState(false)
   if (!asking) {
     return (
@@ -19,7 +29,7 @@ export function DeleteButton({ what, onDelete }: { what: string; onDelete: () =>
   }
   return (
     <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line p-3">
-      <p className="text-xs text-ink">Se borra con sus archivos y no se puede deshacer.</p>
+      <p className="text-xs text-ink">{warning}</p>
       <div className="flex gap-2">
         <Button variant="ghost" size="sm" onClick={() => setAsking(false)}>
           No

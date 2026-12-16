@@ -1,7 +1,7 @@
-import { Banknote, FileCheck, UserPlus, Wrench, type LucideIcon } from 'lucide-react'
+import { Banknote, FileCheck, Receipt, UserPlus, Wrench, type LucideIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { serviceKey } from '@/lib/catalog'
 import type { FleetUnit } from '@/lib/fleet'
+import { fulfilModal } from '@/lib/upkeep'
 import { cn } from '@/lib/utils'
 import { useUi } from '@/store/ui-store'
 
@@ -84,12 +84,13 @@ function nextAction(
     }
   }
   if (plan) {
+    const expense = plan.plan.target === 'expense'
     return {
-      icon: Wrench,
-      text: 'Servicio',
-      label: 'Registrar servicio de',
+      icon: expense ? Receipt : Wrench,
+      text: expense ? 'Gasto' : 'Servicio',
+      label: expense ? 'Registrar gasto de' : 'Registrar servicio de',
       urgent: true,
-      run: () => openModal({ kind: 'maintenance', vehicleId: id, service: serviceKey(plan.plan) }),
+      run: () => openModal(fulfilModal(plan.plan)),
     }
   }
   if (finance) {

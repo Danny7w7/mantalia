@@ -10,7 +10,7 @@ import { Panel } from '@/components/fleet/panel'
 import { StatusPill } from '@/components/fleet/status-pill'
 import { planRemaining, PlateButton } from '@/components/fleet/unit-cells'
 import { Button } from '@/components/ui/button'
-import { serviceKey, serviceLabel } from '@/lib/catalog'
+import { serviceLabel } from '@/lib/catalog'
 import {
   addMonths,
   formatDate,
@@ -21,7 +21,7 @@ import {
 } from '@/lib/dates'
 import { serviceVisits, unitMatchesQuery, type FleetUnit, type ServiceVisit } from '@/lib/fleet'
 import { formatDistance, plural } from '@/lib/format'
-import type { PlanStatus } from '@/lib/upkeep'
+import { fulfilModal, type PlanStatus } from '@/lib/upkeep'
 import { useFleet } from '@/store/fleet-store'
 import { useUi } from '@/store/ui-store'
 
@@ -53,11 +53,7 @@ function Schedule({ units }: { units: FleetUnit[] }) {
       aria-label={`Registrar ${serviceLabel(status.plan)} de ${unit.vehicle.plate}`}
       onClick={(event) => {
         event.stopPropagation()
-        openModal({
-          kind: 'maintenance',
-          vehicleId: unit.vehicle.id,
-          service: serviceKey(status.plan),
-        })
+        openModal(fulfilModal(status.plan))
       }}
     >
       Registrar
@@ -66,11 +62,11 @@ function Schedule({ units }: { units: FleetUnit[] }) {
 
   return (
     <Panel
-      title="Plan preventivo"
+      title="Recordatorios"
       description="La fecha se estima con el recorrido diario de cada vehículo"
       actions={
         <FilterChips
-          label="Filtrar servicios"
+          label="Filtrar recordatorios"
           value={filter}
           onChange={setFilter}
           options={[
@@ -81,7 +77,7 @@ function Schedule({ units }: { units: FleetUnit[] }) {
       }
     >
       {rows.length === 0 ? (
-        <EmptyState tone="positive" title="Ningún servicio vencido ni cercano" />
+        <EmptyState tone="positive" title="Ningún recordatorio vencido ni cercano" />
       ) : (
         <DataTable
           key={filter}
@@ -93,7 +89,7 @@ function Schedule({ units }: { units: FleetUnit[] }) {
               header: 'Vehículo',
               cell: ({ unit }) => <PlateButton unit={unit} tab="maintenance" />,
             },
-            { header: 'Servicio', cell: ({ status }) => serviceLabel(status.plan) },
+            { header: 'Qué toca', cell: ({ status }) => serviceLabel(status.plan) },
             {
               header: 'Estado',
               cell: ({ status }) => <PlanPill status={status} />,
@@ -224,8 +220,10 @@ function History({ units }: { units: FleetUnit[] }) {
             {
               header: 'Odómetro',
               align: 'right',
-              cell: ({ visit }) => (
-                <span className="whitespace-nowrap">{formatDistance(visit.odometer)}</span>
+              cell: ({ unit, visit }) => (
+                <span className="whitespace-nowrap">
+                  {formatDistance(visit.odometer, unit.vehicle.distanceUnit)}
+                </span>
               ),
             },
             {

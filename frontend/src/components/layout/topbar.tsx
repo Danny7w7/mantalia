@@ -58,7 +58,7 @@ function QuickAction({ disabled }: { disabled: boolean }) {
           <Wrench /> Registrar mantenimiento
         </DropdownMenuItem>
         <DropdownMenuItem onSelect={() => openModal({ kind: 'plan' })}>
-          <CalendarClock /> Programar mantenimiento
+          <CalendarClock /> Crear recordatorio
         </DropdownMenuItem>
         <DropdownMenuItem onSelect={() => openModal({ kind: 'document' })}>
           <FileText /> Registrar documento

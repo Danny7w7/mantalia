@@ -1,9 +1,11 @@
+import { Pencil } from 'lucide-react'
 import { DocumentsTab } from '@/components/drawer/documents-tab'
 import { FinanceTab } from '@/components/drawer/finance-tab'
 import { MaintenanceTab } from '@/components/drawer/maintenance-tab'
 import { PlateBadge } from '@/components/fleet/plate-badge'
 import { StatusPill } from '@/components/fleet/status-pill'
 import { toneFill } from '@/components/fleet/tone'
+import { Button } from '@/components/ui/button'
 import { DialogCloseButton } from '@/components/ui/dialog'
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/components/ui/sheet'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
@@ -95,7 +97,20 @@ function DrawerHeader({ unit }: { unit: FleetUnit }) {
           </h2>
         </SheetTitle>
         <StatusPill tone={status.tone}>{status.label}</StatusPill>
-        <DialogCloseButton className="-mr-2 ml-auto" />
+        <div className="-mr-2 ml-auto flex">
+          {vehicle.details && (
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label="Editar el vehículo"
+              title="Editar el vehículo"
+              onClick={() => openModal({ kind: 'vehicle', vehicleId: vehicle.id })}
+            >
+              <Pencil />
+            </Button>
+          )}
+          <DialogCloseButton />
+        </div>
       </div>
       <SheetDescription className="mt-3 text-sm text-ink">
         {vehicleName(vehicle)} <span className="tabular-nums">{vehicle.year}</span>
@@ -123,11 +138,11 @@ function DrawerHeader({ unit }: { unit: FleetUnit }) {
         {' · '}
         <button
           type="button"
-          aria-label={`Actualizar odómetro: ${formatDistance(vehicle.odometer)}`}
+          aria-label={`Actualizar odómetro: ${formatDistance(vehicle.odometer, vehicle.distanceUnit)}`}
           className="rounded text-cyan underline-offset-4 hover:underline"
           onClick={() => openModal({ kind: 'reading', vehicleId: vehicle.id })}
         >
-          {formatDistance(vehicle.odometer)}
+          {formatDistance(vehicle.odometer, vehicle.distanceUnit)}
         </button>
       </p>
     </header>

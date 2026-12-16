@@ -155,14 +155,13 @@ export function RefuelForm({ vehicleId, refuelId, onDone }: RefuelFormProps) {
     }))
   const total = refuelTotal({ lines, discount: details.discount })
 
-  const current = unit?.vehicle.odometer ?? 0
   const errors = {
     vehicle: !unit && 'Elige el vehículo',
     tanks: tanks.some((t) => tankError(t)) && 'Faltan datos del combustible',
     empty: lines.length === 0 && 'Marca al menos un tanque',
     odometer:
       (odometer === null && 'Escribe el odómetro') ||
-      (!refuel && odometerError(odometer, current, filledOn, today)),
+      (!refuel && odometerError(odometer, unit?.vehicle, filledOn, today)),
     filledOn:
       (!isValidISODate(filledOn) && 'Elige una fecha') ||
       (filledOn > today && filledOn !== refuel?.filledOn && 'La fecha no puede ser futura'),
@@ -247,7 +246,7 @@ export function RefuelForm({ vehicleId, refuelId, onDone }: RefuelFormProps) {
           <Field
             label="Odómetro"
             error={submitted && errors.odometer}
-            warning={unit && odometerWarning(odometer, current)}
+            warning={odometerWarning(odometer, unit?.vehicle)}
           >
             {(control) => (
               <OdometerInput

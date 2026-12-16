@@ -5,18 +5,35 @@ import { cn } from '@/lib/utils'
 
 interface SelectProps<T extends string> {
   id?: string
+  'aria-label'?: string
   value: T
   onValueChange: (value: T) => void
   options: { value: T; label: string }[]
+  disabled?: boolean
 }
 
 /** Selector de una opción, con la forma de las primitivas de shadcn/ui. */
-export function Select<T extends string>({ id, value, onValueChange, options }: SelectProps<T>) {
+export function Select<T extends string>({
+  id,
+  value,
+  onValueChange,
+  options,
+  disabled,
+  ...props
+}: SelectProps<T>) {
   return (
-    <SelectPrimitive.Root value={value} onValueChange={(next) => onValueChange(next as T)}>
+    <SelectPrimitive.Root
+      disabled={disabled}
+      value={value}
+      onValueChange={(next) => onValueChange(next as T)}
+    >
       <SelectPrimitive.Trigger
         id={id}
-        className={cn(fieldClass, 'flex items-center justify-between gap-2 text-left')}
+        {...props}
+        className={cn(
+          fieldClass,
+          'flex items-center justify-between gap-2 text-left disabled:opacity-60',
+        )}
       >
         <span className="truncate">
           <SelectPrimitive.Value />

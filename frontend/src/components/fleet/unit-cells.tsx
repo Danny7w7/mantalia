@@ -67,11 +67,11 @@ export function FinanceDetail({ unit }: { unit: FleetUnit }) {
 
 /** «faltan 380 km», «pasado por 180 km» o, si va por fecha, «en 6 días». */
 export function planRemaining(status: PlanStatus): string {
-  const { kmLeft, daysLeft } = status
+  const { kmLeft, daysLeft, distanceUnit } = status
   if (kmLeft === null) return formatRelativeDays(daysLeft)
-  if (kmLeft < 0) return `pasado por ${formatDistance(-kmLeft)}`
+  if (kmLeft < 0) return `pasado por ${formatDistance(-kmLeft, distanceUnit)}`
   if (daysLeft < 0) return `venció ${formatRelativeDays(daysLeft)}`
-  return `faltan ${formatDistance(kmLeft)}`
+  return `faltan ${formatDistance(kmLeft, distanceUnit)}`
 }
 
 export interface Alert {

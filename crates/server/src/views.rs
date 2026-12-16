@@ -11,7 +11,6 @@ use rust_decimal::prelude::*;
 use uuid::Uuid;
 
 use crate::auth::Ctx;
-use crate::models::catalog::CatalogItem;
 use crate::models::entry::{Entry, EntryKind, Flow};
 use crate::models::reminder::ReminderRow;
 use crate::models::vehicle::VehicleBrief;
@@ -291,7 +290,6 @@ pub struct ReminderView {
     pub due: String,
     pub left: String,
     pub repeat: String,
-    pub notes: String,
     pub done: bool,
     pub sort: (Status, i64),
 }
@@ -355,57 +353,11 @@ pub fn reminder_views(
                 due: due_parts.join(" · "),
                 left: if done { "Completado".into() } else { left_parts.join(" · ") },
                 repeat: r.repeat_text(r.repeat_distance.map(|d| format!("{} {}", ctx.fmt.odo(&d), unit.label()))),
-                notes: r.notes.clone().unwrap_or_default(),
                 done,
                 sort: (if done { Status::Ok } else { due.status }, if done { i64::MAX } else { urgency }),
             }
         })
         .collect();
     out.sort_by(|a, b| a.done.cmp(&b.done).then(a.sort.cmp(&b.sort)));
-    out
-}
-
-/// Recordatorio sugerido que la cuenta todavía no configuró para el vehículo.
-#[derive(Debug, Clone)]
-pub struct Suggestion {
-    pub title: String,
-    pub hint: &'static str,
-    pub url: String,
-}
-
-pub fn suggestions(
-    vehicle_id: Uuid,
-    rows: &[ReminderRow],
-    expense_types: &[CatalogItem],
-    service_types: &[CatalogItem],
-) -> Vec<Suggestion> {
-    let taken: Vec<Uuid> = rows.iter().filter(|r| r.vehicle_id == vehicle_id && r.completed_at.is_none()).map(|r| r.type_id).collect();
-    let mut out = Vec::new();
-    for (key, hint) in [
-        ("scheduled_maintenance", "Por distancia o fecha"),
-        ("oil_change", "Por distancia o fecha"),
-        ("tire_rotation", "Por distancia o fecha"),
-    ] {
-        if let Some(t) = service_types.iter().find(|t| t.system_key.as_deref() == Some(key) && t.active) {
-            if !taken.contains(&t.id) {
-                out.push(Suggestion {
-                    title: t.name.clone(),
-                    hint,
-                    url: format!("/reminders/new?vehicle={vehicle_id}&target=service&type={}&repeat=1&months=6", t.id),
-                });
-            }
-        }
-    }
-    for t in expense_types.iter().filter(|t| {
-        t.active && matches!(t.system_key.as_deref(), Some("insurance" | "taxes" | "registration" | "country_doc"))
-    }) {
-        if !taken.contains(&t.id) {
-            out.push(Suggestion {
-                title: t.name.clone(),
-                hint: "Vencimiento anual",
-                url: format!("/reminders/new?vehicle={vehicle_id}&target=expense&type={}&repeat=1&years=1", t.id),
-            });
-        }
-    }
     out
 }

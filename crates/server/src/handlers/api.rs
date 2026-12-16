@@ -30,9 +30,10 @@ use crate::models::catalog::{self, CatalogKind, NewItem};
 use crate::models::entry::{Entry, EntryInput, EntryKind, LineInput, Target};
 use crate::models::fleet::{
     self, Contract, ContractKind, CostDetails, Document, Driver, Expense, FleetData, Frequency, Fuel, MaintenanceLog,
-    MaintenancePlan, Payment, Rate, RateException, Reading, Refuel, Scope, ServiceRef, ServiceType, Vehicle,
+    MaintenancePlan, Payment, Period as Every, PlanTarget, Rate, RateException, Reading, Refuel, Scope, ServiceRef,
+    ServiceType, Vehicle, VehicleDetails,
 };
-use crate::models::vehicle::VEHICLE_TYPES;
+use crate::models::vehicle::{CustomField, VehicleInput, VehicleRow, OWNERSHIP, VEHICLE_TYPES};
 use crate::models::{account, attachment, entry, member, opt, reminder, vehicle};
 use crate::{stats, views, AppState};
 
@@ -116,7 +117,7 @@ pub async fn show_account(State(state): State<AppState>, ctx: Result<Ctx, AppErr
     }))
 }
 
-/// El panel muestra una sola unidad: la que más usan los vehículos o, si no hay, la del país.
+/// Con la que empieza un vehículo nuevo: la que más usa la cuenta o, si no hay, la del país.
 async fn distance_unit(tx: &mut Tx, ctx: &Ctx) -> AppResult<DistanceUnit> {
     let mut count: HashMap<&str, usize> = HashMap::new();
     for v in ctx.active_vehicles() {
@@ -137,7 +138,7 @@ pub async fn load(State(state): State<AppState>, ctx: Result<Ctx, AppError>) -> 
     Ok(Json(data))
 }
 
-/// Solo los vehículos activos y lo que el perfil deja ver; lo demás llega vacío.
+/// Los registros de los vehículos activos que el perfil deja ver; lo demás llega vacío.
 async fn fleet_data(tx: &mut Tx, ctx: &Ctx) -> AppResult<FleetData> {
     let ids: Vec<Uuid> = ctx.active_vehicles().iter().map(|v| v.id).collect();
     let scope = Scope { account_id: ctx.account.id, vehicles: &ids, own: ctx.own_scope(), timezone: ctx.fmt.tz.name() };
@@ -211,31 +212,37 @@ async fn fleet_data(tx: &mut Tx, ctx: &Ctx) -> AppResult<FleetData> {
     let open: HashMap<Uuid, Uuid> =
         data.contracts.iter().filter(|c| c.closed_on.is_none()).map(|c| (c.vehicle_id, c.driver_id)).collect();
     let mut readings: HashMap<Uuid, Vec<(DateTime<Utc>, f64)>> = HashMap::new();
-    for (id, at, odo) in entry::odometer_points(tx, &ids).await? {
+    // Los inactivos solo salen en la lista de vehículos.
+    let listed: Vec<Uuid> =
+        ctx.vehicles.iter().filter(|v| v.active || sees(Module::Vehicles)).map(|v| v.id).collect();
+    for (id, at, odo) in entry::odometer_points(tx, &listed).await? {
         readings.entry(id).or_default().push((at, odo.to_f64().unwrap_or(0.0)));
     }
-    data.vehicles = vehicle::rows(tx, &ids)
-        .await?
-        .into_iter()
-        .map(|v| {
-            let own = readings.get(&v.id).map(Vec::as_slice).unwrap_or_default();
-            let driver_id = open.get(&v.id).copied();
-            Vehicle {
-                id: v.id,
-                plate: v.plate.or(v.name).unwrap_or_else(|| format!("{} {}", v.brand, v.model)),
-                vehicle_type: v.vehicle_type,
-                brand: v.brand,
-                model: v.model,
-                year: v.year,
-                status: if driver_id.is_some() { "active" } else { "idle" }.into(),
-                odometer: own.iter().map(|(_, o)| *o).fold(0.0, f64::max),
-                average_daily_km: fleet::average_daily(own),
-                driver_id,
-                fuel_kinds: [Some(v.fuel_kind), v.second_fuel_kind].into_iter().flatten().collect(),
-                distance_unit: v.distance_unit,
-            }
-        })
-        .collect();
+    let locked = vehicle::with_records(tx, &listed).await?;
+    let to_panel = |v: VehicleRow| {
+        let own = readings.get(&v.id).map(Vec::as_slice).unwrap_or_default();
+        let driver_id = open.get(&v.id).copied();
+        Vehicle {
+            id: v.id,
+            details: ctx.can(Module::Vehicles, Can::Edit).then(|| VehicleDetails::from(&v)),
+            unit_locked: locked.contains(&v.id),
+            average_daily_km: fleet::average_daily(own, v.unit()),
+            plate: v.plate.or(v.name).unwrap_or_else(|| format!("{} {}", v.brand, v.model)),
+            vehicle_type: v.vehicle_type,
+            brand: v.brand,
+            model: v.model,
+            year: v.year,
+            status: if driver_id.is_some() { "active" } else { "idle" }.into(),
+            odometer: own.iter().map(|(_, o)| *o).fold(0.0, f64::max),
+            driver_id,
+            fuel_kinds: [Some(v.fuel_kind), v.second_fuel_kind].into_iter().flatten().collect(),
+            distance_unit: v.distance_unit,
+        }
+    };
+    let (active, inactive): (Vec<_>, Vec<_>) =
+        vehicle::rows(tx, &listed).await?.into_iter().partition(|v| v.active);
+    data.vehicles = active.into_iter().map(to_panel).collect();
+    data.inactive_vehicles = inactive.into_iter().map(to_panel).collect();
     Ok(data)
 }
 
@@ -335,6 +342,12 @@ pub enum Action {
     DocumentAdded { document: Document },
     #[serde(rename = "vehicle/added")]
     VehicleAdded { vehicle: Vehicle, plans: Vec<MaintenancePlan> },
+    #[serde(rename = "vehicle/updated")]
+    VehicleUpdated { vehicle: Vehicle },
+    #[serde(rename = "vehicle/activated")]
+    VehicleActivated { vehicle_id: Uuid, active: bool },
+    #[serde(rename = "vehicle/removed")]
+    VehicleRemoved { vehicle_id: Uuid },
     #[serde(rename = "driver/saved")]
     DriverSaved { driver: Driver },
     #[serde(rename = "contract/started")]
@@ -444,6 +457,9 @@ impl Change<'_> {
             Action::PlanRemoved { plan_id } => self.plan_removed(plan_id).await,
             Action::DocumentAdded { document } => self.document_added(document).await,
             Action::VehicleAdded { vehicle, plans } => self.vehicle_added(vehicle, plans).await,
+            Action::VehicleUpdated { vehicle } => self.vehicle_updated(vehicle).await,
+            Action::VehicleActivated { vehicle_id, active } => self.vehicle_activated(vehicle_id, active).await,
+            Action::VehicleRemoved { vehicle_id } => self.vehicle_removed(vehicle_id).await,
             Action::DriverSaved { driver } => self.driver_saved(driver).await,
             Action::ContractStarted { contract, deposit } => self.contract_started(contract, deposit).await,
             Action::ContractClosed { contract_id, on } => self.contract_closed(contract_id, on).await,
@@ -1059,10 +1075,15 @@ impl Change<'_> {
         self.vehicle(p.vehicle_id)?;
         valid_date(p.baseline_on)?;
         let every_km = p.every_km.map(distance).transpose()?.filter(|d| !d.is_zero());
-        let every_days = p.every_days.filter(|d| (1..=10_000).contains(d));
-        if every_km.is_none() && every_days.is_none() {
-            return bad("escribe cada cuánto toca el servicio");
-        }
+        let every = match &p.every {
+            Some(Every { count, unit }) => match RepeatUnit::parse(unit).filter(|_| (1..=10_000).contains(count)) {
+                Some(unit) => Some((*count, unit.as_str())),
+                None => return bad("el intervalo de tiempo no es válido"),
+            },
+            None => None,
+        };
+        let (count, unit) = every.unzip();
+        let repeat = every_km.is_some() || every.is_some();
         let known = sqlx::query_scalar::<_, Uuid>("SELECT vehicle_id FROM reminders WHERE id = $1")
             .bind(p.id)
             .fetch_optional(&mut *self.tx)
@@ -1071,17 +1092,35 @@ impl Change<'_> {
             return Err(AppError::NotFound);
         }
         self.ctx.require(Module::Reminder, if known.is_some() { Can::Edit } else { Can::Create })?;
-        let type_id = self.service_item(&p.service).await?;
+        let type_id = match p.target {
+            PlanTarget::Service => self.service_item(&p.service).await?,
+            PlanTarget::Expense => {
+                let name = required(p.service.name.as_deref().unwrap_or_default(), 120, "el tipo de gasto")?;
+                self.named_item(CatalogKind::ExpenseType, &name).await?
+            }
+        };
         let baseline = distance(p.baseline_km)?;
-        let unit = every_days.map(|_| RepeatUnit::Day.as_str());
-        let (due_odometer, due_date) = next_due(Some(baseline), p.baseline_on, every_km, every_days, unit);
+        let (due_odometer, due_date) = if repeat && p.target == PlanTarget::Service {
+            next_due(Some(baseline), p.baseline_on, every_km, count, unit)
+        } else {
+            if let Some(date) = p.due_on {
+                valid_date(date)?;
+            }
+            (p.due_km.map(distance).transpose()?, p.due_on)
+        };
+        if due_odometer.is_none() && due_date.is_none() {
+            return bad("escribe cuándo toca");
+        }
+        let notes = optional(p.note.as_deref(), 2000, "la nota")?;
         sqlx::query(
-            "INSERT INTO reminders (id, account_id, vehicle_id, target_kind, type_id, repeat, due_odometer, due_date,
-                repeat_distance, repeat_every, repeat_unit, baseline_odometer, baseline_date, created_by)
-             VALUES ($1, $2, $3, 'service', $4, true, $5, $6, $7, $8, $9, $10, $11, $12)
+            "INSERT INTO reminders (id, account_id, vehicle_id, type_id, due_odometer, due_date,
+                repeat_distance, repeat_every, repeat_unit, baseline_odometer, baseline_date, created_by,
+                target_kind, repeat, notes)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
              ON CONFLICT (id) DO UPDATE SET type_id = $4, due_odometer = $5, due_date = $6, repeat_distance = $7,
                 repeat_every = $8, repeat_unit = $9, baseline_odometer = $10, baseline_date = $11,
-                last_notified_at = NULL, updated_at = now()",
+                target_kind = $13, repeat = $14, notes = $15, completed_at = NULL, last_notified_at = NULL,
+                updated_at = now()",
         )
         .bind(p.id)
         .bind(self.ctx.account.id)
@@ -1090,11 +1129,14 @@ impl Change<'_> {
         .bind(due_odometer)
         .bind(due_date)
         .bind(every_km)
-        .bind(every_days)
+        .bind(count)
         .bind(unit)
         .bind(baseline)
         .bind(p.baseline_on)
         .bind(self.ctx.member.id)
+        .bind(p.target.as_str())
+        .bind(repeat)
+        .bind(notes)
         .execute(&mut *self.tx)
         .await?;
         self.reschedule(p.vehicle_id, &[type_id]).await
@@ -1162,27 +1204,7 @@ impl Change<'_> {
 
     async fn vehicle_added(&mut self, v: Vehicle, plans: Vec<MaintenancePlan>) -> AppResult<()> {
         self.ctx.require(Module::Vehicles, Can::Create)?;
-        if !VEHICLE_TYPES.iter().any(|(code, _)| *code == v.vehicle_type) {
-            return bad("elige el tipo de vehículo");
-        }
-        if v.year.is_some_and(|y| !(1900..=2100).contains(&y)) {
-            return bad("el año no es válido");
-        }
-        let unit = distance_unit(&mut self.tx, self.ctx).await?;
-        sqlx::query(
-            "INSERT INTO vehicles (id, account_id, vehicle_type, brand, model, year, plate, distance_unit)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
-        )
-        .bind(v.id)
-        .bind(self.ctx.account.id)
-        .bind(&v.vehicle_type)
-        .bind(required(&v.brand, 120, "la marca")?)
-        .bind(required(&v.model, 120, "el modelo")?)
-        .bind(v.year)
-        .bind(required(&v.plate, 40, "la placa")?.to_uppercase())
-        .bind(unit.as_str())
-        .execute(&mut *self.tx)
-        .await?;
+        vehicle::insert(&mut self.tx, self.ctx.account.id, v.id, &vehicle_input(&v)?).await?;
         if self.ctx.profile.vehicle_scope() == VehicleScope::Assigned {
             vehicle::assign(&mut self.tx, self.ctx.account.id, self.ctx.member.id, v.id).await?;
         }
@@ -1199,6 +1221,54 @@ impl Change<'_> {
         .await?;
         for plan in plans {
             self.plan_saved(plan).await?;
+        }
+        Ok(())
+    }
+
+    async fn vehicle_updated(&mut self, v: Vehicle) -> AppResult<()> {
+        self.ctx.require(Module::Vehicles, Can::Edit)?;
+        let current = self.ctx.vehicle(v.id)?.unit();
+        let input = vehicle_input(&v)?;
+        if input.distance_unit != current && !vehicle::with_records(&mut self.tx, &[v.id]).await?.is_empty() {
+            return bad("el vehículo ya tiene registros en su unidad: no se puede cambiar");
+        }
+        vehicle::update(&mut self.tx, v.id, &input).await?;
+        Ok(())
+    }
+
+    /// Inactivo sale del panel, pero conserva todo lo registrado.
+    async fn vehicle_activated(&mut self, id: Uuid, active: bool) -> AppResult<()> {
+        self.ctx.require(Module::Vehicles, Can::Edit)?;
+        self.ctx.vehicle(id)?;
+        if active {
+            self.vehicles.insert(id);
+        } else {
+            let rented: bool =
+                sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM contracts WHERE vehicle_id = $1 AND closed_on IS NULL)")
+                    .bind(id)
+                    .fetch_one(&mut *self.tx)
+                    .await?;
+            if rented {
+                return bad("el vehículo tiene un contrato abierto. Ciérralo antes de desactivarlo");
+            }
+            self.vehicles.remove(&id);
+        }
+        vehicle::set_active(&mut self.tx, id, active).await?;
+        Ok(())
+    }
+
+    /// Borra también todos sus registros, contratos, documentos y archivos.
+    async fn vehicle_removed(&mut self, id: Uuid) -> AppResult<()> {
+        self.ctx.require(Module::Vehicles, Can::Delete)?;
+        self.ctx.vehicle(id)?;
+        self.files.extend(attachment::storage_keys_for_vehicle(&mut self.tx, id).await?);
+        vehicle::delete(&mut self.tx, id).await?;
+        self.vehicles.remove(&id);
+        if self.ctx.is_current(&id) {
+            sqlx::query("UPDATE sessions SET vehicle_id = NULL WHERE token_hash = $1")
+                .bind(&self.ctx.token_hash)
+                .execute(&mut *self.tx)
+                .await?;
         }
         Ok(())
     }
@@ -1332,6 +1402,87 @@ impl Change<'_> {
 // Valores
 // ---------------------------------------------------------------------------
 
+/// La ficha que llega del panel, ya revisada.
+fn vehicle_input(v: &Vehicle) -> AppResult<VehicleInput> {
+    if !VEHICLE_TYPES.iter().any(|(code, _)| *code == v.vehicle_type) {
+        return bad("elige el tipo de vehículo");
+    }
+    if v.year.is_some_and(|y| !(1900..=2100).contains(&y)) {
+        return bad("el año no es válido");
+    }
+    let Some(distance_unit) = DistanceUnit::parse(&v.distance_unit) else {
+        return bad("elige en qué se mide el vehículo");
+    };
+    let mut fuels = Vec::new();
+    for kind in &v.fuel_kinds {
+        match FuelKind::parse(kind) {
+            Some(fuel) if !fuels.contains(&fuel) => fuels.push(fuel),
+            _ => return bad("los dos tanques deben ser de combustibles distintos"),
+        }
+    }
+    let (fuel_kind, second_fuel_kind) = match fuels.as_slice() {
+        [only] => (*only, None),
+        [first, second] => (*first, Some(*second)),
+        _ => return bad("elige el combustible del vehículo"),
+    };
+    let d = v.details.clone().unwrap_or_else(|| VehicleDetails {
+        plate: v.plate.clone(),
+        ownership: "own".into(),
+        ..Default::default()
+    });
+    let plate = optional(Some(&d.plate), 40, "la placa")?.map(|p| p.to_uppercase());
+    let name = optional(Some(&d.name), 80, "el apodo")?;
+    if plate.is_none() && name.is_none() {
+        return bad("escribe la placa o un apodo");
+    }
+    if !OWNERSHIP.iter().any(|(code, _)| *code == d.ownership) {
+        return bad("elige de quién es el vehículo");
+    }
+    if d.speed_limit.is_some_and(|s| !(0..=1000).contains(&s)) {
+        return bad("el límite de velocidad no es válido");
+    }
+    if d.custom_fields.len() > 50 {
+        return bad("son demasiados datos propios");
+    }
+    let mut custom_fields = Vec::new();
+    for f in &d.custom_fields {
+        custom_fields.push(CustomField {
+            label: required(&f.label, 120, "el nombre de cada dato propio")?,
+            value: optional(Some(&f.value), 500, "un dato propio")?.unwrap_or_default(),
+        });
+    }
+    let second_tank = d.second_tank_capacity.filter(|_| second_fuel_kind.is_some());
+    Ok(VehicleInput {
+        vehicle_type: v.vehicle_type.clone(),
+        brand: required(&v.brand, 120, "la marca")?,
+        model: required(&v.model, 120, "el modelo")?,
+        year: v.year,
+        name,
+        plate,
+        chassis: optional(Some(&d.chassis), 120, "el chasis")?,
+        vin: optional(Some(&d.vin), 40, "el VIN")?.map(|s| s.to_uppercase()),
+        distance_unit,
+        fuel_kind,
+        tank_capacity: d.tank_capacity.map(capacity).transpose()?,
+        second_fuel_kind,
+        second_tank_capacity: second_tank.map(capacity).transpose()?,
+        owner_name: optional(Some(&d.owner_name), 120, "el propietario")?,
+        ownership: d.ownership,
+        purchase_price: d.purchase_price.map(money).transpose()?,
+        sale_price: d.sale_price.map(money).transpose()?,
+        speed_limit: d.speed_limit,
+        custom_fields,
+        notes: optional(Some(&d.notes), 2000, "la nota")?,
+    })
+}
+
+fn capacity(value: f64) -> AppResult<Decimal> {
+    match Decimal::from_f64(value) {
+        Some(d) if (0.0..1e8).contains(&value) => Ok(d.round_dp(3)),
+        _ => bad("la capacidad del tanque no es válida"),
+    }
+}
+
 fn money(value: f64) -> AppResult<Decimal> {
     match Decimal::from_f64(value) {
         Some(d) if (0.0..1e13).contains(&value) => Ok(d.round_dp(4)),
@@ -1453,6 +1604,11 @@ mod tests {
               "quantity":3.125,"unit":"gal","fullTank":true,"batteryStart":null,"batteryEnd":null,"durationMinutes":null}],
             "time":"08:30","driverId":null,"reason":"","paymentMethod":"","discount":500,"station":"",
             "missedPrevious":false,"note":null,"consumption":null}},
+          {"type":"plan/saved","plan":{"id":"018f0000-0000-7000-8000-000000000008",
+            "vehicleId":"018f0000-0000-7000-8000-000000000002","target":"expense","service":"other","name":"Impuestos",
+            "everyKm":null,"every":{"count":1,"unit":"year"},"dueKm":null,"dueOn":"2027-03-01","baselineKm":0,
+            "baselineOn":"2026-12-16","note":null}},
+          {"type":"vehicle/activated","vehicleId":"018f0000-0000-7000-8000-000000000002","active":false},
           {"type":"reading/removed","readingId":"018f0000-0000-7000-8000-000000000007"},
           {"type":"contracts/updated","contracts":[{"id":"018f0000-0000-7000-8000-000000000003",
             "vehicleId":"018f0000-0000-7000-8000-000000000002","driverId":"018f0000-0000-7000-8000-000000000004",
@@ -1463,6 +1619,39 @@ mod tests {
         let Some(Action::ContractsUpdated { contracts }) = actions.last() else { panic!("{actions:?}") };
         assert_eq!(contracts[0].rates[0].by_weekday["0"], 10_000.0);
         assert!(check_rates(&contracts[0].rates, &contracts[0].exceptions).is_ok());
+    }
+
+    #[test]
+    fn a_vehicle_needs_a_plate_or_a_name_and_different_tanks() {
+        let vehicle = |plate: &str, name: &str, fuels: &[&str]| Vehicle {
+            id: Uuid::nil(),
+            plate: String::new(),
+            vehicle_type: "tractor".into(),
+            brand: "John Deere".into(),
+            model: "5075E".into(),
+            year: None,
+            status: "idle".into(),
+            odometer: 0.0,
+            average_daily_km: 0.0,
+            driver_id: None,
+            fuel_kinds: fuels.iter().map(|f| f.to_string()).collect(),
+            distance_unit: "h".into(),
+            unit_locked: false,
+            details: Some(VehicleDetails {
+                plate: plate.into(),
+                name: name.into(),
+                ownership: "own".into(),
+                second_tank_capacity: Some(20.0),
+                ..Default::default()
+            }),
+        };
+        let ok = vehicle_input(&vehicle("abc123", "", &["liquid"])).unwrap();
+        assert_eq!(ok.plate.as_deref(), Some("ABC123"));
+        assert_eq!(ok.second_tank_capacity, None);
+        assert!(vehicle_input(&vehicle("", "El viejo", &["liquid", "lpg"])).is_ok());
+        assert!(vehicle_input(&vehicle("", " ", &["liquid"])).is_err());
+        assert!(vehicle_input(&vehicle("A", "", &["lpg", "lpg"])).is_err());
+        assert!(vehicle_input(&vehicle("A", "", &[])).is_err());
     }
 
     #[test]

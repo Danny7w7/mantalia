@@ -34,10 +34,12 @@ const lineError = ({ name, amount }: Line) =>
 interface ExpenseFormProps {
   vehicleId?: string
   expenseId?: string
+  /** El tipo con el que empieza uno nuevo. */
+  expenseType?: string
   onDone: () => void
 }
 
-export function ExpenseForm({ vehicleId, expenseId, onDone }: ExpenseFormProps) {
+export function ExpenseForm({ vehicleId, expenseId, expenseType, onDone }: ExpenseFormProps) {
   const { data, units, today, dispatch, attach } = useFleet()
   const [expense] = useState(() => data.expenses.find((e) => e.id === expenseId))
   const [id] = useState(() => expense?.id ?? newId())
@@ -46,7 +48,7 @@ export function ExpenseForm({ vehicleId, expenseId, onDone }: ExpenseFormProps) 
   const [lines, setLines] = useState(
     (): Line[] =>
       expense?.items.map((item) => ({ id: newId(), ...item })) ?? [
-        { id: newId(), name: '', amount: null },
+        { id: newId(), name: expenseType ?? '', amount: null },
       ],
   )
   const [spentOn, setSpentOn] = useState(expense?.spentOn ?? today)
@@ -201,10 +203,7 @@ export function ExpenseForm({ vehicleId, expenseId, onDone }: ExpenseFormProps) 
               />
             )}
           </Field>
-          <Field
-            label="Odómetro (opcional)"
-            warning={unit && odometerWarning(odometer, unit.vehicle.odometer)}
-          >
+          <Field label="Odómetro (opcional)" warning={odometerWarning(odometer, unit?.vehicle)}>
             {(control) => (
               <OdometerInput
                 {...control}

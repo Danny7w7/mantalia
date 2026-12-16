@@ -78,7 +78,10 @@ describe('exportación de Drivvo', () => {
 
   it('deduce el intervalo del recordatorio desde el último servicio igual', () => {
     expect(data.maintenancePlans).toHaveLength(1)
-    expect(data.maintenancePlans[0]).toMatchObject({ everyKm: 500, everyDays: 14 })
+    expect(data.maintenancePlans[0]).toMatchObject({
+      everyKm: 500,
+      every: { count: 14, unit: 'day' },
+    })
     expect(unit?.plans[0]).toMatchObject({ kmLeft: -500, tone: 'danger' })
   })
 

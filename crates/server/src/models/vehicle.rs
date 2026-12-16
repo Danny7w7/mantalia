@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use mantalia_core::units::{DistanceUnit, FuelKind};
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
@@ -14,10 +16,6 @@ pub const VEHICLE_TYPES: [(&str, &str); 6] = [
     ("other", "Otro"),
 ];
 
-pub fn vehicle_type_label(code: &str) -> &'static str {
-    VEHICLE_TYPES.iter().find(|(c, _)| *c == code).map(|(_, l)| *l).unwrap_or("Otro")
-}
-
 pub const OWNERSHIP: [(&str, &str); 6] = [
     ("own", "Propio"),
     ("partner", "De un socio"),
@@ -25,20 +23,6 @@ pub const OWNERSHIP: [(&str, &str); 6] = [
     ("rented", "Alquilado"),
     ("leased", "Leasing"),
     ("financed", "Financiado"),
-];
-
-pub fn ownership_label(code: &str) -> &'static str {
-    OWNERSHIP.iter().find(|(c, _)| *c == code).map(|(_, l)| *l).unwrap_or("Propio")
-}
-
-/// Marcas comunes para sugerir mientras se escribe.
-pub const BRANDS: &[&str] = &[
-    "Audi", "Bajaj", "BMW", "BYD", "Chery", "Chevrolet", "Citroën", "Dacia", "DFSK", "Dodge", "Ducati", "Fiat",
-    "Ford", "Foton", "Freightliner", "Great Wall", "Haval", "Hero", "Hino", "Honda", "Hyundai", "International",
-    "Isuzu", "Iveco", "JAC", "Jeep", "Kawasaki", "Kenworth", "Kia", "KTM", "Land Rover", "Lexus", "Mahindra", "MAN",
-    "Mazda", "Mercedes-Benz", "MG", "Mini", "Mitsubishi", "Nissan", "Opel", "Peugeot", "Porsche", "RAM",
-    "Renault", "Royal Enfield", "Scania", "SEAT", "Škoda", "Subaru", "Suzuki", "Tesla", "Toyota", "TVS", "Volkswagen",
-    "Volvo", "Yamaha",
 ];
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -130,15 +114,6 @@ impl VehicleRow {
     pub fn unit(&self) -> DistanceUnit {
         DistanceUnit::parse(&self.distance_unit).unwrap_or(DistanceUnit::Km)
     }
-    pub fn fuel(&self) -> FuelKind {
-        FuelKind::parse(&self.fuel_kind).unwrap_or(FuelKind::Liquid)
-    }
-    pub fn type_label(&self) -> &'static str {
-        vehicle_type_label(&self.vehicle_type)
-    }
-    pub fn ownership_label(&self) -> &'static str {
-        ownership_label(&self.ownership)
-    }
 }
 
 const COLUMNS: &str = "id, vehicle_type, brand, model, year, name, plate, chassis, vin, distance_unit, fuel_kind,
@@ -158,13 +133,6 @@ pub async fn accessible(c: &mut PgConnection, member_id: Uuid, only_assigned: bo
     .bind(only_assigned)
     .fetch_all(c)
     .await
-}
-
-pub async fn get(c: &mut PgConnection, id: Uuid) -> sqlx::Result<VehicleRow> {
-    sqlx::query_as::<_, VehicleRow>(&format!("SELECT {COLUMNS} FROM vehicles WHERE id = $1"))
-        .bind(id)
-        .fetch_one(c)
-        .await
 }
 
 pub struct VehicleInput {
@@ -188,16 +156,14 @@ pub struct VehicleInput {
     pub speed_limit: Option<i32>,
     pub custom_fields: Vec<CustomField>,
     pub notes: Option<String>,
-    pub active: bool,
 }
 
-pub async fn insert(c: &mut PgConnection, account_id: Uuid, v: &VehicleInput) -> sqlx::Result<Uuid> {
-    let id = Uuid::now_v7();
+pub async fn insert(c: &mut PgConnection, account_id: Uuid, id: Uuid, v: &VehicleInput) -> sqlx::Result<()> {
     sqlx::query(
         "INSERT INTO vehicles (id, account_id, vehicle_type, brand, model, year, name, plate, chassis, vin,
             distance_unit, fuel_kind, tank_capacity, second_fuel_kind, second_tank_capacity, ownership, owner_name,
-            purchase_price, sale_price, speed_limit, custom_fields, notes, active)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23)",
+            purchase_price, sale_price, speed_limit, custom_fields, notes)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22)",
     )
     .bind(id)
     .bind(account_id)
@@ -221,10 +187,9 @@ pub async fn insert(c: &mut PgConnection, account_id: Uuid, v: &VehicleInput) ->
     .bind(v.speed_limit)
     .bind(Json(&v.custom_fields))
     .bind(&v.notes)
-    .bind(v.active)
     .execute(c)
     .await?;
-    Ok(id)
+    Ok(())
 }
 
 pub async fn update(c: &mut PgConnection, id: Uuid, v: &VehicleInput) -> sqlx::Result<()> {
@@ -233,7 +198,7 @@ pub async fn update(c: &mut PgConnection, id: Uuid, v: &VehicleInput) -> sqlx::R
             chassis = $8, vin = $9, distance_unit = $10, fuel_kind = $11, tank_capacity = $12,
             second_fuel_kind = $13, second_tank_capacity = $14, ownership = $15, owner_name = $16,
             purchase_price = $17, sale_price = $18, speed_limit = $19, custom_fields = $20, notes = $21,
-            active = $22, updated_at = now()
+            updated_at = now()
          WHERE id = $1",
     )
     .bind(id)
@@ -257,7 +222,6 @@ pub async fn update(c: &mut PgConnection, id: Uuid, v: &VehicleInput) -> sqlx::R
     .bind(v.speed_limit)
     .bind(Json(&v.custom_fields))
     .bind(&v.notes)
-    .bind(v.active)
     .execute(c)
     .await?;
     Ok(())
@@ -312,8 +276,15 @@ pub async fn rows(c: &mut PgConnection, ids: &[Uuid]) -> sqlx::Result<Vec<Vehicl
     .await
 }
 
-pub async fn has_entries(c: &mut PgConnection, id: Uuid) -> sqlx::Result<bool> {
-    sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM entries WHERE vehicle_id = $1)").bind(id).fetch_one(c).await
+/// Los que ya tienen registros en su unidad. Las lecturas sueltas no cuentan: todo
+/// vehículo nuevo trae una, y la unidad equivocada tiene que poder corregirse.
+pub async fn with_records(c: &mut PgConnection, ids: &[Uuid]) -> sqlx::Result<HashSet<Uuid>> {
+    let found: Vec<Uuid> =
+        sqlx::query_scalar("SELECT DISTINCT vehicle_id FROM entries WHERE vehicle_id = ANY($1) AND kind <> 'reading'")
+            .bind(ids)
+            .fetch_all(c)
+            .await?;
+    Ok(found.into_iter().collect())
 }
 
 pub async fn assign(c: &mut PgConnection, account_id: Uuid, member_id: Uuid, vehicle_id: Uuid) -> sqlx::Result<()> {

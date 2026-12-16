@@ -36,6 +36,11 @@ export type FleetAction =
     }
   | { type: 'document/added'; document: VehicleDocument }
   | { type: 'vehicle/added'; vehicle: Vehicle; plans: MaintenancePlan[] }
+  | { type: 'vehicle/updated'; vehicle: Vehicle }
+  /** Lo saca de servicio o lo devuelve; sus registros se conservan. */
+  | { type: 'vehicle/activated'; vehicleId: string; active: boolean }
+  /** Borra también todo lo que tiene registrado. */
+  | { type: 'vehicle/removed'; vehicleId: string }
   /** Crea el conductor o reemplaza sus datos. */
   | { type: 'driver/saved'; driver: Driver }
   | { type: 'contract/started'; contract: Contract; deposit: PaymentRecord | null }
@@ -52,12 +57,17 @@ export type FleetAction =
   | { type: 'reading/removed'; readingId: string }
 
 /**
- * Cambian algo que calcula el servidor: el consumo, la última lectura o los ids de
- * los registros. Después de guardarlos se vuelven a pedir los datos.
+ * Cambian algo que calcula el servidor: el consumo, la última lectura, los ids de los
+ * registros o qué recordatorio se cumplió. Después de guardarlos se vuelven a pedir los datos.
  */
 const DERIVED: FleetAction['type'][] = [
   'maintenance/added',
   'visit/updated',
+  'document/added',
+  'vehicle/added',
+  'vehicle/updated',
+  'vehicle/activated',
+  'vehicle/removed',
   'expense/saved',
   'expense/removed',
   'refuel/saved',
@@ -69,6 +79,7 @@ export const needsReload = (actions: FleetAction[]) => actions.some((a) => DERIV
 
 export const emptyFleet: FleetData = {
   vehicles: [],
+  inactiveVehicles: [],
   drivers: [],
   contracts: [],
   payments: [],
@@ -182,6 +193,37 @@ export function fleetReducer(data: FleetData, action: FleetAction): FleetData {
         vehicles: [...data.vehicles, action.vehicle],
         maintenancePlans: [...data.maintenancePlans, ...action.plans],
       }
+
+    case 'vehicle/updated': {
+      const { vehicle } = action
+      const change = (vehicles: Vehicle[]) => updateVehicle(vehicles, vehicle.id, () => vehicle)
+      return {
+        ...data,
+        vehicles: change(data.vehicles),
+        inactiveVehicles: change(data.inactiveVehicles),
+      }
+    }
+
+    case 'vehicle/activated': {
+      const { vehicleId, active } = action
+      const all = [...data.vehicles, ...data.inactiveVehicles]
+      const moved = all.filter((v) => v.id === vehicleId)
+      const rest = (vehicles: Vehicle[]) => vehicles.filter((v) => v.id !== vehicleId)
+      return {
+        ...data,
+        vehicles: [...rest(data.vehicles), ...(active ? moved : [])],
+        inactiveVehicles: [...rest(data.inactiveVehicles), ...(active ? [] : moved)],
+      }
+    }
+
+    case 'vehicle/removed': {
+      const rest = (vehicles: Vehicle[]) => vehicles.filter((v) => v.id !== action.vehicleId)
+      return {
+        ...data,
+        vehicles: rest(data.vehicles),
+        inactiveVehicles: rest(data.inactiveVehicles),
+      }
+    }
 
     case 'driver/saved': {
       const known = data.drivers.some((d) => d.id === action.driver.id)

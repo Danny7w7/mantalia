@@ -1,4 +1,4 @@
-import type { ISODate, Weekday } from '@/types/fleet'
+import type { ISODate, Period, Weekday } from '@/types/fleet'
 import { account } from '@/lib/account'
 
 const DAY_MS = 86_400_000
@@ -42,6 +42,21 @@ export function addMonths(date: ISODate, months: number): ISODate {
   ).getUTCDate()
   target.setUTCDate(Math.min(base.getUTCDate(), lastDay))
   return fromUtc(target)
+}
+
+/** Con `times` en -1, resta el periodo. */
+export function addPeriod(date: ISODate, { count, unit }: Period, times: 1 | -1 = 1): ISODate {
+  const n = count * times
+  switch (unit) {
+    case 'day':
+      return addDays(date, n)
+    case 'week':
+      return addDays(date, n * 7)
+    case 'month':
+      return addMonths(date, n)
+    case 'year':
+      return addMonths(date, n * 12)
+  }
 }
 
 /** Días desde `from` hasta `to`; negativo si `to` es anterior. */

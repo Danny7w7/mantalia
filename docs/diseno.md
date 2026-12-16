@@ -73,7 +73,7 @@ Usa los mismos datos que las páginas: lo que se registra en un lado se ve en el
 |---|---|
 | Pago | Registro de ingreso (`entries`), con su contrato si lo tiene |
 | Visita de mantenimiento | Registro de servicio, con un `entry_items` por servicio |
-| Mantenimiento programado | Recordatorio de servicio que se repite |
+| Recordatorio | Recordatorio pendiente de servicio o de gasto, que se repite o de una sola vez |
 | Conductor | Miembro de la cuenta con perfil de conductor, sin acceso hasta invitarlo |
 | Documento | `vehicle_documents`; lo que costó es un registro de gasto |
 | Contrato y tarifas | `contracts` |
@@ -88,8 +88,9 @@ Los gastos, repostajes y lecturas se crean y corrigen solo en el panel
 los sigue mostrando. Para corregir uno de un vehículo inactivo hay que activarlo.
 
 Los contratos siguen el permiso de *Ingresos* y los documentos, el de *Gastos*. Solo
-salen los vehículos activos. Los recordatorios de una sola vez y los de gasto se ven
-solo en las páginas.
+salen los vehículos activos. Los inactivos están en *Vehículos → Inactivos*: ahí se
+editan, se vuelven a activar o se borran. Cada distancia se muestra en la unidad de su vehículo (km, mi u horas), que no
+se puede cambiar cuando ya tiene registros.
 
 ## 4. Seguridad de los datos
 

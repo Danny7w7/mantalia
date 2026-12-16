@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { buildSeed } from '@/data/seed'
+import { addDays } from '@/lib/dates'
 import { serviceKey } from '@/lib/catalog'
 import { addMonths, todayISO } from '@/lib/dates'
 import { chargesUntil, summarizeFinance } from '@/lib/finance'
@@ -198,8 +199,12 @@ describe('registros', () => {
       vehicleId: vehicle.id,
       service: 'other',
       name: 'Sincronización',
+      target: 'service',
       everyKm: 1_000,
-      everyDays: 90,
+      every: { count: 90, unit: 'day' },
+      dueKm: null,
+      dueOn: null,
+      note: null,
       baselineKm: vehicle.odometer - 1_200,
       baselineOn: TODAY,
     }
@@ -219,9 +224,72 @@ describe('registros', () => {
       odometer: vehicle.odometer,
     })
     const renewed = fleetReducer(added, { type: 'maintenance/added', log })
-    expect(find(renewed)).toMatchObject({ kmLeft: 1_000, lastOn: TODAY })
+    expect(find(renewed)).toMatchObject({ kmLeft: 1_000, last: { on: TODAY } })
 
     expect(fleetReducer(added, { type: 'plan/removed', planId: 'plan' })).toEqual(before)
+  })
+
+  it('uno de una sola vez o de gasto toca en la fecha escrita, sin mirar el historial', () => {
+    const before = buildSeed(TODAY)
+    const { vehicle } = unit(before, 'KLM-482')
+    const plan: MaintenancePlan = {
+      id: 'plan',
+      vehicleId: vehicle.id,
+      target: 'expense',
+      service: 'other',
+      name: 'Frenos',
+      everyKm: null,
+      every: { count: 1, unit: 'year' },
+      dueKm: null,
+      dueOn: addDays(TODAY, -2),
+      baselineKm: 0,
+      baselineOn: TODAY,
+      note: null,
+    }
+    const status = (saved: MaintenancePlan) => {
+      const log = service({ vehicleId: vehicle.id, service: 'brakes', odometer: vehicle.odometer })
+      const data = fleetReducer(before, { type: 'maintenance/added', log })
+      const plans = unit(fleetReducer(data, { type: 'plan/saved', plan: saved }), 'KLM-482').plans
+      return plans.find((p) => p.plan.id === 'plan')
+    }
+    expect(status(plan)).toMatchObject({ tone: 'danger', daysLeft: -2, last: null, progress: 1 })
+    const once: MaintenancePlan = {
+      ...plan,
+      target: 'service',
+      service: 'brakes',
+      every: null,
+      dueOn: null,
+      dueKm: vehicle.odometer + 400,
+      baselineKm: vehicle.odometer,
+    }
+    expect(status(once)).toMatchObject({ kmLeft: 400, last: null, progress: 0 })
+  })
+
+  it('un vehículo se edita, sale de servicio, vuelve y se borra', () => {
+    const before = buildSeed(TODAY)
+    const { vehicle } = unit(before, 'KLM-482')
+    const off = fleetReducer(before, {
+      type: 'vehicle/activated',
+      vehicleId: vehicle.id,
+      active: false,
+    })
+    expect(off.vehicles).toHaveLength(before.vehicles.length - 1)
+    expect(off.inactiveVehicles).toEqual([vehicle])
+
+    const edited = fleetReducer(off, {
+      type: 'vehicle/updated',
+      vehicle: { ...vehicle, model: 'Otro' },
+    })
+    const on = fleetReducer(edited, {
+      type: 'vehicle/activated',
+      vehicleId: vehicle.id,
+      active: true,
+    })
+    expect(on.inactiveVehicles).toEqual([])
+    expect(unit(on, 'KLM-482').vehicle.model).toBe('Otro')
+
+    const gone = fleetReducer(on, { type: 'vehicle/removed', vehicleId: vehicle.id })
+    expect(buildUnits(gone, TODAY)).toHaveLength(before.vehicles.length - 1)
   })
 
   it('reconoce un servicio por su nombre aunque se escriba distinto', () => {

@@ -13,6 +13,7 @@ const moneyCompact = new Intl.NumberFormat(account.locale, {
   maximumFractionDigits: 1,
 })
 const integer = new Intl.NumberFormat(account.locale, { maximumFractionDigits: 0 })
+const tenths = new Intl.NumberFormat(account.locale, { maximumFractionDigits: 1 })
 
 const quantity = new Intl.NumberFormat(account.locale, { maximumFractionDigits: 3 })
 
@@ -20,7 +21,9 @@ export const formatQuantity = (value: number) => quantity.format(value)
 export const formatMoney = (value: number) => money.format(value)
 export const formatMoneyCompact = (value: number) => moneyCompact.format(value)
 export const formatNumber = (value: number) => integer.format(value)
-export const formatDistance = (value: number) => `${integer.format(value)} ${account.distanceUnit}`
+/** En la unidad del vehículo. Un horómetro también lleva décimas. */
+export const formatDistance = (value: number, unit: string) =>
+  `${(unit === 'h' ? tenths : integer).format(value)} ${unit}`
 export const formatPercent = (ratio: number) => `${Math.round(ratio * 100)}%`
 
 export function plural(count: number, one: string, many: string): string {

@@ -1,4 +1,4 @@
-import { Banknote, ChevronRight, FileText, Wrench, type LucideIcon } from 'lucide-react'
+import { Banknote, ChevronRight, FileText, Receipt, Wrench, type LucideIcon } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 import { CurrencyText } from '@/components/fleet/currency-text'
 import { EmptyState } from '@/components/fleet/empty-state'
@@ -37,7 +37,9 @@ function itemDetail(item: RadarItem): ReactNode {
 
 function RadarRow({ item, tone }: { item: RadarItem; tone: StatusTone }) {
   const { openDrawer } = useUi()
-  const { icon: Icon, tab } = KIND[item.kind]
+  const { icon, tab } = KIND[item.kind]
+  const isExpense = item.kind === 'maintenance' && item.plan.plan.target === 'expense'
+  const Icon = isExpense ? Receipt : icon
   const { vehicle } = item.unit
   return (
     <li className="relative">

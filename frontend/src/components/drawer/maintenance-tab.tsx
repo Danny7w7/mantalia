@@ -12,7 +12,7 @@ import { serviceLabel } from '@/lib/catalog'
 import { formatDate } from '@/lib/dates'
 import { serviceVisits, type FleetUnit } from '@/lib/fleet'
 import { formatDistance } from '@/lib/format'
-import type { PlanStatus } from '@/lib/upkeep'
+import { planInterval, type PlanStatus } from '@/lib/upkeep'
 import { useFleet } from '@/store/fleet-store'
 import { useUi } from '@/store/ui-store'
 
@@ -20,12 +20,14 @@ const PAGE = 8
 
 const PLAN_LABEL = { active: 'Al día', warning: 'Cercano', danger: 'Vencido', idle: '' }
 
-function interval({ plan }: PlanStatus): string {
-  const parts = [
-    plan.everyKm !== null && formatDistance(plan.everyKm),
-    plan.everyDays !== null && `${plan.everyDays} días`,
+/** Cuándo se hizo por última vez o, si el vencimiento es fijo, cuál es. */
+function moment({ plan, last, distanceUnit }: PlanStatus): string {
+  if (last) return `Último: ${formatDate(last.on)} · ${formatDistance(last.km, distanceUnit)}`
+  const due = [
+    plan.dueOn !== null && formatDate(plan.dueOn),
+    plan.dueKm !== null && formatDistance(plan.dueKm, distanceUnit),
   ].filter(Boolean)
-  return `Cada ${parts.join(' o ')}`
+  return `Toca: ${due.join(' · ')}`
 }
 
 export function MaintenanceTab({ unit }: { unit: FleetUnit }) {
@@ -65,10 +67,10 @@ export function MaintenanceTab({ unit }: { unit: FleetUnit }) {
             </Button>
           }
         >
-          Plan preventivo
+          Recordatorios
         </SectionTitle>
         {plans.length === 0 ? (
-          <EmptyState icon={Gauge} title="Sin servicios programados" className="py-6" />
+          <EmptyState icon={Gauge} title="Sin recordatorios" className="py-6" />
         ) : (
           <ul className="mt-2 space-y-3">
             {plans.map((status) => (
@@ -77,8 +79,12 @@ export function MaintenanceTab({ unit }: { unit: FleetUnit }) {
                   <div className="min-w-0">
                     <p className="text-sm font-medium text-ink">{serviceLabel(status.plan)}</p>
                     <p className="mt-0.5 text-xs tabular-nums text-ink-secondary">
-                      {interval(status)}
+                      {status.plan.target === 'expense' && 'Gasto · '}
+                      {planInterval(status)}
                     </p>
+                    {status.plan.note && (
+                      <p className="mt-0.5 text-xs text-ink-secondary">{status.plan.note}</p>
+                    )}
                   </div>
                   <div className="-mr-2 -mt-2 flex shrink-0 items-center">
                     <StatusPill tone={status.tone}>{PLAN_LABEL[status.tone]}</StatusPill>
@@ -114,9 +120,7 @@ export function MaintenanceTab({ unit }: { unit: FleetUnit }) {
                   className="my-3"
                 />
                 <div className="flex justify-between gap-3 text-xs tabular-nums text-ink-secondary">
-                  <span>
-                    Último: {formatDate(status.lastOn)} · {formatDistance(status.lastKm)}
-                  </span>
+                  <span>{moment(status)}</span>
                   <span className="shrink-0 text-ink">{planRemaining(status)}</span>
                 </div>
               </li>
@@ -142,7 +146,8 @@ export function MaintenanceTab({ unit }: { unit: FleetUnit }) {
                 <div className="flex items-baseline justify-between gap-3 text-xs tabular-nums text-ink-secondary">
                   {/* Sin acción propia: el clic llega a la fila. Está para el teclado. */}
                   <button type="button" className="min-w-0 truncate rounded text-left">
-                    {formatDate(visit.performedOn)} · {formatDistance(visit.odometer)}
+                    {formatDate(visit.performedOn)} ·{' '}
+                    {formatDistance(visit.odometer, vehicle.distanceUnit)}
                     {visit.workshop && ` · ${visit.workshop}`}
                   </button>
                   {visit.items.length > 1 && (

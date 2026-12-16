@@ -92,22 +92,16 @@ fn router(state: AppState) -> Router {
         .route("/attachments/{id}", get(entries::download))
         .route("/attachments/{id}/delete", post(entries::delete_attachment))
         .route("/catalog-quick-add", post(settings::quick_add))
-        // Recordatorios
-        .route("/reminders", get(reminders::list).post(reminders::create))
-        .route("/reminders/new", get(reminders::new_page))
-        .route("/reminders/{id}", post(reminders::update))
-        .route("/reminders/{id}/edit", get(reminders::edit_page))
-        .route("/reminders/{id}/delete", post(reminders::delete))
         // Informes
         .route("/reports", get(reports::index))
         .route("/reports/{tab}", get(reports::page))
-        // Vehículos
-        .route("/vehicles", get(vehicles::list).post(vehicles::create))
+        // Vehículos y recordatorios: ahora van en el panel
+        .route("/vehicles", get(vehicles::list))
         .route("/vehicles/new", get(vehicles::new_page))
-        .route("/vehicles/{id}", post(vehicles::update))
         .route("/vehicles/{id}/edit", get(vehicles::edit_page))
-        .route("/vehicles/{id}/toggle", post(vehicles::toggle))
-        .route("/vehicles/{id}/delete", post(vehicles::delete))
+        .route("/reminders", get(vehicles::reminders))
+        .route("/reminders/new", get(vehicles::new_reminder))
+        .route("/reminders/{id}/edit", get(vehicles::edit_reminder))
         // Usuarios
         .route("/members", get(members::list).post(members::create))
         .route("/members/new", get(members::new_page))

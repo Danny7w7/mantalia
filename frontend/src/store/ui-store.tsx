@@ -17,11 +17,12 @@ export type ModalState =
   | { kind: 'plan'; vehicleId?: string; planId?: string }
   | { kind: 'document'; vehicleId?: string; documentType?: DocumentType }
   /** Con `expenseId` se corrige uno que ya existe. */
-  | { kind: 'expense'; vehicleId?: string; expenseId?: string }
+  | { kind: 'expense'; vehicleId?: string; expenseId?: string; expenseType?: string }
   /** Con `refuelId` se corrige uno que ya existe. */
   | { kind: 'refuel'; vehicleId?: string; refuelId?: string }
   | { kind: 'reading'; vehicleId?: string }
-  | { kind: 'vehicle' }
+  /** Con `vehicleId` se edita uno que ya existe, activo o no. */
+  | { kind: 'vehicle'; vehicleId?: string }
   | { kind: 'driver'; driverId?: string }
   | { kind: 'contract'; vehicleId?: string }
   | { kind: 'contract-close'; vehicleId: string }

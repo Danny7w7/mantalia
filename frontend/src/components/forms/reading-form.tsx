@@ -7,6 +7,7 @@ import { OdometerInput } from '@/components/forms/odometer-input'
 import { VehiclePicker } from '@/components/forms/vehicle-picker'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { account } from '@/lib/account'
 import { formatDate, isValidISODate } from '@/lib/dates'
 import { hasMouse } from '@/lib/device'
 import { formatDistance } from '@/lib/format'
@@ -24,7 +25,8 @@ export function ReadingForm({ vehicleId, onDone }: { vehicleId?: string; onDone:
   const [readOn, setReadOn] = useState(today)
   const [submitted, setSubmitted] = useState(false)
 
-  const current = unit?.vehicle.odometer ?? 0
+  const distance = (value: number) =>
+    formatDistance(value, unit?.vehicle.distanceUnit ?? account.distanceUnit)
   const recent = data.readings
     .filter((r) => r.vehicleId === selectedId)
     .toSorted((a, b) => b.readOn.localeCompare(a.readOn) || b.odometer - a.odometer)
@@ -33,7 +35,7 @@ export function ReadingForm({ vehicleId, onDone }: { vehicleId?: string; onDone:
     vehicle: !unit && 'Elige el vehículo',
     odometer:
       (odometer === null && 'Escribe el odómetro') ||
-      odometerError(odometer, current, readOn, today),
+      odometerError(odometer, unit?.vehicle, readOn, today),
     readOn:
       (!isValidISODate(readOn) && 'Elige una fecha') ||
       (readOn > today && 'La fecha no puede ser futura'),
@@ -46,7 +48,7 @@ export function ReadingForm({ vehicleId, onDone }: { vehicleId?: string; onDone:
     const reading = { id: newId(), vehicleId: unit.vehicle.id, readOn, odometer }
     dispatch({ type: 'reading/added', reading })
     toast.success('Odómetro actualizado', {
-      description: `${unit.vehicle.plate} · ${formatDistance(odometer)}`,
+      description: `${unit.vehicle.plate} · ${distance(odometer)}`,
       action: {
         label: 'Deshacer',
         onClick: () => dispatch({ type: 'reading/removed', readingId: reading.id }),
@@ -73,8 +75,8 @@ export function ReadingForm({ vehicleId, onDone }: { vehicleId?: string; onDone:
           <Field
             label="Odómetro"
             error={submitted && errors.odometer}
-            warning={unit && odometerWarning(odometer, current)}
-            hint={unit && `Marca ${formatDistance(current)}`}
+            warning={odometerWarning(odometer, unit?.vehicle)}
+            hint={unit && `Marca ${distance(unit.vehicle.odometer)}`}
           >
             {(control) => (
               <OdometerInput
@@ -106,7 +108,7 @@ export function ReadingForm({ vehicleId, onDone }: { vehicleId?: string; onDone:
               {recent.map((reading) => (
                 <li key={reading.id} className="flex items-center gap-3 py-1 pl-3 pr-1">
                   <span className="min-w-0 flex-1 text-sm tabular-nums text-ink">
-                    {formatDistance(reading.odometer)}
+                    {distance(reading.odometer)}
                     <span className="text-xs text-ink-secondary">
                       {' '}
                       · {formatDate(reading.readOn)}
@@ -115,7 +117,7 @@ export function ReadingForm({ vehicleId, onDone }: { vehicleId?: string; onDone:
                   <Button
                     variant="ghost"
                     size="icon"
-                    aria-label={`Eliminar la lectura de ${formatDistance(reading.odometer)}`}
+                    aria-label={`Eliminar la lectura de ${distance(reading.odometer)}`}
                     onClick={() => {
                       dispatch({ type: 'reading/removed', readingId: reading.id })
                       toast.success('Lectura eliminada', {
