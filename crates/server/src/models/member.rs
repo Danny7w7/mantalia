@@ -131,12 +131,13 @@ pub struct MemberRow {
     pub license_category: Option<String>,
     pub license_expires_on: Option<NaiveDate>,
     pub active: bool,
+    /// Ya entra. Con `user_id` y sin esto, tiene una invitación sin aceptar.
     pub has_login: bool,
 }
 
 const MEMBER_SELECT: &str = "SELECT m.id, m.user_id, m.profile_id, m.is_owner, m.name, m.document_id, m.email,
         m.phone, m.license_number, m.license_category, m.license_expires_on, m.active,
-        (u.password_hash IS NOT NULL) AS has_login
+        (m.accepted AND u.password_hash IS NOT NULL) AS has_login
     FROM members m
     LEFT JOIN users u ON u.id = m.user_id";
 
@@ -158,15 +159,41 @@ pub async fn get(c: &mut PgConnection, account_id: Uuid, id: Uuid) -> sqlx::Resu
 }
 
 pub async fn for_user(c: &mut PgConnection, account_id: Uuid, user_id: Uuid) -> sqlx::Result<Option<MemberRow>> {
-    sqlx::query_as::<_, MemberRow>(&format!("{MEMBER_SELECT} WHERE m.account_id = $1 AND m.user_id = $2"))
+    sqlx::query_as::<_, MemberRow>(&format!("{MEMBER_SELECT} WHERE m.account_id = $1 AND m.user_id = $2 AND m.accepted"))
         .bind(account_id)
         .bind(user_id)
         .fetch_optional(c)
         .await
 }
 
+/// Las cuentas donde el usuario tiene una invitación sin aceptar.
+pub async fn pending(c: &mut PgConnection, user_id: Uuid) -> sqlx::Result<Vec<Uuid>> {
+    sqlx::query_scalar("SELECT account_id FROM members WHERE user_id = $1 AND NOT accepted").bind(user_id).fetch_all(c).await
+}
+
+/// Acepta las invitaciones pendientes, o las suelta si el correo ya no es el invitado.
+/// Cada cuenta se toca desde ella misma, así que deja otra cuenta activa en la
+/// transacción: va de último.
+pub async fn settle_pending(c: &mut PgConnection, user_id: Uuid, accept: bool) -> sqlx::Result<()> {
+    for account_id in pending(&mut *c, user_id).await? {
+        sqlx::query("SELECT set_config('app.account_id', $1, true)").bind(account_id.to_string()).execute(&mut *c).await?;
+        sqlx::query(
+            "UPDATE members SET accepted = $3, user_id = CASE WHEN $3 THEN user_id END, updated_at = now()
+             WHERE account_id = $1 AND user_id = $2 AND NOT accepted",
+        )
+        .bind(account_id)
+        .bind(user_id)
+        .bind(accept)
+        .execute(&mut *c)
+        .await?;
+    }
+    Ok(())
+}
+
 pub struct MemberInput {
     pub user_id: Option<Uuid>,
+    /// Si el usuario ya puede entrar, o falta que abra la invitación.
+    pub accepted: bool,
     pub profile_id: Uuid,
     pub is_owner: bool,
     pub name: String,
@@ -183,8 +210,8 @@ pub async fn insert(c: &mut PgConnection, account_id: Uuid, m: &MemberInput) -> 
     let id = Uuid::now_v7();
     sqlx::query(
         "INSERT INTO members (id, account_id, user_id, profile_id, is_owner, name, email, phone, license_number,
-                              license_category, license_expires_on, active, document_id)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)",
+                              license_category, license_expires_on, active, document_id, accepted)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)",
     )
     .bind(id)
     .bind(account_id)
@@ -199,6 +226,7 @@ pub async fn insert(c: &mut PgConnection, account_id: Uuid, m: &MemberInput) -> 
     .bind(m.license_expires_on)
     .bind(m.active)
     .bind(&m.document_id)
+    .bind(m.accepted)
     .execute(c)
     .await?;
     Ok(id)
@@ -208,7 +236,7 @@ pub async fn update(c: &mut PgConnection, account_id: Uuid, id: Uuid, m: &Member
     sqlx::query(
         "UPDATE members SET profile_id = $3, name = $4, email = $5, phone = $6, license_number = $7,
                 license_category = $8, license_expires_on = $9, active = $10, user_id = $11,
-                document_id = $12, updated_at = now()
+                document_id = $12, accepted = $13, updated_at = now()
          WHERE account_id = $1 AND id = $2",
     )
     .bind(account_id)
@@ -223,6 +251,7 @@ pub async fn update(c: &mut PgConnection, account_id: Uuid, id: Uuid, m: &Member
     .bind(m.active)
     .bind(m.user_id)
     .bind(&m.document_id)
+    .bind(m.accepted)
     .execute(c)
     .await?;
     Ok(())
@@ -315,7 +344,7 @@ pub async fn notification_emails(c: &mut PgConnection, account_id: Uuid, vehicle
         "SELECT DISTINCT u.email FROM members m
          JOIN users u ON u.id = m.user_id
          JOIN profiles p ON p.id = m.profile_id
-         WHERE m.account_id = $1 AND m.active AND u.password_hash IS NOT NULL
+         WHERE m.account_id = $1 AND m.active AND m.accepted AND u.password_hash IS NOT NULL
            AND (p.vehicle_scope = 'all'
                 OR EXISTS (SELECT 1 FROM member_vehicles mv WHERE mv.member_id = m.id AND mv.vehicle_id = $2))",
     )

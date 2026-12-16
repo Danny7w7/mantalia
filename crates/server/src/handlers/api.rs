@@ -69,6 +69,7 @@ impl IntoResponse for ApiError {
             AppError::Forbidden => (StatusCode::FORBIDDEN, None),
             AppError::NotFound => (StatusCode::NOT_FOUND, None),
             AppError::BadRequest(_) => (StatusCode::BAD_REQUEST, None),
+            AppError::TooMany => (StatusCode::TOO_MANY_REQUESTS, None),
             AppError::Internal(_) => (StatusCode::INTERNAL_SERVER_ERROR, None),
         };
         let error = match &self.0 {

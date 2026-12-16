@@ -14,6 +14,8 @@ pub enum AppError {
     Forbidden,
     #[error("no encontramos lo que buscas")]
     NotFound,
+    #[error("demasiados intentos. Espera un rato y vuelve a probar")]
+    TooMany,
     #[error("{0}")]
     BadRequest(String),
     #[error(transparent)]
@@ -58,6 +60,7 @@ impl IntoResponse for AppError {
             AppError::Forbidden => (StatusCode::FORBIDDEN, "Sin permiso"),
             AppError::NotFound => (StatusCode::NOT_FOUND, "No encontrado"),
             AppError::BadRequest(_) => (StatusCode::BAD_REQUEST, "Revisa los datos"),
+            AppError::TooMany => (StatusCode::TOO_MANY_REQUESTS, "Demasiados intentos"),
             AppError::Internal(e) => {
                 tracing::error!(error = ?e, "error interno");
                 (StatusCode::INTERNAL_SERVER_ERROR, "Algo salió mal")

@@ -2,6 +2,7 @@
 
 use askama::Template;
 use axum::extract::{Path, Query, State};
+use axum::http::StatusCode;
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::Form;
 use axum_extra::extract::CookieJar;
@@ -13,7 +14,8 @@ use crate::auth::{self, UserSession};
 use crate::db;
 use crate::error::{AppError, AppResult};
 use crate::forms::{valid_email, FormErrors, FormValues};
-use crate::models::user;
+use crate::limits::Client;
+use crate::models::{member, user};
 use crate::AppState;
 
 type Pairs = Form<Vec<(String, String)>>;
@@ -56,8 +58,13 @@ pub async fn login_page(session: Option<UserSession>, Query(pairs): Query<Vec<(S
     Ok(render(&LoginPage { v, errors: FormErrors::default(), notice: None })?.into_response())
 }
 
-pub async fn login(State(state): State<AppState>, jar: CookieJar, Form(pairs): Pairs) -> AppResult<Response> {
+pub async fn login(State(state): State<AppState>, client: Client, jar: CookieJar, Form(pairs): Pairs) -> AppResult<Response> {
     let v = FormValues::new(pairs);
+    if state.limits.login(&client, v.get("email")).is_err() {
+        let mut errors = FormErrors::default();
+        errors.general("Demasiados intentos. Espera 15 minutos o crea una contraseña nueva con «Olvidé mi contraseña».");
+        return Ok((StatusCode::TOO_MANY_REQUESTS, render(&LoginPage { v, errors, notice: None })?).into_response());
+    }
     let mut tx = db::scoped(&state.db, None, None).await?;
     let found = user::by_email(&mut tx, v.get("email")).await?;
     tx.commit().await?;
@@ -70,6 +77,7 @@ pub async fn login(State(state): State<AppState>, jar: CookieJar, Form(pairs): P
         errors.general("El correo o la contraseña no coinciden.");
         return Ok(render(&LoginPage { v, errors, notice: None })?.into_response());
     };
+    state.limits.login_ok(&client, v.get("email"));
     let token = auth::create_session(&state.db, user.id, None).await?;
     let jar = jar.add(auth::session_cookie(token, state.config.secure_cookies()));
     Ok((jar, Redirect::to(next_page(&v))).into_response())
@@ -86,7 +94,7 @@ pub async fn register_page() -> AppResult<Response> {
     Ok(render(&RegisterPage { v: FormValues::default(), errors: FormErrors::default() })?.into_response())
 }
 
-pub async fn register(State(state): State<AppState>, jar: CookieJar, Form(pairs): Pairs) -> AppResult<Response> {
+pub async fn register(State(state): State<AppState>, client: Client, jar: CookieJar, Form(pairs): Pairs) -> AppResult<Response> {
     let v = FormValues::new(pairs);
     let mut errors = FormErrors::default();
     let name = v.get("name").trim().to_string();
@@ -106,6 +114,7 @@ pub async fn register(State(state): State<AppState>, jar: CookieJar, Form(pairs)
     }
     let mut tx = db::scoped(&state.db, None, None).await?;
     if errors.is_empty() {
+        state.limits.register(&client)?;
         if let Some(existing) = user::by_email(&mut tx, &email).await? {
             if existing.password_hash.is_some() {
                 errors.add("email", "Ya existe una cuenta con este correo. Inicia sesión.");
@@ -116,7 +125,8 @@ pub async fn register(State(state): State<AppState>, jar: CookieJar, Form(pairs)
         return Ok(render(&RegisterPage { v, errors })?.into_response());
     }
     let hash = auth::hash_password(password)?;
-    // Si el correo ya fue invitado a una cuenta, se completa ese usuario.
+    // Si el correo ya fue invitado a una cuenta, se completa ese usuario. La invitación sigue
+    // pendiente: se acepta con el enlace que llega a ese correo.
     let user_id = match user::by_email(&mut tx, &email).await? {
         Some(u) => {
             user::set_password(&mut tx, u.id, &hash).await?;
@@ -153,8 +163,9 @@ pub async fn forgot_page() -> AppResult<Response> {
     Ok(render(&ForgotPage { v: FormValues::default(), sent: false })?.into_response())
 }
 
-pub async fn forgot(State(state): State<AppState>, Form(pairs): Pairs) -> AppResult<Response> {
+pub async fn forgot(State(state): State<AppState>, client: Client, Form(pairs): Pairs) -> AppResult<Response> {
     let v = FormValues::new(pairs);
+    state.limits.forgot(&client, v.get("email"))?;
     let mut tx = db::scoped(&state.db, None, None).await?;
     if let Some(u) = user::by_email(&mut tx, v.get("email")).await? {
         let (token, hash) = auth::new_token();
@@ -286,6 +297,9 @@ async fn set_password_with_token(
         .execute(&mut *tx)
         .await?;
     sqlx::query("DELETE FROM sessions WHERE user_id = $1").bind(user.id).execute(&mut *tx).await?;
+    // El enlace llegó a su correo: ya se sabe que es suyo.
+    user::verify_email(&mut tx, user.id).await?;
+    member::settle_pending(&mut tx, user.id, true).await?;
     tx.commit().await?;
     let session = auth::create_session(&state.db, user.id, None).await?;
     let jar = jar.add(auth::session_cookie(session, state.config.secure_cookies()));

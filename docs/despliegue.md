@@ -109,6 +109,8 @@ server {
 }
 ```
 
+`X-Forwarded-For` es obligatorio: con él la app frena a quien prueba muchas contraseñas. Si falta, solo queda el tope por correo.
+
 Si usas **Caddy** (saca y renueva el certificado HTTPS solo):
 
 ```caddyfile

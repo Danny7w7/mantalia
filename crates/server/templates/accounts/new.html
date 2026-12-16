@@ -4,6 +4,7 @@
 {% block content %}
 <section class="card">
   <h1>Hola, {{ user_name }}</h1>
+  {% if let Some(email) = invited %}<div class="alert">Tienes una invitación pendiente. Para entrar a esa cuenta, abre el enlace que enviamos a {{ email }}. Aquí puedes crear una propia.</div>{% endif %}
   <p class="muted">Con el país ponemos la moneda, la zona horaria, las unidades y los documentos típicos. Todo se puede cambiar después.</p>
   <form method="post" action="/accounts/new" class="stack">
     <label class="field">Nombre de la cuenta

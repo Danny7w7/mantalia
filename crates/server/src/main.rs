@@ -6,6 +6,7 @@ mod fmt;
 mod forms;
 mod handlers;
 mod jobs;
+mod limits;
 mod mail;
 mod models;
 mod stats;
@@ -35,6 +36,7 @@ pub struct AppState {
     pub db: PgPool,
     pub config: Arc<Config>,
     pub mailer: Mailer,
+    pub limits: limits::Limits,
 }
 
 #[tokio::main]
@@ -47,14 +49,14 @@ async fn main() -> anyhow::Result<()> {
     let db = db::connect(&config.database_url).await?;
     tokio::fs::create_dir_all(&config.upload_dir).await?;
     let mailer = Mailer::new(config.smtp_url.as_deref(), &config.mail_from)?;
-    let state = AppState { db, config: Arc::new(config.clone()), mailer };
+    let state = AppState { db, config: Arc::new(config.clone()), mailer, limits: Default::default() };
 
     jobs::spawn(state.clone());
 
     let app = router(state);
     let listener = tokio::net::TcpListener::bind(&config.bind_addr).await?;
     tracing::info!("Mantalia escuchando en http://{}", config.bind_addr);
-    axum::serve(listener, app).await?;
+    axum::serve(listener, app.into_make_service_with_connect_info::<std::net::SocketAddr>()).await?;
     Ok(())
 }
 

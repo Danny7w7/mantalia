@@ -56,6 +56,7 @@ crates/server/src/
   forms.rs          lectura y validación de formularios, con los topes de cada campo
   stats.rs          distancias y consumos a partir de los registros
   jobs.rs           tareas programadas
+  limits.rs         tope de intentos
 crates/server/templates/   HTML
 crates/server/static/      estilos, letra e icono de esas páginas
 migrations/
@@ -140,6 +141,14 @@ se puede cambiar cuando ya tiene registros.
   política de contenido (CSP) que bloquea scripts ajenos o en línea.
 - Restablecer la contraseña cierra todas las sesiones e invalida los demás
   enlaces. Los enlaces sirven una sola vez.
+- **Invitaciones:** a la cuenta de otra persona solo se entra tras abrir un enlace que
+  llegó al correo invitado (`members.accepted`). Registrarse con ese correo no basta, porque
+  el registro no comprueba de quién es. Quien ya lo comprobó (`users.email_verified_at`)
+  entra de una vez. Al cambiar de correo se sueltan las invitaciones pendientes.
+- **Tope de intentos** (`limits.rs`, en memoria): 8 contraseñas por correo y dirección IP y
+  30 por dirección cada 15 minutos, y 100 por correo cada hora. También hay tope al
+  registrarse, al recuperar la contraseña y al pedir la actual. La dirección la dice el
+  proxy en `X-Forwarded-For`.
 
 ## 5. Reglas de cálculo
 

@@ -148,6 +148,7 @@ pub async fn create(
         id,
         &member::MemberInput {
             user_id: Some(owner_user),
+            accepted: true,
             profile_id: admin,
             is_owner: true,
             name: owner_name.to_string(),
@@ -238,7 +239,7 @@ pub async fn for_user(c: &mut PgConnection, user_id: Uuid) -> sqlx::Result<Vec<U
     sqlx::query_as::<_, UserAccount>(
         "SELECT a.id, a.name, m.is_owner, m.active
          FROM members m JOIN accounts a ON a.id = m.account_id
-         WHERE m.user_id = $1
+         WHERE m.user_id = $1 AND m.accepted
          ORDER BY a.name",
     )
     .bind(user_id)

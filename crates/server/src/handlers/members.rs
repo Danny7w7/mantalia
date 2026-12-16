@@ -184,6 +184,7 @@ async fn parse(tx: &mut sqlx::PgConnection, ctx: &Ctx, form: Form) -> AppResult<
     vehicles.dedup();
     let input = MemberInput {
         user_id: None,
+        accepted: false,
         profile_id: profile.id,
         is_owner: false,
         name: required(&form.name, 120, "el nombre")?,
@@ -206,10 +207,12 @@ fn repeated_email(e: sqlx::Error) -> AppError {
     e.into()
 }
 
-async fn link_user(tx: &mut sqlx::PgConnection, account_id: Uuid, member_id: Option<Uuid>, email: &str, name: &str) -> AppResult<Uuid> {
-    let user_id = match user::by_email(&mut *tx, email).await? {
-        Some(u) => u.id,
-        None => user::create(&mut *tx, email, name, None).await?,
+/// El usuario de ese correo y si ya puede entrar. Solo entra de una vez quien comprobó
+/// que el correo es suyo; cualquiera puede registrarse con uno ajeno.
+async fn link_user(tx: &mut sqlx::PgConnection, account_id: Uuid, member_id: Option<Uuid>, email: &str, name: &str) -> AppResult<(Uuid, bool)> {
+    let (user_id, accepted) = match user::lock_by_email(&mut *tx, email).await? {
+        Some(u) => (u.id, u.verified && u.password_hash.is_some()),
+        None => (user::create(&mut *tx, email, name, None).await?, false),
     };
     let taken = sqlx::query_scalar::<_, bool>(
         "SELECT EXISTS (SELECT 1 FROM members WHERE account_id = $1 AND user_id = $2 AND ($3::uuid IS NULL OR id <> $3))",
@@ -222,15 +225,15 @@ async fn link_user(tx: &mut sqlx::PgConnection, account_id: Uuid, member_id: Opt
     if taken {
         return Err(AppError::BadRequest("ese correo ya pertenece a otro usuario de esta cuenta".into()));
     }
-    Ok(user_id)
+    Ok((user_id, accepted))
 }
 
-/// Envía el acceso: invitación con enlace si no tiene contraseña, o aviso si ya usa Mantalia.
+/// Envía el acceso: aviso si ya puede entrar, o un enlace para demostrar que el correo es suyo.
 /// Siempre al correo con el que entra el usuario: el enlace da acceso a su cuenta.
-async fn send_access(state: &AppState, ctx: &Ctx, user_id: Uuid, name: &str) -> AppResult<Invitation> {
+async fn send_access(state: &AppState, ctx: &Ctx, user_id: Uuid, accepted: bool, name: &str) -> AppResult<Invitation> {
     let mut tx = ctx.tx(&state.db).await?;
     let u = user::by_id(&mut tx, user_id).await?;
-    let body = if u.password_hash.is_some() {
+    let body = if accepted {
         tx.commit().await?;
         format!(
             "Hola, {name}.\n\n{} te agregó a la cuenta «{}» en Mantalia.\n\nEntra con tu correo y contraseña de siempre: {}/login\n",
@@ -246,7 +249,7 @@ async fn send_access(state: &AppState, ctx: &Ctx, user_id: Uuid, name: &str) -> 
             .await?;
         tx.commit().await?;
         format!(
-            "Hola, {name}.\n\n{} te invitó a la cuenta «{}» en Mantalia, para llevar el control de los vehículos.\n\nCrea tu contraseña con este enlace (vence en 7 días):\n{}/invitation/{token}\n",
+            "Hola, {name}.\n\n{} te invitó a la cuenta «{}» en Mantalia, para llevar el control de los vehículos.\n\nPara entrar, crea tu contraseña con este enlace (vence en 7 días):\n{}/invitation/{token}\n",
             ctx.member.name, ctx.account.name, state.config.base_url
         )
     };
@@ -271,13 +274,14 @@ pub async fn create(
         return Err(AppError::Forbidden.into());
     }
     if let (true, Some(email)) = (invite, input.email.as_deref()) {
-        input.user_id = Some(link_user(&mut tx, ctx.account.id, None, email, &input.name).await?);
+        let (user_id, accepted) = link_user(&mut tx, ctx.account.id, None, email, &input.name).await?;
+        (input.user_id, input.accepted) = (Some(user_id), accepted);
     }
     let id = member::insert(&mut tx, ctx.account.id, &input).await.map_err(repeated_email)?;
     member::set_vehicles(&mut tx, ctx.account.id, id, &vehicles).await?;
     tx.commit().await?;
     let invitation = match input.user_id {
-        Some(user_id) => send_access(&state, &ctx, user_id, &input.name).await?,
+        Some(user_id) => send_access(&state, &ctx, user_id, input.accepted, &input.name).await?,
         None => Invitation::None,
     };
     Ok(Json(Saved { invitation }))
@@ -310,15 +314,17 @@ pub async fn update(
     // Si cambia el correo de una invitación pendiente, esa invitación ya no vale:
     // el usuario anterior pertenece al correo anterior.
     input.user_id = existing.user_id.filter(|_| existing.has_login || input.email == existing.email);
+    input.accepted = existing.has_login;
     let invite = invite && !existing.has_login;
-    if let (true, None, Some(email)) = (invite, input.user_id, input.email.as_deref()) {
-        input.user_id = Some(link_user(&mut tx, ctx.account.id, Some(id), email, &input.name).await?);
+    if let (true, Some(email)) = (invite, input.email.as_deref()) {
+        let (user_id, accepted) = link_user(&mut tx, ctx.account.id, Some(id), email, &input.name).await?;
+        (input.user_id, input.accepted) = (Some(user_id), accepted);
     }
     member::update(&mut tx, ctx.account.id, id, &input).await.map_err(repeated_email)?;
     member::set_vehicles(&mut tx, ctx.account.id, id, &vehicles).await?;
     tx.commit().await?;
     let invitation = match input.user_id {
-        Some(user_id) if invite => send_access(&state, &ctx, user_id, &input.name).await?,
+        Some(user_id) if invite => send_access(&state, &ctx, user_id, input.accepted, &input.name).await?,
         _ => Invitation::None,
     };
     Ok(Json(Saved { invitation }))
@@ -341,10 +347,10 @@ pub async fn invite(
         return Err(AppError::BadRequest("primero activa a este usuario".into()).into());
     }
     let email = m.email.as_deref().ok_or_else(|| AppError::BadRequest("este usuario no tiene correo".into()))?;
-    let user_id = link_user(&mut tx, ctx.account.id, Some(id), email, &m.name).await?;
-    sqlx::query("UPDATE members SET user_id = $2 WHERE id = $1").bind(id).bind(user_id).execute(&mut *tx).await?;
+    let (user_id, accepted) = link_user(&mut tx, ctx.account.id, Some(id), email, &m.name).await?;
+    sqlx::query("UPDATE members SET user_id = $2, accepted = $3 WHERE id = $1").bind(id).bind(user_id).bind(accepted).execute(&mut *tx).await?;
     tx.commit().await?;
-    Ok(Json(Saved { invitation: send_access(&state, &ctx, user_id, &m.name).await? }))
+    Ok(Json(Saved { invitation: send_access(&state, &ctx, user_id, accepted, &m.name).await? }))
 }
 
 pub async fn delete(

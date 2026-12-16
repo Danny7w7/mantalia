@@ -16,6 +16,7 @@ use crate::db::{self, Tx};
 use crate::error::{AppError, AppResult};
 use crate::forms::{FormErrors, FormValues};
 use crate::models::account::{self, Country};
+use crate::models::member;
 use crate::views::Opt;
 use crate::AppState;
 
@@ -27,6 +28,8 @@ type Pairs = Form<Vec<(String, String)>>;
 #[template(path = "accounts/new.html")]
 struct NewAccountPage {
     user_name: String,
+    /// El correo al que le llegó una invitación que no ha aceptado.
+    invited: Option<String>,
     countries: Vec<Country>,
     v: FormValues,
     errors: FormErrors,
@@ -34,7 +37,9 @@ struct NewAccountPage {
 
 async fn page(tx: &mut Tx, session: UserSession, v: FormValues, errors: FormErrors) -> AppResult<Response> {
     let countries = account::countries(tx).await?;
-    Ok(render(&NewAccountPage { user_name: session.user.name, countries, v, errors })?.into_response())
+    let invited = !member::pending(tx, session.user.id).await?.is_empty();
+    let invited = invited.then_some(session.user.email);
+    Ok(render(&NewAccountPage { user_name: session.user.name, invited, countries, v, errors })?.into_response())
 }
 
 /// La primera cuenta de un usuario. Sin ella, el panel no tiene qué mostrar.

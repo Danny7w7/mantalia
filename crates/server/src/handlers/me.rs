@@ -80,6 +80,11 @@ pub async fn save(
     )
     .await
     .map_err(taken_email)?;
+    if email != ctx.user.email.to_lowercase() {
+        // Las invitaciones pendientes eran para el correo anterior.
+        user::drop_links(&mut tx, ctx.user.id).await?;
+        member::settle_pending(&mut tx, ctx.user.id, false).await?;
+    }
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -92,9 +97,13 @@ fn taken_email(e: sqlx::Error) -> AppError {
     e.into()
 }
 
-fn check_password(ctx: &Ctx, password: &str) -> AppResult<()> {
+fn check_password(state: &AppState, ctx: &Ctx, password: &str) -> AppResult<()> {
+    state.limits.password(ctx.user.id)?;
     match ctx.user.password_hash.as_deref() {
-        Some(hash) if auth::verify_password(password, hash) => Ok(()),
+        Some(hash) if auth::verify_password(password, hash) => {
+            state.limits.password_ok(ctx.user.id);
+            Ok(())
+        }
         _ => Err(AppError::BadRequest("la contraseña actual no coincide".into())),
     }
 }
@@ -112,7 +121,7 @@ pub async fn change_password(
 ) -> Result<StatusCode, ApiError> {
     let ctx = ctx?;
     let form = body(form)?;
-    check_password(&ctx, &form.current)?;
+    check_password(&state, &ctx, &form.current)?;
     if form.password.chars().count() < 8 {
         return Err(AppError::BadRequest("usa al menos 8 caracteres".into()).into());
     }
@@ -142,7 +151,7 @@ pub async fn delete(
     form: Result<Json<Confirmation>, JsonRejection>,
 ) -> Result<(CookieJar, StatusCode), ApiError> {
     let ctx = ctx?;
-    check_password(&ctx, &body(form)?.password)?;
+    check_password(&state, &ctx, &body(form)?.password)?;
     let owned: Vec<Uuid> = ctx.accounts.iter().filter(|a| a.is_owner).map(|a| a.id).collect();
     for id in owned {
         let mut tx = crate::db::scoped(&state.db, Some(id), Some(ctx.user.id)).await?;
