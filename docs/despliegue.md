@@ -55,10 +55,13 @@ RUST_LOG=mantalia=info,tower_http=info
 
 ---
 
-## 4. Construir y levantar
+## 4. Descargar la imagen y levantar
+
+La imagen la construye GitHub Actions y se publica en `ghcr.io/danny7w7/mantalia`. El VPS no compila nada. Tras la primera publicación, pon el paquete en público: **GitHub → tu perfil → Packages → mantalia → Package settings → Change visibility → Public**.
 
 ```bash
-docker compose up -d --build
+docker compose pull
+docker compose up -d
 ```
 
 Verifica el estado y los logs:
@@ -119,7 +122,8 @@ mantalia-flota.duckdns.org {
 
 El flujo `.github/workflows/deploy.yml` corre en cada `push` a `main`:
 1. Ejecuta todas las pruebas de Rust (`cargo test --locked`) y del frontend (`tsc`, `vitest`, `vite build`).
-2. Si todo pasa, entra por SSH al VPS, hace `git pull --ff-only origin main` y actualiza el contenedor con `docker compose up -d --build --wait --remove-orphans`.
+2. Si todo pasa, construye la imagen Docker y la publica en GitHub Container Registry.
+3. Entra por SSH al VPS, hace `git pull --ff-only origin main`, descarga la imagen con `docker compose pull` y actualiza el contenedor con `docker compose up -d --wait --remove-orphans`.
 
 Para activarlo, crea estos secrets en **GitHub → Settings → Secrets and variables → Actions**:
 
@@ -139,7 +143,7 @@ cat ~/.ssh/mantalia_deploy.pub >> ~/.ssh/authorized_keys
 cat ~/.ssh/mantalia_deploy   # copia esta llave privada en el secret VPS_SSH_KEY
 ```
 
-Mientras no configures esos secrets, el workflow igual corre las pruebas de CI en verde y omite el paso de despliegue con un aviso.
+Mientras no configures esos secrets, el workflow igual corre las pruebas, publica la imagen y omite el paso de despliegue con un aviso.
 
 ---
 
@@ -147,7 +151,8 @@ Mientras no configures esos secrets, el workflow igual corre las pruebas de CI e
 
 ```bash
 git pull
-docker compose up -d --build
+docker compose pull
+docker compose up -d
 ```
 
-Los archivos adjuntos viven en el volumen persistente `mantalia_uploads` (`/app/uploads`) y no se pierden al reconstruir el contenedor.
+Los archivos adjuntos viven en el volumen persistente `mantalia_uploads` (`/app/uploads`) y no se pierden al actualizar el contenedor.

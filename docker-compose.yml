@@ -1,6 +1,8 @@
 services:
   mantalia:
-    build: .
+    # La imagen la construye GitHub Actions; el VPS solo la descarga (compilar Rust
+    # necesita más memoria de la que tiene un VPS pequeño).
+    image: ghcr.io/danny7w7/mantalia:latest
     container_name: mantalia
     restart: unless-stopped
     env_file:

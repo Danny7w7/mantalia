@@ -46,10 +46,45 @@ jobs:
           npm test
           npm run build
 
+  image:
+    name: Construir y publicar imagen
+    needs: test
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Descargar repositorio
+        uses: actions/checkout@v4
+
+      - name: Configurar Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Entrar a GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Construir y publicar
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64
+          push: true
+          tags: |
+            ghcr.io/danny7w7/mantalia:latest
+            ghcr.io/danny7w7/mantalia:${{ github.sha }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
   deploy:
     name: Desplegar en VPS
-    needs: test
-    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    needs: image
     runs-on: ubuntu-latest
     concurrency:
       group: deploy-vps
@@ -82,6 +117,7 @@ jobs:
             APP_DIR="${1/#\~/$HOME}"
             cd "$APP_DIR"
             git pull --ff-only origin main
-            docker compose up -d --build --wait --remove-orphans
+            docker compose pull
+            docker compose up -d --wait --remove-orphans
             docker image prune -f
           EOF
