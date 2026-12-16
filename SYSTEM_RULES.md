@@ -59,7 +59,7 @@ Configurar en `index.css` y mapear en `tailwind.config.ts`:
 ### 3.1 Estructura Macro (Desktop)
 * **Sidebar Izquierdo (Fijo, ancho `240px`, colapsable a `68px`):**
   * Fondo `#131922`, borde derecho `1px solid #232D3B`.
-  * Ítems de navegación: `Resumen`, `Vehículos`, `Recaudo y Pagos`, `Mantenimiento`, `Documentos`, `Conductores`, `Histórico`, `Informes`, `Usuarios`.
+  * Ítems de navegación: `Resumen`, `Vehículos`, `Recaudo y Pagos`, `Mantenimiento`, `Documentos`, `Conductores`, `Histórico`, `Informes`, `Usuarios`, `Configuración`.
   * **Restricción:** Prohibido incluir mapas, rutas o rastreo GPS.
 * **Topbar (Fijo, alto `64px`):**
   * Izquierda: Título de la vista actual + contador rápido de flota.
@@ -72,13 +72,13 @@ Configurar en `index.css` y mapear en `tailwind.config.ts`:
    * *KPI 1:* **Recaudo del Día / Mes** (Monto + porcentaje de cumplimiento).
    * *KPI 2:* **Saldo Pendiente / Mora** (Monto en `#F43F5E` si es `> 0` + cantidad de conductores en mora).
    * *KPI 3:* **Estado de Flota** (Ej. `Operativas` / `Taller` / `Disponibles`).
-   * *KPI 4:* **Alertas Próximas (15 días)** (Suma de documentos y mantenimientos por vencer).
+   * *KPI 4:* **Alertas Próximas** (en los días de anticipación de la cuenta, 15 al crearla; suma de documentos y mantenimientos por vencer).
 2. **Fila 2 — Área Operativa Asimétrica (`grid-cols-1 lg:grid-cols-12 gap-5`):**
    * **Columna Izquierda (`lg:col-span-8`) — Tabla Principal de Unidades:**
      * Filtros rápidos encima: `[Todos]`, `[Al día]`, `[En mora]`, `[Mantenimiento]`, `[Docs por vencer]`.
      * Columnas estrictas: `Vehículo` (Placa estilo matrícula con borde izquierdo de estado + modelo/modalidad), `Conductor`, `Estado Financiero`, `Mantenimiento / Docs`, `Acciones` (botón rápido contextual).
    * **Columna Derecha (`lg:col-span-4`) — Radar Operativo (Timeline):**
-     * Bloques cronológicos ordenados por urgencia: `🔴 Crítico / Vencido`, `🟡 Próximos 15 días` (SOAT, Tecnomecánica, cambio de aceite) y `🟢 Cobros de Hoy`.
+     * Bloques cronológicos ordenados por urgencia: `🔴 Crítico / Vencido`, `🟡 Próximos N días` (los de la cuenta) (SOAT, Tecnomecánica, cambio de aceite) y `🟢 Cobros de Hoy`.
 
 ## 4. Patrones de Interacción y Componentes
 * **Slide-over Drawer (Ficha de Vehículo):** Hacer clic en una fila abre un panel lateral derecho de `540px` con 3 pestañas: `Finanzas`, `Mantenimiento` y `Documentos`.

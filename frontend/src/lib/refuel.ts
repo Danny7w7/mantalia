@@ -47,8 +47,7 @@ export function typeAmount(line: FuelAmounts, field: FuelField, value: number | 
   if (!typed.includes('quantity')) {
     next.quantity = total && price ? round(total / price, 3) : null
   } else if (!typed.includes('total')) {
-    const decimals = account.showMoneyDecimals ? 2 : 0
-    next.total = price !== null && quantity ? round(price * quantity, decimals) : null
+    next.total = price !== null && quantity ? round(price * quantity, account.moneyDecimals) : null
   } else {
     next.price = total !== null && quantity ? round(total / quantity, 3) : null
   }

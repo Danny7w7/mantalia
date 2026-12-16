@@ -52,12 +52,11 @@ pub async fn page(
     ctx: Result<Ctx, AppError>,
     Query(q): Query<Vec<(String, String)>>,
 ) -> Result<Response, ApiError> {
-    let mut ctx = ctx?;
+    let ctx = ctx?;
     let v = FormValues::new(q);
     if v.is("format", "csv") {
         return Ok(export_csv(&state, &ctx, &v).await?);
     }
-    ctx.fmt.use_symbol();
     let limit: i64 = v.get("limit").parse().unwrap_or(150).clamp(50, 5000);
     let kinds: Vec<Opt> = viewable_kinds(&ctx).into_iter().map(|k| Opt::new(k.as_str(), k.plural())).collect();
     let filter = filter_for(&ctx, &v, Some(limit + 1))?;

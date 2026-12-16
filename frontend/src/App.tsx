@@ -4,6 +4,7 @@ import { AppLayout } from '@/components/layout/app-layout'
 import { Toaster } from '@/components/ui/toaster'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { Conductores } from '@/pages/conductores'
+import { Configuracion } from '@/pages/configuracion'
 import { Documentos } from '@/pages/documentos'
 import { Historico } from '@/pages/historico'
 import { Resumen } from '@/pages/resumen'
@@ -34,6 +35,7 @@ export function App() {
                 <Route path="historico" element={<Historico />} />
                 <Route path="informes/:tab?" element={<Informes />} />
                 <Route path="usuarios/:tab?" element={<Usuarios />} />
+                <Route path="configuracion/:tab?/:list?" element={<Configuracion />} />
                 <Route path="*" element={<Navigate to="/" replace />} />
               </Route>
             </Routes>

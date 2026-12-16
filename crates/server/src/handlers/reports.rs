@@ -1125,16 +1125,13 @@ pub async fn page(
     Path(tab): Path<String>,
     Query(q): Query<Vec<(String, String)>>,
 ) -> Result<Response, ApiError> {
-    let mut ctx = ctx?;
+    let ctx = ctx?;
     let (tab, _) = TABS.iter().find(|(k, _)| *k == tab).copied().ok_or(AppError::NotFound)?;
     ctx.require(Module::Report, Action::View)?;
     let module = tab_module(tab).ok_or(AppError::NotFound)?;
     ctx.require(module, Action::View)?;
     let v = FormValues::new(q);
     let csv = v.is("format", "csv");
-    if !csv {
-        ctx.fmt.use_symbol();
-    }
     let p = Params::parse(&ctx, &v);
     let fmt = &ctx.fmt;
 

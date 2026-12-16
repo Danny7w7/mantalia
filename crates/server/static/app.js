@@ -276,18 +276,6 @@
     if (big.length) e.target.reportValidity();
   });
 
-  // ---------- País: sugiere moneda y zona horaria ----------
-  const country = $("[data-country-select]");
-  if (country) {
-    country.addEventListener("change", () => {
-      const o = country.selectedOptions[0];
-      const currency = $("[data-currency-input]");
-      const tz = $("[data-timezone-select]");
-      if (currency && o.dataset.currency) currency.value = o.dataset.currency;
-      if (tz && o.dataset.timezone) tz.value = o.dataset.timezone;
-    });
-  }
-
   // ---------- Constructor de formularios de checklist ----------
   $$("[data-form-builder]").forEach((form) => {
     const list = $("[data-builder-list]", form);

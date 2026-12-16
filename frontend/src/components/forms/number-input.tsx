@@ -4,11 +4,6 @@ import { account } from '@/lib/account'
 import { formatNumber } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
-const currencySymbol =
-  new Intl.NumberFormat(account.locale, { style: 'currency', currency: account.currency })
-    .formatToParts(0)
-    .find((part) => part.type === 'currency')?.value ?? account.currency
-
 interface NumberInputProps extends Omit<ComponentProps<'input'>, 'value' | 'onChange' | 'type'> {
   value: number | null
   onChange: (value: number | null) => void
@@ -32,7 +27,7 @@ export function NumberInput({
     <div className="relative">
       {unit === 'money' && (
         <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm text-ink-secondary">
-          {currencySymbol}
+          {account.currencySymbol}
         </span>
       )}
       <Input
@@ -46,7 +41,7 @@ export function NumberInput({
         onFocus={(event) => event.target.select()}
         className={cn(
           'tabular-nums',
-          unit === 'money' && 'pl-8',
+          unit === 'money' && (account.currencySymbol.length > 1 ? 'pl-12' : 'pl-8'),
           unit === 'distance' && 'pr-10',
           unit === 'days' && 'pr-12',
           className,

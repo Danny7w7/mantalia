@@ -1,14 +1,32 @@
+export interface AccountOption {
+  id: string
+  name: string
+  isOwner: boolean
+  /** Sin esto, le quitaron el acceso. */
+  active: boolean
+  current: boolean
+}
+
 export interface Account {
   name: string
   locale: string
   currency: string
-  showMoneyDecimals: boolean
+  currencySymbol: string
+  /** `1.000 COP`, `$ 1.000` o `COP 1.000`. */
+  currencyDisplay: 'code_after' | 'symbol_before' | 'code_before'
+  /** `1.234,56`, `1,234.56` o `1 234,56`. */
+  numberFormat: 'dot_comma' | 'comma_dot' | 'space_comma'
+  dateFormat: 'dd/mm/yyyy' | 'mm/dd/yyyy' | 'yyyy-mm-dd'
+  /** Cero si la cuenta o su moneda no los usan. */
+  moneyDecimals: number
+  quantityDecimals: number
   timeZone: string
   distanceUnit: string
   /** Primer día de la semana en calendarios: 1 es lunes. */
   weekStartsOn: number
   /** Anticipación con la que un vencimiento se considera próximo. */
   alertWindowDays: number
+  alertWindowDistance: number
   /** Mostrar los primeros pasos de una cuenta nueva. */
   onboarding: boolean
   /** Lo que el perfil deja abrir en el menú. */
@@ -18,6 +36,12 @@ export interface Account {
   canEditMembers: boolean
   canDeleteMembers: boolean
   canSeeProfiles: boolean
+  canSeeChecklists: boolean
+  isAdmin: boolean
+  /** Las listas que el perfil deja abrir. */
+  lists: { value: string; label: string }[]
+  /** Las cuentas del usuario: entre ellas se puede cambiar. */
+  accounts: AccountOption[]
 }
 
 /**
@@ -30,11 +54,17 @@ export const account: Account = {
   name: 'Flota de prueba',
   locale: 'es-CO',
   currency: 'COP',
-  showMoneyDecimals: false,
+  currencySymbol: '$',
+  currencyDisplay: 'symbol_before',
+  numberFormat: 'dot_comma',
+  dateFormat: 'dd/mm/yyyy',
+  moneyDecimals: 0,
+  quantityDecimals: 3,
   timeZone: 'America/Bogota',
   distanceUnit: 'km',
   weekStartsOn: 1,
   alertWindowDays: 15,
+  alertWindowDistance: 150,
   onboarding: false,
   canReport: true,
   canSeeMembers: true,
@@ -42,6 +72,10 @@ export const account: Account = {
   canEditMembers: true,
   canDeleteMembers: true,
   canSeeProfiles: true,
+  canSeeChecklists: true,
+  isAdmin: true,
+  lists: [],
+  accounts: [],
 }
 
 /** Los formatos se crean al importar sus módulos: llamar antes de importar la app. */

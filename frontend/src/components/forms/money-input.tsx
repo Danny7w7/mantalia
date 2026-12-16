@@ -7,7 +7,7 @@ type MoneyInputProps = Omit<ComponentProps<typeof NumberInput>, 'unit'>
 
 /** Con decimales solo si la cuenta los usa. */
 export const MoneyInput = (props: MoneyInputProps) =>
-  account.showMoneyDecimals ? (
+  account.moneyDecimals > 0 ? (
     <DecimalInput {...props} price />
   ) : (
     <NumberInput {...props} unit="money" />

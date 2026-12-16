@@ -102,16 +102,6 @@ impl<'a> Reader<'a> {
         Self { v, errors: FormErrors::default() }
     }
 
-    pub fn required(&mut self, key: &str, label: &str) -> String {
-        let s = self.v.get(key).trim().to_string();
-        if s.is_empty() {
-            self.errors.add(key, format!("Falta {label}."));
-        } else if s.chars().count() > MAX_NAME {
-            self.errors.add(key, format!("Usa máximo {MAX_NAME} caracteres."));
-        }
-        s
-    }
-
     pub fn decimal(&mut self, key: &str) -> Option<Decimal> {
         let value = parse_decimal_field(self.v.get(key)).unwrap_or_else(|| {
             self.errors.add(key, "Escribe un número válido.");
@@ -196,8 +186,6 @@ impl<'a> Reader<'a> {
     }
 }
 
-/// Nombres, marcas, títulos…
-const MAX_NAME: usize = 200;
 /// Cada campo de texto de un formulario con archivos (las notas, por ejemplo).
 const MAX_TEXT: usize = 20_000;
 const MAX_INT: u32 = 1_000_000;

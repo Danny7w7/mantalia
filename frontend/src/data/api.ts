@@ -2,7 +2,14 @@ import { configureAccount, type Account } from '@/lib/account'
 import { todayISO } from '@/lib/dates'
 import type { FleetAction } from '@/store/fleet-reducer'
 import type { FleetData } from '@/types/fleet'
-import type { Invitation, MemberForm, ProfileForm } from '@/types/server'
+import type {
+  Invitation,
+  ListItemForm,
+  MemberForm,
+  Person,
+  ProfileForm,
+  SettingsValues,
+} from '@/types/server'
 
 /** Con `npm run dev:local` no hay servidor: datos locales o de prueba, sin guardar. */
 export const OFFLINE = import.meta.env.MODE === 'local'
@@ -26,13 +33,17 @@ async function request(path: string, init?: RequestInit): Promise<Response> {
   throw new ApiError(error ?? 'El servidor no respondió. Inténtalo de nuevo.', goto)
 }
 
-/** Lo que no viene con la flota: el histórico, los informes y los usuarios. */
+/** Lo que no viene con la flota: el histórico, los informes, los usuarios y la configuración. */
 export async function loadJson<T>(path: string): Promise<T> {
   if (OFFLINE) throw new ApiError('Esto necesita el servidor.')
   return (await (await request(path)).json()) as T
 }
 
-async function send(method: 'POST' | 'PUT', path: string, body?: unknown): Promise<Response> {
+async function send(
+  method: 'POST' | 'PUT' | 'DELETE',
+  path: string,
+  body?: unknown,
+): Promise<Response> {
   return request(path, {
     method,
     headers: { 'Content-Type': 'application/json' },
@@ -64,6 +75,45 @@ export async function saveProfile(id: string | undefined, form: ProfileForm): Pr
 
 export async function deleteProfile(id: string): Promise<void> {
   await request(`profiles/${id}`, { method: 'DELETE' })
+}
+
+export async function saveListItem(
+  list: string,
+  id: string | undefined,
+  form: ListItemForm,
+): Promise<void> {
+  if (id) await send('PUT', `lists/${list}/${id}`, form)
+  else await send('POST', `lists/${list}`, form)
+}
+
+export async function deleteListItem(list: string, id: string): Promise<void> {
+  await request(`lists/${list}/${id}`, { method: 'DELETE' })
+}
+
+export async function saveSettings(values: SettingsValues): Promise<void> {
+  await send('PUT', 'settings', values)
+}
+
+export async function saveMe(person: Person): Promise<void> {
+  await send('PUT', 'me', person)
+}
+
+export async function changePassword(current: string, password: string): Promise<void> {
+  await send('PUT', 'me/password', { current, password })
+}
+
+/** Borra el usuario y las cuentas de las que es dueño. */
+export async function deleteMe(password: string): Promise<void> {
+  await send('DELETE', 'me', { password })
+}
+
+/** Lo demás de la app depende de la cuenta: se vuelve a cargar desde el servidor. */
+export function switchAccount(id: string) {
+  const form = document.createElement('form')
+  form.method = 'post'
+  form.action = `/accounts/${id}/switch`
+  document.body.append(form)
+  form.submit()
 }
 
 export async function dismissOnboarding(): Promise<void> {

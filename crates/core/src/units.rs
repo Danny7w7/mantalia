@@ -86,14 +86,6 @@ impl FuelKind {
             Self::Electric => "Eléctrico",
         }
     }
-    pub fn short_name(self) -> &'static str {
-        match self {
-            Self::Liquid => "Líquido",
-            Self::Lpg => "GLP",
-            Self::Cng => "GNC",
-            Self::Electric => "Eléctrico",
-        }
-    }
     pub fn is_gas(self) -> bool {
         matches!(self, Self::Lpg | Self::Cng)
     }

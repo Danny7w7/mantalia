@@ -84,24 +84,12 @@ export function isValidISODate(value: string): value is ISODate {
   return /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(toUtc(value).getTime())
 }
 
-const dayMonthYear = new Intl.DateTimeFormat(account.locale, {
-  day: 'numeric',
-  month: 'short',
-  year: 'numeric',
-  timeZone: 'UTC',
-})
 const monthShort = new Intl.DateTimeFormat(account.locale, { month: 'short', timeZone: 'UTC' })
 const monthLong = new Intl.DateTimeFormat(account.locale, {
   month: 'long',
   year: 'numeric',
   timeZone: 'UTC',
 })
-
-const part = (date: ISODate, type: 'day' | 'month' | 'year') =>
-  (dayMonthYear.formatToParts(toUtc(date)).find((p) => p.type === type)?.value ?? '').replace(
-    '.',
-    '',
-  )
 
 const weekdayShort = new Intl.DateTimeFormat(account.locale, { weekday: 'short', timeZone: 'UTC' })
 const weekdayLong = new Intl.DateTimeFormat(account.locale, { weekday: 'long', timeZone: 'UTC' })
@@ -115,15 +103,28 @@ export const formatWeekdayShort = (weekday: Weekday) =>
 /** lunes */
 export const formatWeekdayLong = (weekday: Weekday) => weekdayLong.format(sampleDay(weekday))
 
-/** 15 dic 2026 */
-export const formatDate = (date: ISODate) =>
-  `${part(date, 'day')} ${part(date, 'month')} ${part(date, 'year')}`
-
-/** 15 dic */
-export const formatDayMonth = (date: ISODate) => `${part(date, 'day')} ${part(date, 'month')}`
+/** 15/12/2026, 12/15/2026 o 2026-12-15, según la cuenta. */
+export function formatDate(date: ISODate, format = account.dateFormat): string {
+  const [year, month, day] = date.split('-')
+  switch (format) {
+    case 'dd/mm/yyyy':
+      return `${day}/${month}/${year}`
+    case 'mm/dd/yyyy':
+      return `${month}/${day}/${year}`
+    case 'yyyy-mm-dd':
+      return date
+  }
+}
 
 /** dic */
 export const formatMonthShort = (date: ISODate) => monthShort.format(toUtc(date)).replace('.', '')
+
+/** 15 dic, o dic 15 si la cuenta escribe primero el mes. */
+export function formatDayMonth(date: ISODate): string {
+  const day = String(toUtc(date).getUTCDate())
+  const month = formatMonthShort(date)
+  return account.dateFormat === 'mm/dd/yyyy' ? `${month} ${day}` : `${day} ${month}`
+}
 
 /** diciembre de 2026 */
 export const formatMonthLong = (date: ISODate) => monthLong.format(toUtc(date))

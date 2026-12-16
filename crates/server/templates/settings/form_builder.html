@@ -1,9 +1,9 @@
 {% extends "base.html" %}
 {% block title %}Formulario de checklist{% endblock %}
 {% block content %}
-<div class="settings-layout">
-  {% include "settings/_side.html" %}
+<div>
   <div class="settings-main stack">
+    <p><a href="/panel/configuracion">← Configuración</a></p>
     <div class="page-head"><div><h1>{% if editing %}Editar formulario{% else %}Nuevo formulario{% endif %}</h1>
       <p class="muted">Los checklists ya registrados guardan las preguntas que tenían en ese momento.</p></div></div>
     <form method="post" action="{{ action }}" class="panel form" data-form-builder>

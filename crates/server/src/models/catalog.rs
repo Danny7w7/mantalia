@@ -136,12 +136,6 @@ impl CatalogItem {
     pub fn fuel(&self) -> FuelKind {
         self.fuel_kind.as_deref().and_then(FuelKind::parse).unwrap_or(FuelKind::Liquid)
     }
-    pub fn fuel_label(&self) -> &'static str {
-        self.fuel().short_name()
-    }
-    pub fn address_text(&self) -> &str {
-        self.address.as_deref().unwrap_or("")
-    }
 }
 
 const COLUMNS: &str = "id, kind, name, address, fuel_kind, separate_average, system_key, active";

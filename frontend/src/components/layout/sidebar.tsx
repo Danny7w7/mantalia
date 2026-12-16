@@ -1,13 +1,56 @@
-import { ClipboardList, LogOut, PanelLeftClose, PanelLeftOpen, Settings } from 'lucide-react'
-import { NavLink } from 'react-router'
+import { ChevronsUpDown, ClipboardList, LogOut, PanelLeftClose, PanelLeftOpen } from 'lucide-react'
+import { useNavigate, NavLink } from 'react-router'
 import { NAVIGATION } from '@/components/layout/navigation'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
 import { Tooltip } from '@/components/ui/tooltip'
-import { OFFLINE } from '@/data/api'
+import { OFFLINE, switchAccount } from '@/data/api'
 import { account } from '@/lib/account'
 import { cn } from '@/lib/utils'
 import { useFleet } from '@/store/fleet-store'
 
-function Brand({ collapsed }: { collapsed: boolean }) {
+/** El nombre de la cuenta. Con varias, cambia de una a otra. */
+function AccountMenu({ onNavigate }: { onNavigate?: () => void }) {
+  const navigate = useNavigate()
+  const others = account.accounts.filter((a) => a.active && !a.current)
+  if (others.length === 0) {
+    return <p className="truncate text-xs text-ink-secondary">{account.name}</p>
+  }
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        aria-label={`Cuenta: ${account.name}. Cambiar de cuenta`}
+        className="-ml-1 flex max-w-full items-center gap-1 rounded px-1 text-xs text-ink-secondary transition-colors hover:bg-elevated hover:text-ink"
+      >
+        <span className="truncate">{account.name}</span>
+        <ChevronsUpDown className="size-3 shrink-0" aria-hidden="true" />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start">
+        {others.map((other) => (
+          <DropdownMenuItem key={other.id} onSelect={() => switchAccount(other.id)}>
+            <span className="max-w-56 truncate">{other.name}</span>
+          </DropdownMenuItem>
+        ))}
+        <DropdownMenuSeparator />
+        <DropdownMenuItem
+          onSelect={() => {
+            onNavigate?.()
+            void navigate('/configuracion/cuentas')
+          }}
+        >
+          Mis cuentas
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}
+
+function Brand({ collapsed, onNavigate }: { collapsed: boolean; onNavigate?: () => void }) {
   const { data } = useFleet()
   return (
     <div className="flex h-16 shrink-0 items-center gap-3 border-b border-line px-[18px]">
@@ -22,9 +65,13 @@ function Brand({ collapsed }: { collapsed: boolean }) {
         />
       </svg>
       {!collapsed && (
-        <div className="min-w-0 leading-tight">
+        <div className="min-w-0 flex-1 leading-tight">
           <p className="truncate text-sm font-semibold text-ink">Mantalia</p>
-          <p className="truncate text-xs text-ink-secondary">{data.source ?? account.name}</p>
+          {data.source ? (
+            <p className="truncate text-xs text-ink-secondary">{data.source}</p>
+          ) : (
+            <AccountMenu onNavigate={onNavigate} />
+          )}
         </div>
       )}
     </div>
@@ -34,23 +81,20 @@ function Brand({ collapsed }: { collapsed: boolean }) {
 const footerItem =
   'flex h-10 w-full items-center gap-3 rounded-lg px-3 text-sm text-ink-secondary transition-colors hover:bg-elevated hover:text-ink'
 
-/** Lo que vive en las páginas del servidor: no son rutas de esta app. */
-const SERVER_LINKS = [
-  { href: '/entries/new', label: 'Otros registros', icon: ClipboardList },
-  { href: '/settings/account', label: 'Configuración', icon: Settings },
-]
-
 function ServerLinks({ collapsed }: { collapsed: boolean }) {
   return (
     <div className="space-y-1 border-t border-line p-3">
-      {SERVER_LINKS.map(({ href, label, icon: Icon }) => (
-        <Tooltip key={href} label={label} side="right" enabled={collapsed}>
-          <a href={href} aria-label={collapsed ? label : undefined} className={footerItem}>
-            <Icon className="size-5 shrink-0" aria-hidden="true" />
-            {!collapsed && <span className="truncate">{label}</span>}
-          </a>
-        </Tooltip>
-      ))}
+      {/* Es una página del servidor, no una ruta de esta app. */}
+      <Tooltip label="Otros registros" side="right" enabled={collapsed}>
+        <a
+          href="/entries/new"
+          aria-label={collapsed ? 'Otros registros' : undefined}
+          className={footerItem}
+        >
+          <ClipboardList className="size-5 shrink-0" aria-hidden="true" />
+          {!collapsed && <span className="truncate">Otros registros</span>}
+        </a>
+      </Tooltip>
       <form method="post" action="/logout">
         <Tooltip label="Cerrar sesión" side="right" enabled={collapsed}>
           <button
@@ -76,7 +120,7 @@ interface SidebarNavProps {
 export function SidebarNav({ collapsed = false, onNavigate }: SidebarNavProps) {
   return (
     <>
-      <Brand collapsed={collapsed} />
+      <Brand collapsed={collapsed} onNavigate={onNavigate} />
       <nav aria-label="Principal" className="flex-1 space-y-1 overflow-y-auto p-3">
         {NAVIGATION.map(({ path, label, icon: Icon }) => (
           <Tooltip key={path} label={label} side="right" enabled={collapsed}>

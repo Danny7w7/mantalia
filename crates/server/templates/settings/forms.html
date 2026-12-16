@@ -1,9 +1,9 @@
 {% extends "base.html" %}
 {% block title %}Formularios de checklist{% endblock %}
 {% block content %}
-<div class="settings-layout">
-  {% include "settings/_side.html" %}
+<div>
   <div class="settings-main stack">
+    <p><a href="/panel/configuracion">← Configuración</a></p>
     <div class="page-head"><div><h1>Formularios de checklist</h1><p class="muted">Inspecciones con las preguntas que tú definas.</p></div>
       {% if can_create %}<a class="btn primary" href="/settings/forms/new">+ Nuevo formulario</a>{% endif %}</div>
     <div class="panel list">

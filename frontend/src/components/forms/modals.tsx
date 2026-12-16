@@ -6,6 +6,7 @@ import { ContractForm } from '@/components/forms/contract-form'
 import { DayRateForm } from '@/components/forms/day-rate-form'
 import { DocumentForm } from '@/components/forms/document-form'
 import { ExpenseForm } from '@/components/forms/expense-form'
+import { ListItemForm } from '@/components/forms/list-item-form'
 import { MaintenanceForm } from '@/components/forms/maintenance-form'
 import { PaymentForm } from '@/components/forms/payment-form'
 import { PersonForm } from '@/components/forms/person-form'
@@ -19,6 +20,7 @@ import { VehicleForm } from '@/components/forms/vehicle-form'
 import { Dialog, DialogContent, DialogHeader } from '@/components/ui/dialog'
 import { useLast } from '@/hooks/use-last'
 import { useLinkedModal } from '@/hooks/use-linked-modal'
+import { account } from '@/lib/account'
 import { useUi, type ModalState } from '@/store/ui-store'
 
 /** Los registros rápidos. Se abren desde cualquier vista con `openModal`. */
@@ -200,6 +202,16 @@ function ModalBody({ modal }: { modal: ModalState }) {
             description="Qué puede ver y hacer quien lo tenga."
           />
           <ProfileForm profileId={modal.profileId} onDone={closeModal} />
+        </>
+      )
+    case 'list-item':
+      return (
+        <>
+          <DialogHeader
+            title={modal.itemId ? 'Editar elemento' : 'Agregar a la lista'}
+            description={account.lists.find((l) => l.value === modal.list)?.label ?? ''}
+          />
+          <ListItemForm list={modal.list} itemId={modal.itemId} onDone={closeModal} />
         </>
       )
     case 'contract':

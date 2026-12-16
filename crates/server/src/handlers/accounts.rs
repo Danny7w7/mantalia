@@ -12,7 +12,7 @@ use crate::auth::{Ctx, UserSession};
 use crate::db;
 use crate::error::{AppError, AppResult};
 use crate::forms::{FormErrors, FormValues};
-use crate::models::account::{self, Country, UserAccount};
+use crate::models::account::{self, Country};
 use crate::AppState;
 
 type Pairs = Form<Vec<(String, String)>>;
@@ -77,19 +77,6 @@ pub async fn create(
         .await?;
     tx.commit().await?;
     Ok(Redirect::to(PANEL).into_response())
-}
-
-#[derive(Template)]
-#[template(path = "accounts/list.html")]
-struct AccountsPage {
-    ctx: Ctx,
-    nav: &'static str,
-    accounts: Vec<UserAccount>,
-}
-
-pub async fn list(ctx: Ctx) -> AppResult<Response> {
-    let accounts = ctx.accounts.clone();
-    Ok(render(&AccountsPage { ctx, nav: "settings", accounts })?.into_response())
 }
 
 pub async fn switch(

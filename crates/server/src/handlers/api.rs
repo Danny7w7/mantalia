@@ -14,6 +14,7 @@ use axum::Json;
 use chrono::{DateTime, Datelike, NaiveDate, NaiveTime, Utc};
 use mantalia_core::installments::{self, Period};
 use mantalia_core::odometer;
+use mantalia_core::format::currency_symbol;
 use mantalia_core::permissions::{Action as Can, Module, VehicleScope};
 use mantalia_core::reminders::{self, RepeatUnit};
 use mantalia_core::units::{DistanceUnit, FuelKind};
@@ -35,6 +36,7 @@ use crate::models::fleet::{
 };
 use crate::models::vehicle::{CustomField, VehicleInput, VehicleRow, OWNERSHIP, VEHICLE_TYPES};
 use crate::models::{account, attachment, entry, member, opt, reminder, vehicle};
+use crate::views::Opt;
 use crate::{stats, views, AppState};
 
 // ---------------------------------------------------------------------------
@@ -104,9 +106,17 @@ pub struct Account {
     name: String,
     locale: String,
     currency: String,
-    show_money_decimals: bool,
+    currency_symbol: String,
+    currency_display: &'static str,
+    number_format: &'static str,
+    date_format: &'static str,
+    money_decimals: u32,
+    quantity_decimals: u32,
     time_zone: String,
     distance_unit: &'static str,
+    /// Con cuánto se avisa antes de un vencimiento.
+    alert_window_days: i32,
+    alert_window_distance: i32,
     /// Mostrar los primeros pasos de una cuenta nueva.
     onboarding: bool,
     /// Lo que el perfil deja abrir en el menú.
@@ -116,6 +126,23 @@ pub struct Account {
     can_edit_members: bool,
     can_delete_members: bool,
     can_see_profiles: bool,
+    can_see_checklists: bool,
+    is_admin: bool,
+    /// Las listas que puede abrir.
+    lists: Vec<Opt>,
+    /// Las cuentas del usuario: entre ellas se puede cambiar.
+    accounts: Vec<AccountOption>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountOption {
+    id: Uuid,
+    name: String,
+    is_owner: bool,
+    /// Sin esto, le quitaron el acceso.
+    active: bool,
+    current: bool,
 }
 
 pub async fn show_account(State(state): State<AppState>, ctx: Result<Ctx, AppError>) -> Result<Json<Account>, ApiError> {
@@ -127,9 +154,16 @@ pub async fn show_account(State(state): State<AppState>, ctx: Result<Ctx, AppErr
         name: ctx.account.name.clone(),
         locale: format!("es-{}", ctx.account.country_code.trim()),
         currency: ctx.account.currency_code.trim().to_string(),
-        show_money_decimals: ctx.account.show_money_decimals,
+        currency_symbol: currency_symbol(ctx.fmt.currency()).to_string(),
+        currency_display: ctx.fmt.money.display.as_str(),
+        number_format: ctx.fmt.number.as_str(),
+        date_format: ctx.fmt.date_format.as_str(),
+        money_decimals: ctx.fmt.money.decimals(),
+        quantity_decimals: if ctx.fmt.three_decimals { 3 } else { 2 },
         time_zone: ctx.fmt.tz.name().to_string(),
         distance_unit: unit.as_str(),
+        alert_window_days: ctx.account.reminder_advance_days,
+        alert_window_distance: ctx.account.reminder_advance_distance,
         onboarding: ctx.is_admin() && !ctx.account.onboarding_dismissed,
         can_report: ctx.can(Module::Report, Can::View),
         can_see_members: ctx.can(Module::Members, Can::View),
@@ -137,6 +171,24 @@ pub async fn show_account(State(state): State<AppState>, ctx: Result<Ctx, AppErr
         can_edit_members: ctx.can(Module::Members, Can::Edit),
         can_delete_members: ctx.can(Module::Members, Can::Delete),
         can_see_profiles: ctx.can(Module::Profiles, Can::View),
+        can_see_checklists: ctx.can(Module::Forms, Can::View),
+        is_admin: ctx.is_admin(),
+        lists: CatalogKind::ALL
+            .into_iter()
+            .filter(|k| ctx.can(k.module(), Can::View))
+            .map(|k| Opt::new(k.slug(), k.plural()))
+            .collect(),
+        accounts: ctx
+            .accounts
+            .iter()
+            .map(|a| AccountOption {
+                id: a.id,
+                name: a.name.clone(),
+                is_owner: a.is_owner,
+                active: a.active,
+                current: a.id == ctx.account.id,
+            })
+            .collect(),
     }))
 }
 

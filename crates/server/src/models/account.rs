@@ -96,7 +96,7 @@ pub async fn create(
     sqlx::query(
         "INSERT INTO accounts (id, name, country_code, currency_code, timezone, volume_unit, consumption_unit,
                                date_format, number_format, currency_display, show_money_decimals)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'code_after', $10)",
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'symbol_before', $10)",
     )
     .bind(id)
     .bind(name.trim())

@@ -1,85 +1,64 @@
-//! Configuración: cuenta, mi usuario, listas, formularios, archivos y auditoría.
+//! API de la configuración de la cuenta, sus archivos y el historial de cambios.
 
-use askama::Template;
-use axum::extract::{Path, State};
+use axum::extract::rejection::JsonRejection;
+use axum::extract::State;
 use axum::http::StatusCode;
-use axum::response::{IntoResponse, Redirect, Response};
-use axum::{Form, Json};
-use axum_extra::extract::CookieJar;
+use axum::Json;
 use chrono::{DateTime, Utc};
-use mantalia_core::checklist::{FieldKind, Question};
 use mantalia_core::format::{CurrencyDisplay, DateFormat, MoneyFormat, NumberFormat};
-use mantalia_core::permissions::{Action, Module};
-use mantalia_core::units::{ConsumptionUnit, FuelKind, QuantityUnit};
+use mantalia_core::units::{ConsumptionUnit, QuantityUnit};
 use rust_decimal_macros::dec;
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use super::{done, render};
-use crate::auth::{self, Ctx};
-use crate::error::{in_use_error, sentence, AppError, AppResult};
-use crate::forms::{valid_email, FormErrors, FormValues, Reader};
-use crate::models::account::{self, Country, Settings};
-use crate::models::catalog::{self, CatalogItem, CatalogKind, NewItem};
+use super::api::{body, required, ApiError};
+use crate::auth::Ctx;
+use crate::error::{AppError, AppResult};
+use crate::models::account::{self, Settings};
+use crate::models::attachment;
 use crate::models::entry::EntryKind;
-use crate::models::{attachment, form, member, user};
 use crate::views::Opt;
 use crate::AppState;
 
-type Pairs = Form<Vec<(String, String)>>;
-
-/// Enlace del menú lateral de configuración.
-pub struct SideLink {
-    pub url: String,
-    pub label: &'static str,
-    pub active: bool,
-}
-
-fn side(ctx: &Ctx, current: &str) -> Vec<SideLink> {
-    let mut out = Vec::new();
-    let mut push = |url: &str, label: &'static str| {
-        out.push(SideLink { url: url.to_string(), label, active: url == current });
-    };
-    push("/settings/account", "Mi usuario");
-    if ctx.is_admin() {
-        push("/settings", "Cuenta y unidades");
-    }
-    for k in CatalogKind::ALL {
-        if ctx.can(k.module(), Action::View) {
-            let url = format!("/settings/list/{}", k.slug());
-            out.push(SideLink { active: url == current, url, label: k.plural() });
-        }
-    }
-    let mut push = |url: &str, label: &'static str| {
-        out.push(SideLink { url: url.to_string(), label, active: url == current });
-    };
-    if ctx.can(Module::Profiles, Action::View) {
-        push("/panel/usuarios/perfiles", "Perfiles de acceso");
-    }
-    if ctx.can(Module::Forms, Action::View) {
-        push("/settings/forms", "Formularios de checklist");
-    }
-    if ctx.is_admin() {
-        push("/settings/files", "Archivos y almacenamiento");
-        push("/settings/audit", "Historial de cambios");
-    }
-    push("/accounts", "Mis cuentas");
-    out
-}
-
 // ---------------------------------------------------------------------------
-// Cuenta y unidades
+// Cuenta, unidades y formatos
 // ---------------------------------------------------------------------------
 
-#[derive(Template)]
-#[template(path = "settings/general.html")]
-struct GeneralPage {
-    ctx: Ctx,
-    nav: &'static str,
-    side: Vec<SideLink>,
-    v: FormValues,
-    errors: FormErrors,
-    countries: Vec<Country>,
-    timezones: Vec<&'static str>,
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Values {
+    name: String,
+    country: String,
+    currency: String,
+    time_zone: String,
+    volume_unit: String,
+    gas_unit: String,
+    consumption_unit: String,
+    average_display: String,
+    advance_distance: i32,
+    advance_days: i32,
+    date_format: String,
+    number_format: String,
+    currency_display: String,
+    show_money_decimals: bool,
+    three_decimal_volume: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CountryOption {
+    code: String,
+    name: String,
+    currency: String,
+    time_zone: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Page {
+    values: Values,
+    countries: Vec<CountryOption>,
+    time_zones: Vec<&'static str>,
     volume_units: Vec<Opt>,
     gas_units: Vec<Opt>,
     consumption_units: Vec<Opt>,
@@ -88,17 +67,42 @@ struct GeneralPage {
     currency_displays: Vec<Opt>,
 }
 
-async fn general_render(state: &AppState, ctx: Ctx, v: FormValues, errors: FormErrors) -> AppResult<Response> {
+pub async fn show(State(state): State<AppState>, ctx: Result<Ctx, AppError>) -> Result<Json<Page>, ApiError> {
+    let ctx = ctx?;
+    ctx.require_admin()?;
     let mut tx = ctx.tx(&state.db).await?;
     let countries = account::countries(&mut tx).await?;
     tx.commit().await?;
+    let a = &ctx.account;
     let today = ctx.fmt.today();
-    let currency = ctx.fmt.currency().to_string();
-    let page = GeneralPage {
-        nav: "settings",
-        side: side(&ctx, "/settings"),
-        countries,
-        timezones: chrono_tz::TZ_VARIANTS.iter().map(|t| t.name()).collect(),
+    Ok(Json(Page {
+        values: Values {
+            name: a.name.clone(),
+            country: a.country_code.trim().to_string(),
+            currency: a.currency_code.trim().to_string(),
+            time_zone: a.timezone.clone(),
+            volume_unit: a.volume_unit.clone(),
+            gas_unit: a.gas_unit.clone(),
+            consumption_unit: a.consumption_unit.clone(),
+            average_display: a.average_display.clone(),
+            advance_distance: a.reminder_advance_distance,
+            advance_days: a.reminder_advance_days,
+            date_format: a.date_format.clone(),
+            number_format: a.number_format.clone(),
+            currency_display: a.currency_display.clone(),
+            show_money_decimals: a.show_money_decimals,
+            three_decimal_volume: a.three_decimal_volume,
+        },
+        countries: countries
+            .into_iter()
+            .map(|c| CountryOption {
+                code: c.code.trim().to_string(),
+                name: c.name,
+                currency: c.currency_code.trim().to_string(),
+                time_zone: c.timezone,
+            })
+            .collect(),
+        time_zones: chrono_tz::TZ_VARIANTS.iter().map(|t| t.name()).collect(),
         volume_units: QuantityUnit::VOLUME.iter().map(|u| Opt::new(u.as_str(), u.name())).collect(),
         gas_units: QuantityUnit::GAS.iter().map(|u| Opt::new(u.as_str(), u.name())).collect(),
         consumption_units: ConsumptionUnit::ALL.iter().map(|u| Opt::new(u.as_str(), u.name())).collect(),
@@ -110,655 +114,110 @@ async fn general_render(state: &AppState, ctx: Ctx, v: FormValues, errors: FormE
         currency_displays: CurrencyDisplay::ALL
             .iter()
             .map(|d| {
-                let m = MoneyFormat { currency: currency.clone(), number: ctx.fmt.number, display: *d, show_decimals: true };
-                Opt::new(d.as_str(), m.format(dec!(1234.5)))
+                let currency = ctx.fmt.currency().to_string();
+                let money = MoneyFormat { currency, number: ctx.fmt.number, display: *d, show_decimals: false };
+                Opt::new(d.as_str(), money.format(dec!(1000)))
             })
             .collect(),
-        v,
-        errors,
-        ctx,
-    };
-    Ok(render(&page)?.into_response())
+    }))
 }
 
-pub async fn general_page(State(state): State<AppState>, ctx: Ctx) -> AppResult<Response> {
-    ctx.require_admin()?;
-    let a = &ctx.account;
-    let mut v = FormValues::default();
-    v.set("name", a.name.clone());
-    v.set("country", a.country_code.trim());
-    v.set("currency", a.currency_code.trim());
-    v.set("timezone", a.timezone.clone());
-    v.set("volume_unit", a.volume_unit.clone());
-    v.set("gas_unit", a.gas_unit.clone());
-    v.set("consumption_unit", a.consumption_unit.clone());
-    v.set("average_display", a.average_display.clone());
-    v.set("reminder_advance_distance", a.reminder_advance_distance.to_string());
-    v.set("reminder_advance_days", a.reminder_advance_days.to_string());
-    v.set("date_format", a.date_format.clone());
-    v.set("number_format", a.number_format.clone());
-    v.set("currency_display", a.currency_display.clone());
-    if a.show_money_decimals {
-        v.set("show_money_decimals", "on");
-    }
-    if a.three_decimal_volume {
-        v.set("three_decimal_volume", "on");
-    }
-    general_render(&state, ctx, v, FormErrors::default()).await
-}
-
-pub async fn general_save(State(state): State<AppState>, ctx: Ctx, jar: CookieJar, Form(pairs): Pairs) -> AppResult<Response> {
-    ctx.require_admin()?;
-    let v = FormValues::new(pairs);
-    let mut r = Reader::new(&v);
-    let name = r.required("name", "el nombre");
-    let currency = v.get("currency").trim().to_uppercase();
-    if currency.len() != 3 || !currency.chars().all(|c| c.is_ascii_alphabetic()) {
-        r.errors.add("currency", "Usa el código de 3 letras (COP, USD, EUR…).");
-    }
-    let timezone = v.get("timezone").to_string();
-    if timezone.parse::<chrono_tz::Tz>().is_err() {
-        r.errors.add("timezone", "Zona horaria inválida.");
-    }
-    let advance_distance = r.int("reminder_advance_distance").unwrap_or(150).clamp(0, 100_000);
-    let advance_days = r.int("reminder_advance_days").unwrap_or(3).clamp(0, 365);
-    let mut errors = r.finish();
-    let mut tx = ctx.tx(&state.db).await?;
-    if account::country(&mut tx, v.get("country")).await?.is_none() {
-        errors.add("country", "Elige un país.");
-    }
-    if errors.any() {
-        tx.rollback().await?;
-        return general_render(&state, ctx, v, errors).await;
-    }
-    let pick = |key: &str, allowed: &[&str], default: &str| -> String {
-        let val = v.get(key);
-        if allowed.contains(&val) { val.to_string() } else { default.to_string() }
-    };
-    let s = Settings {
-        name,
-        country_code: v.get("country").to_string(),
-        currency_code: currency,
-        timezone,
-        volume_unit: pick("volume_unit", &["l", "gal_us", "gal_imp"], "l"),
-        gas_unit: pick("gas_unit", &["kg", "m3", "gge"], "kg"),
-        consumption_unit: ConsumptionUnit::parse(v.get("consumption_unit")).unwrap_or(ConsumptionUnit::KmL).as_str().to_string(),
-        average_display: pick("average_display", &["cycle_start", "cycle_end"], "cycle_end"),
-        reminder_advance_distance: advance_distance,
-        reminder_advance_days: advance_days,
-        date_format: DateFormat::parse(v.get("date_format")).as_str().to_string(),
-        number_format: NumberFormat::parse(v.get("number_format")).as_str().to_string(),
-        currency_display: CurrencyDisplay::parse(v.get("currency_display")).as_str().to_string(),
-        show_money_decimals: v.checked("show_money_decimals"),
-        three_decimal_volume: v.checked("three_decimal_volume"),
-    };
-    account::update_settings(&mut tx, ctx.account.id, &s).await?;
-    tx.commit().await?;
-    Ok(done(jar, "Configuración guardada.", "/settings").into_response())
-}
-
-// ---------------------------------------------------------------------------
-// Mi usuario
-// ---------------------------------------------------------------------------
-
-#[derive(Template)]
-#[template(path = "settings/account.html")]
-struct AccountPage {
-    ctx: Ctx,
-    nav: &'static str,
-    side: Vec<SideLink>,
-    v: FormValues,
-    errors: FormErrors,
-    owned: Vec<String>,
-}
-
-async fn account_render(state: &AppState, ctx: Ctx, v: FormValues, errors: FormErrors) -> AppResult<Response> {
-    let mut tx = ctx.tx(&state.db).await?;
-    let owned = account::for_user(&mut tx, ctx.user.id).await?.into_iter().filter(|a| a.is_owner).map(|a| a.name).collect();
-    tx.commit().await?;
-    let page = AccountPage { nav: "settings", side: side(&ctx, "/settings/account"), v, errors, owned, ctx };
-    Ok(render(&page)?.into_response())
-}
-
-pub async fn account_page(State(state): State<AppState>, ctx: Ctx) -> AppResult<Response> {
-    let mut v = FormValues::default();
-    let m = &ctx.member;
-    v.set("name", ctx.user.name.clone());
-    v.set("email", ctx.user.email.clone());
-    v.set("phone", m.phone.clone().unwrap_or_default());
-    v.set("license_number", m.license_number.clone().unwrap_or_default());
-    v.set("license_category", m.license_category.clone().unwrap_or_default());
-    v.set("license_expires_on", m.license_expires_on.map(|d| d.format("%Y-%m-%d").to_string()).unwrap_or_default());
-    account_render(&state, ctx, v, FormErrors::default()).await
-}
-
-pub async fn account_save(State(state): State<AppState>, ctx: Ctx, jar: CookieJar, Form(pairs): Pairs) -> AppResult<Response> {
-    let v = FormValues::new(pairs);
-    let mut r = Reader::new(&v);
-    let name = r.required("name", "el nombre");
-    let email = v.get("email").trim().to_lowercase();
-    if !valid_email(&email) {
-        r.errors.add("email", "Correo inválido.");
-    }
-    let expires = r.date("license_expires_on");
-    let mut errors = r.finish();
-    let mut tx = ctx.tx(&state.db).await?;
-    if errors.is_empty() && email != ctx.user.email {
-        if user::by_email(&mut tx, &email).await?.is_some() {
-            errors.add("email", "Ese correo ya está en uso.");
+impl Values {
+    /// Lo que se puede guardar. El país se comprueba aparte, contra la base.
+    fn checked(self) -> AppResult<Settings> {
+        fn bad(message: &str) -> AppError {
+            AppError::BadRequest(message.into())
         }
-    }
-    if errors.any() {
-        tx.rollback().await?;
-        return account_render(&state, ctx, v, errors).await;
-    }
-    user::update_profile(&mut tx, ctx.user.id, &name, &email).await?;
-    member::update_personal(
-        &mut tx,
-        ctx.account.id,
-        ctx.member.id,
-        &name,
-        &email,
-        v.text("phone").as_deref(),
-        v.text("license_number").as_deref(),
-        v.text("license_category").as_deref(),
-        expires,
-    )
-    .await?;
-    tx.commit().await?;
-    Ok(done(jar, "Tus datos se guardaron.", "/settings/account").into_response())
-}
-
-pub async fn password_save(State(state): State<AppState>, ctx: Ctx, jar: CookieJar, Form(pairs): Pairs) -> AppResult<Response> {
-    let v = FormValues::new(pairs);
-    let mut errors = FormErrors::default();
-    let ok = ctx.user.password_hash.as_deref().map(|h| auth::verify_password(v.get("current"), h)).unwrap_or(false);
-    if !ok {
-        errors.add("current", "La contraseña actual no coincide.");
-    }
-    if v.get("password").chars().count() < 8 {
-        errors.add("password", "Usa al menos 8 caracteres.");
-    }
-    if v.get("password") != v.get("password2") {
-        errors.add("password2", "Las contraseñas no coinciden.");
-    }
-    if errors.any() {
-        let mut fv = FormValues::default();
-        fv.set("name", ctx.user.name.clone());
-        fv.set("email", ctx.user.email.clone());
-        return account_render(&state, ctx, fv, errors).await;
-    }
-    let hash = auth::hash_password(v.get("password"))?;
-    let mut tx = ctx.tx(&state.db).await?;
-    user::set_password(&mut tx, ctx.user.id, &hash).await?;
-    // Cierra las demás sesiones.
-    sqlx::query("DELETE FROM sessions WHERE user_id = $1 AND token_hash <> $2")
-        .bind(ctx.user.id)
-        .bind(&ctx.token_hash)
-        .execute(&mut *tx)
-        .await?;
-    tx.commit().await?;
-    Ok(done(jar, "Contraseña actualizada. Se cerraron tus otras sesiones.", "/settings/account").into_response())
-}
-
-pub async fn delete_account(State(state): State<AppState>, ctx: Ctx, jar: CookieJar, Form(pairs): Pairs) -> AppResult<Response> {
-    let v = FormValues::new(pairs);
-    let ok = ctx.user.password_hash.as_deref().map(|h| auth::verify_password(v.get("password"), h)).unwrap_or(false);
-    if !ok || !v.checked("confirm") {
-        let mut errors = FormErrors::default();
-        errors.add("delete_password", "Escribe tu contraseña y marca la confirmación.");
-        let mut fv = FormValues::default();
-        fv.set("name", ctx.user.name.clone());
-        fv.set("email", ctx.user.email.clone());
-        return account_render(&state, ctx, fv, errors).await;
-    }
-    let mut tx = crate::db::scoped(&state.db, None, Some(ctx.user.id)).await?;
-    let owned: Vec<Uuid> = account::for_user(&mut tx, ctx.user.id).await?.into_iter().filter(|a| a.is_owner).map(|a| a.id).collect();
-    tx.commit().await?;
-    for id in &owned {
-        let mut tx = crate::db::scoped(&state.db, Some(*id), Some(ctx.user.id)).await?;
-        account::delete(&mut tx, *id).await?;
-        tx.commit().await?;
-        let _ = tokio::fs::remove_dir_all(state.config.upload_dir.join(id.to_string())).await;
-    }
-    sqlx::query("DELETE FROM users WHERE id = $1").bind(ctx.user.id).execute(&state.db).await?;
-    let jar = jar.add(auth::removal_cookie());
-    Ok((jar, Redirect::to("/")).into_response())
-}
-
-// ---------------------------------------------------------------------------
-// Listas (combustibles, gasolineras, lugares, tipos, razones y métodos de pago)
-// ---------------------------------------------------------------------------
-
-pub struct CatalogRow {
-    pub id: String,
-    pub name: String,
-    pub address: String,
-    pub fuel_kind: &'static str,
-    pub fuel_label: &'static str,
-    pub separate_average: bool,
-    pub active: bool,
-}
-
-#[derive(Template)]
-#[template(path = "settings/catalog.html")]
-struct CatalogPage {
-    ctx: Ctx,
-    nav: &'static str,
-    side: Vec<SideLink>,
-    slug: &'static str,
-    title: &'static str,
-    description: &'static str,
-    has_address: bool,
-    is_fuel: bool,
-    rows: Vec<CatalogRow>,
-    fuel_kinds: Vec<Opt>,
-    can_create: bool,
-    can_edit: bool,
-    can_delete: bool,
-    errors: FormErrors,
-    v: FormValues,
-}
-
-async fn catalog_render(state: &AppState, ctx: Ctx, kind: CatalogKind, v: FormValues, errors: FormErrors) -> AppResult<Response> {
-    let mut tx = ctx.tx(&state.db).await?;
-    let items = catalog::list(&mut tx, kind, false).await?;
-    tx.commit().await?;
-    let rows = items
-        .iter()
-        .map(|i: &CatalogItem| CatalogRow {
-            id: i.id.to_string(),
-            name: i.name.clone(),
-            address: i.address_text().to_string(),
-            fuel_kind: i.fuel().as_str(),
-            fuel_label: i.fuel_label(),
-            separate_average: i.separate_average,
-            active: i.active,
+        fn one_of(value: String, allowed: &[&str]) -> AppResult<String> {
+            if allowed.contains(&value.as_str()) {
+                Ok(value)
+            } else {
+                Err(bad("hay una opción que no existe. Recarga la página"))
+            }
+        }
+        let currency = self.currency.trim().to_uppercase();
+        if currency.len() != 3 || !currency.chars().all(|c| c.is_ascii_alphabetic()) {
+            return Err(bad("usa el código de 3 letras de la moneda (COP, USD, EUR…)"));
+        }
+        if self.time_zone.parse::<chrono_tz::Tz>().is_err() {
+            return Err(bad("esa zona horaria no existe"));
+        }
+        if !(0..=100_000).contains(&self.advance_distance) || !(0..=365).contains(&self.advance_days) {
+            return Err(bad("se puede avisar hasta con 365 días y 100.000 de distancia"));
+        }
+        Ok(Settings {
+            name: required(&self.name, 120, "el nombre")?,
+            country_code: self.country,
+            currency_code: currency,
+            timezone: self.time_zone,
+            volume_unit: one_of(self.volume_unit, &QuantityUnit::VOLUME.map(|u| u.as_str()))?,
+            gas_unit: one_of(self.gas_unit, &QuantityUnit::GAS.map(|u| u.as_str()))?,
+            consumption_unit: one_of(self.consumption_unit, &ConsumptionUnit::ALL.map(|u| u.as_str()))?,
+            average_display: one_of(self.average_display, &["cycle_start", "cycle_end"])?,
+            reminder_advance_distance: self.advance_distance,
+            reminder_advance_days: self.advance_days,
+            date_format: one_of(self.date_format, &DateFormat::ALL.map(|f| f.as_str()))?,
+            number_format: one_of(self.number_format, &NumberFormat::ALL.map(|f| f.as_str()))?,
+            currency_display: one_of(self.currency_display, &CurrencyDisplay::ALL.map(|d| d.as_str()))?,
+            show_money_decimals: self.show_money_decimals,
+            three_decimal_volume: self.three_decimal_volume,
         })
-        .collect();
-    let module = kind.module();
-    let page = CatalogPage {
-        nav: "settings",
-        side: side(&ctx, &format!("/settings/list/{}", kind.slug())),
-        slug: kind.slug(),
-        title: kind.plural(),
-        description: kind.description(),
-        has_address: kind.has_address(),
-        is_fuel: kind.is_fuel(),
-        rows,
-        fuel_kinds: FuelKind::ALL.iter().map(|f| Opt::new(f.as_str(), f.name())).collect(),
-        can_create: ctx.can(module, Action::Create),
-        can_edit: ctx.can(module, Action::Edit),
-        can_delete: ctx.can(module, Action::Delete),
-        errors,
-        v,
-        ctx,
-    };
-    Ok(render(&page)?.into_response())
+    }
 }
 
-fn catalog_kind(slug: &str) -> AppResult<CatalogKind> {
-    CatalogKind::from_slug(slug).ok_or(AppError::NotFound)
-}
-
-pub async fn catalog_page(State(state): State<AppState>, ctx: Ctx, Path(kind): Path<String>) -> AppResult<Response> {
-    let kind = catalog_kind(&kind)?;
-    ctx.require(kind.module(), Action::View)?;
-    let mut v = FormValues::default();
-    v.set("fuel_kind", "liquid");
-    catalog_render(&state, ctx, kind, v, FormErrors::default()).await
-}
-
-pub async fn catalog_create(
+pub async fn save(
     State(state): State<AppState>,
-    ctx: Ctx,
-    jar: CookieJar,
-    Path(kind): Path<String>,
-    Form(pairs): Pairs,
-) -> AppResult<Response> {
-    let kind = catalog_kind(&kind)?;
-    ctx.require(kind.module(), Action::Create)?;
-    let v = FormValues::new(pairs);
-    let name = v.get("name").trim().to_string();
-    if name.is_empty() {
-        let mut errors = FormErrors::default();
-        errors.add("name", "Escribe un nombre.");
-        return catalog_render(&state, ctx, kind, v, errors).await;
-    }
-    let address = v.text("address");
+    ctx: Result<Ctx, AppError>,
+    values: Result<Json<Values>, JsonRejection>,
+) -> Result<StatusCode, ApiError> {
+    let ctx = ctx?;
+    ctx.require_admin()?;
+    let settings = body(values)?.checked()?;
     let mut tx = ctx.tx(&state.db).await?;
-    let result = catalog::insert(
-        &mut tx,
-        ctx.account.id,
-        NewItem {
-            kind,
-            name: &name,
-            address: address.as_deref().filter(|_| kind.has_address()),
-            fuel_kind: kind.is_fuel().then(|| FuelKind::parse(v.get("fuel_kind")).unwrap_or(FuelKind::Liquid)),
-            separate_average: kind.is_fuel() && v.checked("separate_average"),
-            system_key: None,
-        },
-    )
-    .await;
-    if let Err(e) = result {
-        tx.rollback().await?;
-        let mut errors = FormErrors::default();
-        errors.add("name", sentence(&in_use_error(e, kind.with_article()).to_string()));
-        return catalog_render(&state, ctx, kind, v, errors).await;
+    if account::country(&mut tx, &settings.country_code).await?.is_none() {
+        return Err(AppError::BadRequest("elige un país".into()).into());
     }
+    account::update_settings(&mut tx, ctx.account.id, &settings).await?;
     tx.commit().await?;
-    Ok(done(jar, &format!("«{name}» agregado."), &format!("/settings/list/{}", kind.slug())).into_response())
-}
-
-pub async fn catalog_update(
-    State(state): State<AppState>,
-    ctx: Ctx,
-    jar: CookieJar,
-    Path((kind, id)): Path<(String, Uuid)>,
-    Form(pairs): Pairs,
-) -> AppResult<Response> {
-    let kind = catalog_kind(&kind)?;
-    ctx.require(kind.module(), Action::Edit)?;
-    let v = FormValues::new(pairs);
-    let name = v.get("name").trim().to_string();
-    let back = format!("/settings/list/{}", kind.slug());
-    if name.is_empty() {
-        return Ok(done(jar, "El nombre no puede quedar vacío.", &back).into_response());
-    }
-    let mut tx = ctx.tx(&state.db).await?;
-    let item = catalog::get(&mut tx, id).await?;
-    if item.kind != kind.as_str() {
-        return Err(AppError::NotFound);
-    }
-    let address = v.text("address");
-    let result = catalog::update(
-        &mut tx,
-        id,
-        &name,
-        address.as_deref().filter(|_| kind.has_address()),
-        kind.is_fuel().then(|| FuelKind::parse(v.get("fuel_kind")).unwrap_or(FuelKind::Liquid)),
-        kind.is_fuel() && v.checked("separate_average"),
-        v.checked("active"),
-    )
-    .await;
-    if let Err(e) = result {
-        tx.rollback().await?;
-        return Ok(done(jar, &format!("No se guardó: {}.", in_use_error(e, kind.with_article())), &back).into_response());
-    }
-    tx.commit().await?;
-    Ok(done(jar, &format!("«{name}» actualizado."), &back).into_response())
-}
-
-pub async fn catalog_delete(
-    State(state): State<AppState>,
-    ctx: Ctx,
-    jar: CookieJar,
-    Path((kind, id)): Path<(String, Uuid)>,
-) -> AppResult<Response> {
-    let kind = catalog_kind(&kind)?;
-    ctx.require(kind.module(), Action::Delete)?;
-    let back = format!("/settings/list/{}", kind.slug());
-    let mut tx = ctx.tx(&state.db).await?;
-    let item = catalog::get(&mut tx, id).await?;
-    if item.kind != kind.as_str() {
-        return Err(AppError::NotFound);
-    }
-    if let Err(e) = catalog::delete(&mut tx, id).await {
-        tx.rollback().await?;
-        let msg = in_use_error(e, &format!("«{}»", item.name)).to_string();
-        let mut c = msg.chars();
-        let msg = c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default();
-        return Ok(done(jar, &format!("{msg}."), &back).into_response());
-    }
-    tx.commit().await?;
-    Ok(done(jar, &format!("«{}» borrado.", item.name), &back).into_response())
-}
-
-/// "Agregar nuevo" desde un formulario de registro. Responde JSON.
-pub async fn quick_add(State(state): State<AppState>, ctx: Ctx, Form(pairs): Pairs) -> AppResult<Response> {
-    let v = FormValues::new(pairs);
-    let kind = catalog_kind(v.get("kind"))?;
-    if !ctx.can(kind.module(), Action::Create) {
-        return Ok((StatusCode::FORBIDDEN, Json(serde_json::json!({"error": "No tienes permiso para agregar."}))).into_response());
-    }
-    let name = v.get("name").trim().to_string();
-    if name.is_empty() || name.chars().count() > 120 {
-        return Ok((StatusCode::BAD_REQUEST, Json(serde_json::json!({"error": "Nombre inválido."}))).into_response());
-    }
-    let mut tx = ctx.tx(&state.db).await?;
-    let id = catalog::find_or_create(&mut tx, ctx.account.id, kind, &name).await?;
-    tx.commit().await?;
-    Ok(Json(serde_json::json!({"id": id, "name": name})).into_response())
-}
-
-// ---------------------------------------------------------------------------
-// Formularios de checklist
-// ---------------------------------------------------------------------------
-
-pub struct FormItem {
-    pub id: String,
-    pub title: String,
-    pub description: String,
-    pub questions: usize,
-    pub uses: i64,
-    pub active: bool,
-}
-
-#[derive(Template)]
-#[template(path = "settings/forms.html")]
-struct FormsPage {
-    ctx: Ctx,
-    nav: &'static str,
-    side: Vec<SideLink>,
-    items: Vec<FormItem>,
-    can_create: bool,
-}
-
-pub async fn forms_page(State(state): State<AppState>, ctx: Ctx) -> AppResult<Response> {
-    ctx.require(Module::Forms, Action::View)?;
-    let mut tx = ctx.tx(&state.db).await?;
-    let forms = form::list(&mut tx, false).await?;
-    tx.commit().await?;
-    let items = forms
-        .into_iter()
-        .map(|f| FormItem {
-            id: f.id.to_string(),
-            title: f.title,
-            description: f.description.unwrap_or_default(),
-            questions: f.questions.0.len(),
-            uses: f.uses,
-            active: f.active,
-        })
-        .collect();
-    let page = FormsPage { nav: "settings", side: side(&ctx, "/settings/forms"), items, can_create: ctx.can(Module::Forms, Action::Create), ctx };
-    Ok(render(&page)?.into_response())
-}
-
-#[derive(Template)]
-#[template(path = "settings/form_builder.html")]
-struct FormBuilderPage {
-    ctx: Ctx,
-    nav: &'static str,
-    side: Vec<SideLink>,
-    action: String,
-    editing: bool,
-    readonly: bool,
-    can_delete: bool,
-    title: String,
-    description: String,
-    active: bool,
-    questions_json: String,
-    kinds: Vec<Opt>,
-    errors: FormErrors,
-}
-
-#[allow(clippy::too_many_arguments)]
-fn builder_render(
-    ctx: Ctx,
-    id: Option<Uuid>,
-    title: String,
-    description: String,
-    active: bool,
-    questions: &[Question],
-    errors: FormErrors,
-) -> AppResult<Response> {
-    let page = FormBuilderPage {
-        nav: "settings",
-        side: side(&ctx, "/settings/forms"),
-        action: id.map(|id| format!("/settings/forms/{id}")).unwrap_or_else(|| "/settings/forms/new".into()),
-        editing: id.is_some(),
-        readonly: !ctx.can(Module::Forms, if id.is_some() { Action::Edit } else { Action::Create }),
-        can_delete: id.is_some() && ctx.can(Module::Forms, Action::Delete),
-        title,
-        description,
-        active,
-        questions_json: serde_json::to_string(questions).unwrap_or_else(|_| "[]".into()),
-        kinds: FieldKind::ALL.iter().map(|k| Opt::new(k.as_str(), k.label())).collect(),
-        errors,
-        ctx,
-    };
-    Ok(render(&page)?.into_response())
-}
-
-pub async fn form_new(ctx: Ctx) -> AppResult<Response> {
-    ctx.require(Module::Forms, Action::Create)?;
-    let q = vec![Question {
-        id: "q1".into(),
-        label: String::new(),
-        kind: FieldKind::Radio,
-        required: true,
-        options: vec!["Bien".into(), "Con problemas".into()],
-    }];
-    builder_render(ctx, None, String::new(), String::new(), true, &q, FormErrors::default())
-}
-
-pub async fn form_edit(State(state): State<AppState>, ctx: Ctx, Path(id): Path<Uuid>) -> AppResult<Response> {
-    ctx.require(Module::Forms, Action::View)?;
-    let mut tx = ctx.tx(&state.db).await?;
-    let f = form::get(&mut tx, id).await?;
-    tx.commit().await?;
-    builder_render(ctx, Some(id), f.title, f.description.unwrap_or_default(), f.active, &f.questions.0, FormErrors::default())
-}
-
-fn parse_questions(raw: &str, errors: &mut FormErrors) -> Vec<Question> {
-    let mut qs: Vec<Question> = match serde_json::from_str(raw) {
-        Ok(q) => q,
-        Err(_) => {
-            errors.add("questions", "No se pudieron leer las preguntas.");
-            return vec![];
-        }
-    };
-    let mut seen = std::collections::HashSet::new();
-    for (i, q) in qs.iter_mut().enumerate() {
-        q.label = q.label.trim().to_string();
-        q.options = q.options.iter().map(|o| o.trim().to_string()).filter(|o| !o.is_empty()).collect();
-        if q.id.trim().is_empty() || !seen.insert(q.id.clone()) {
-            q.id = format!("q{}", Uuid::now_v7().simple());
-            seen.insert(q.id.clone());
-        }
-        if q.label.is_empty() {
-            errors.add("questions", format!("La pregunta {} no tiene texto.", i + 1));
-        }
-        if q.kind.has_options() && q.options.is_empty() {
-            errors.add("questions", format!("La pregunta {} necesita al menos una opción.", i + 1));
-        }
-        if !q.kind.has_options() {
-            q.options.clear();
-        }
-    }
-    if qs.is_empty() {
-        errors.add("questions", "Agrega al menos una pregunta.");
-    }
-    qs
-}
-
-async fn form_save(state: AppState, ctx: Ctx, jar: CookieJar, id: Option<Uuid>, pairs: Vec<(String, String)>) -> AppResult<Response> {
-    let v = FormValues::new(pairs);
-    let mut errors = FormErrors::default();
-    let title = v.get("title").trim().to_string();
-    if title.is_empty() {
-        errors.add("title", "Escribe un título.");
-    }
-    let questions = parse_questions(v.get("questions_json"), &mut errors);
-    let description = v.text("description");
-    let active = v.checked("active") || id.is_none();
-    if errors.any() {
-        return builder_render(ctx, id, title, description.unwrap_or_default(), active, &questions, errors);
-    }
-    let mut tx = ctx.tx(&state.db).await?;
-    match id {
-        Some(id) => form::update(&mut tx, id, &title, description.as_deref(), &questions, active).await?,
-        None => {
-            form::insert(&mut tx, ctx.account.id, &title, description.as_deref(), &questions).await?;
-        }
-    }
-    tx.commit().await?;
-    Ok(done(jar, "Formulario guardado.", "/settings/forms").into_response())
-}
-
-pub async fn form_create(State(state): State<AppState>, ctx: Ctx, jar: CookieJar, Form(pairs): Pairs) -> AppResult<Response> {
-    ctx.require(Module::Forms, Action::Create)?;
-    form_save(state, ctx, jar, None, pairs).await
-}
-
-pub async fn form_update(
-    State(state): State<AppState>,
-    ctx: Ctx,
-    jar: CookieJar,
-    Path(id): Path<Uuid>,
-    Form(pairs): Pairs,
-) -> AppResult<Response> {
-    ctx.require(Module::Forms, Action::Edit)?;
-    form_save(state, ctx, jar, Some(id), pairs).await
-}
-
-pub async fn form_delete(State(state): State<AppState>, ctx: Ctx, jar: CookieJar, Path(id): Path<Uuid>) -> AppResult<Response> {
-    ctx.require(Module::Forms, Action::Delete)?;
-    let mut tx = ctx.tx(&state.db).await?;
-    let f = form::get(&mut tx, id).await?;
-    if f.uses > 0 {
-        tx.rollback().await?;
-        return Ok(done(jar, "Este formulario ya tiene checklists registrados: desactívalo en lugar de borrarlo.", "/settings/forms").into_response());
-    }
-    form::delete(&mut tx, id).await?;
-    tx.commit().await?;
-    Ok(done(jar, "Formulario borrado.", "/settings/forms").into_response())
+    Ok(StatusCode::NO_CONTENT)
 }
 
 // ---------------------------------------------------------------------------
 // Archivos y almacenamiento
 // ---------------------------------------------------------------------------
 
-pub struct UsageRow {
-    pub label: &'static str,
-    pub files: i64,
-    pub size: String,
+#[derive(Serialize)]
+pub struct Usage {
+    label: &'static str,
+    files: i64,
+    size: String,
 }
 
-pub struct FileRow {
-    pub id: String,
-    pub entry_id: String,
-    pub name: String,
-    pub kind: &'static str,
-    pub vehicle: String,
-    pub date: String,
-    pub size: String,
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct File {
+    id: Uuid,
+    entry_id: Uuid,
+    name: String,
+    kind: &'static str,
+    vehicle: String,
+    date: String,
+    size: String,
 }
 
-#[derive(Template)]
-#[template(path = "settings/files.html")]
-struct FilesPage {
-    ctx: Ctx,
-    nav: &'static str,
-    side: Vec<SideLink>,
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Files {
     used: String,
     quota: String,
-    used_pct: f64,
-    usage: Vec<UsageRow>,
-    files: Vec<FileRow>,
+    /// De 0 a 1.
+    used_ratio: f64,
+    usage: Vec<Usage>,
+    files: Vec<File>,
 }
 
-pub async fn files_page(State(state): State<AppState>, ctx: Ctx) -> AppResult<Response> {
+pub async fn files(State(state): State<AppState>, ctx: Result<Ctx, AppError>) -> Result<Json<Files>, ApiError> {
+    let ctx = ctx?;
     ctx.require_admin()?;
     let mut tx = ctx.tx(&state.db).await?;
     let used = attachment::used_bytes(&mut tx).await?;
@@ -766,61 +225,51 @@ pub async fn files_page(State(state): State<AppState>, ctx: Ctx) -> AppResult<Re
     let files = attachment::all(&mut tx).await?;
     tx.commit().await?;
     let quota = ctx.account.storage_quota_bytes.max(1);
-    let page = FilesPage {
-        nav: "settings",
-        side: side(&ctx, "/settings/files"),
+    Ok(Json(Files {
         used: ctx.fmt.bytes(&used),
         quota: ctx.fmt.bytes(&quota),
-        used_pct: (used as f64 / quota as f64 * 100.0).min(100.0),
+        used_ratio: (used as f64 / quota as f64).min(1.0),
         usage: usage
             .iter()
-            .map(|(k, n, s)| UsageRow {
-                label: EntryKind::parse(k).map(|k| k.plural()).unwrap_or("Otros"),
-                files: *n,
-                size: ctx.fmt.bytes(s),
+            .map(|(kind, files, size)| Usage {
+                label: EntryKind::parse(kind).map(|k| k.plural()).unwrap_or("Otros"),
+                files: *files,
+                size: ctx.fmt.bytes(size),
             })
             .collect(),
         files: files
-            .iter()
-            .map(|a| FileRow {
-                id: a.id.to_string(),
-                entry_id: a.entry_id.to_string(),
-                name: a.file_name.clone(),
+            .into_iter()
+            .map(|a| File {
+                id: a.id,
+                entry_id: a.entry_id,
                 kind: EntryKind::parse(&a.entry_kind).map(|k| k.label()).unwrap_or(""),
                 vehicle: ctx.vehicles.iter().find(|v| v.id == a.vehicle_id).map(|v| v.display()).unwrap_or_default(),
                 date: ctx.fmt.date_of(&a.created_at),
                 size: ctx.fmt.bytes(&a.size_bytes),
+                name: a.file_name,
             })
             .collect(),
-        ctx,
-    };
-    Ok(render(&page)?.into_response())
+    }))
 }
 
 // ---------------------------------------------------------------------------
 // Historial de cambios (auditoría)
 // ---------------------------------------------------------------------------
 
-pub struct AuditRow {
-    pub when: String,
-    pub who: String,
-    pub what: String,
-    pub action: &'static str,
-    pub action_class: &'static str,
-    pub detail: String,
-}
-
-#[derive(Template)]
-#[template(path = "settings/audit.html")]
-struct AuditPage {
-    ctx: Ctx,
-    nav: &'static str,
-    side: Vec<SideLink>,
-    rows: Vec<AuditRow>,
+#[derive(Serialize)]
+pub struct Change {
+    id: i64,
+    when: String,
+    who: String,
+    /// `INSERT`, `UPDATE` o `DELETE`.
+    action: String,
+    what: String,
+    detail: String,
 }
 
 #[derive(sqlx::FromRow)]
 struct AuditDb {
+    id: i64,
     created_at: DateTime<Utc>,
     user_name: Option<String>,
     table_name: String,
@@ -852,11 +301,12 @@ fn audit_detail(fmt: &crate::fmt::Fmt, table: &str, data: &serde_json::Value) ->
     }
 }
 
-pub async fn audit_page(State(state): State<AppState>, ctx: Ctx) -> AppResult<Response> {
+pub async fn changes(State(state): State<AppState>, ctx: Result<Ctx, AppError>) -> Result<Json<Vec<Change>>, ApiError> {
+    let ctx = ctx?;
     ctx.require_admin()?;
     let mut tx = ctx.tx(&state.db).await?;
     let rows = sqlx::query_as::<_, AuditDb>(
-        "SELECT l.created_at, u.name AS user_name, l.table_name, l.action, l.old_data, l.new_data
+        "SELECT l.id, l.created_at, u.name AS user_name, l.table_name, l.action, l.old_data, l.new_data
          FROM audit_log l LEFT JOIN users u ON u.id = l.user_id
          WHERE l.account_id = $1 ORDER BY l.id DESC LIMIT 300",
     )
@@ -864,8 +314,8 @@ pub async fn audit_page(State(state): State<AppState>, ctx: Ctx) -> AppResult<Re
     .fetch_all(&mut *tx)
     .await?;
     tx.commit().await?;
-    let rows = rows
-        .iter()
+    let changes = rows
+        .into_iter()
         .map(|r| {
             let what = match r.table_name.as_str() {
                 "vehicles" => "Vehículo",
@@ -879,23 +329,18 @@ pub async fn audit_page(State(state): State<AppState>, ctx: Ctx) -> AppResult<Re
                 "checklist_forms" => "Formulario",
                 "attachments" => "Archivo",
                 other => other,
-            };
-            let (action, action_class) = match r.action.as_str() {
-                "INSERT" => ("Creó", "pos"),
-                "UPDATE" => ("Cambió", "neutral"),
-                _ => ("Borró", "neg"),
-            };
+            }
+            .to_string();
             let data = r.new_data.as_ref().or(r.old_data.as_ref());
-            AuditRow {
+            Change {
+                id: r.id,
                 when: ctx.fmt.datetime(&r.created_at),
-                who: r.user_name.clone().unwrap_or_else(|| "Sistema".into()),
-                what: what.to_string(),
-                action,
-                action_class,
+                who: r.user_name.unwrap_or_else(|| "Sistema".into()),
+                action: r.action,
+                what,
                 detail: data.map(|d| audit_detail(&ctx.fmt, &r.table_name, d)).unwrap_or_default(),
             }
         })
         .collect();
-    let page = AuditPage { nav: "settings", side: side(&ctx, "/settings/audit"), rows, ctx };
-    Ok(render(&page)?.into_response())
+    Ok(Json(changes))
 }

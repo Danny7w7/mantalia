@@ -1,14 +1,7 @@
 import { useState, type ComponentProps } from 'react'
 import { Input } from '@/components/ui/input'
-import { account } from '@/lib/account'
-import { formatQuantity } from '@/lib/format'
+import { DECIMAL, formatTyped, GROUP } from '@/lib/format'
 import { cn } from '@/lib/utils'
-
-const separator = (type: 'decimal' | 'group') =>
-  new Intl.NumberFormat(account.locale).formatToParts(12_345.6).find((part) => part.type === type)
-    ?.value
-const DECIMAL = separator('decimal') ?? '.'
-const GROUP = separator('group')
 
 interface DecimalInputProps extends Omit<ComponentProps<'input'>, 'value' | 'onChange' | 'type'> {
   value: number | null
@@ -34,7 +27,7 @@ export function DecimalInput({
       <Input
         inputMode="decimal"
         autoComplete="off"
-        value={draft ?? (value === null ? '' : formatQuantity(value))}
+        value={draft ?? (value === null ? '' : formatTyped(value))}
         onFocus={(event) => {
           setDraft(value === null ? '' : String(value).replace('.', DECIMAL))
           const field = event.target
@@ -43,8 +36,7 @@ export function DecimalInput({
         }}
         onBlur={() => setDraft(null)}
         onChange={(event) => {
-          const typed =
-            price && GROUP ? event.target.value.replaceAll(GROUP, '') : event.target.value
+          const typed = price ? event.target.value.replaceAll(GROUP, '') : event.target.value
           const [whole = '', ...rest] = typed.replace(/[^\d.,]/g, '').split(/[.,]/)
           const decimals = rest.join('').slice(0, 3)
           const digits = whole.slice(0, 9)

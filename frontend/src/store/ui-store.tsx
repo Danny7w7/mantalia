@@ -26,6 +26,8 @@ export type ModalState =
   /** La ficha de una persona. `access` la abre con la parte de acceso a la vista. */
   | { kind: 'person'; personId?: string; access?: boolean }
   | { kind: 'profile'; profileId?: string }
+  /** Un elemento de una lista de la cuenta. */
+  | { kind: 'list-item'; list: string; itemId?: string }
   | { kind: 'contract'; vehicleId?: string }
   | { kind: 'contract-close'; vehicleId: string }
   | { kind: 'rate'; vehicleId: string }

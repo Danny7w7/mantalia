@@ -52,7 +52,8 @@ export function AppLayout() {
 
       <div className="flex min-w-0 flex-1 flex-col">
         <Topbar title={title} onOpenMenu={() => setMenuOpen(true)} />
-        <main ref={main} className="scrollbar-slim flex-1 overflow-y-auto p-4 md:p-6">
+        {/* `relative`: los textos solo para lectores de pantalla no estiran la página. */}
+        <main ref={main} className="scrollbar-slim relative flex-1 overflow-y-auto p-4 md:p-6">
           <div className="mx-auto max-w-[1440px]">
             {status === 'loading' && <PageSkeleton />}
             {status === 'error' && (

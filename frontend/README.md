@@ -22,8 +22,8 @@ Con `npm run build`, el mismo servidor publica el panel en
 
 ### Cómo se guarda
 
-- `GET /api/account` trae moneda, idioma, zona horaria y unidad. Se pide antes de
-  cargar la app, porque los formatos dependen de eso.
+- `GET /api/account` trae los formatos, la zona horaria, los días de aviso y los permisos.
+  Se pide antes de cargar la app, porque los formatos dependen de eso.
 - `GET /api/fleet` trae todos los datos, con la forma de `FleetData`.
 - `POST /api/fleet/actions` recibe las mismas acciones del `fleet-reducer`. La
   pantalla muestra el cambio de una vez y lo guarda en segundo plano, en orden. Si el
@@ -73,7 +73,7 @@ empezó en su fecha o antes; si la nota dice «depósito», cuenta como depósit
 |---|---|
 | `src/types/fleet.ts` | Modelo de datos |
 | `src/lib/` | Reglas y cálculos, sin React: cuotas, mora, vencimientos, indicadores |
-| `src/lib/account.ts` | Moneda, idioma, zona horaria y días de alerta de la cuenta |
+| `src/lib/account.ts` | Formatos, zona horaria, anticipación de avisos y permisos de la cuenta |
 | `src/lib/catalog.ts` | Modalidades, servicios, documentos y tarifas estándar |
 | `src/store/` | Estado: `fleet-reducer` aplica cada registro; `ui-store`, ficha y modales |
 | `src/lib/rates.ts` | Cuánto vale la cuota de cada fecha: tarifas, días de la semana y excepciones |

@@ -7,6 +7,7 @@ use serde::Deserialize;
 use uuid::Uuid;
 
 use super::PANEL;
+use crate::models::catalog::CatalogKind;
 
 #[derive(Deserialize)]
 pub struct ForVehicle {
@@ -80,4 +81,30 @@ pub async fn new_profile() -> Redirect {
 
 pub async fn edit_profile(Path(id): Path<Uuid>) -> Redirect {
     Redirect::to(&format!("{PANEL}usuarios/perfiles?edit=profile&id={id}"))
+}
+
+pub async fn settings() -> Redirect {
+    Redirect::to(&format!("{PANEL}configuracion/cuenta"))
+}
+
+pub async fn my_user() -> Redirect {
+    Redirect::to(&format!("{PANEL}configuracion"))
+}
+
+pub async fn list(Path(kind): Path<String>) -> Redirect {
+    // Con una que no existe, el panel abre la primera.
+    let kind = CatalogKind::from_slug(&kind).map(|k| k.slug()).unwrap_or_default();
+    Redirect::to(&format!("{PANEL}configuracion/listas/{kind}"))
+}
+
+pub async fn files() -> Redirect {
+    Redirect::to(&format!("{PANEL}configuracion/archivos"))
+}
+
+pub async fn changes() -> Redirect {
+    Redirect::to(&format!("{PANEL}configuracion/cambios"))
+}
+
+pub async fn accounts() -> Redirect {
+    Redirect::to(&format!("{PANEL}configuracion/cuentas"))
 }

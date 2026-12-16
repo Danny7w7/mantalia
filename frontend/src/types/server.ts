@@ -184,3 +184,103 @@ export interface ProfilesPage {
   profiles: Profile[]
   canCreate: boolean
 }
+
+/** Los datos de quien entró. */
+export interface Person {
+  name: string
+  /** Con el que entra. */
+  email: string
+  phone: string
+  licenseNumber: string
+  licenseCategory: string
+  licenseExpiresOn: ISODate | null
+}
+
+export interface MePage {
+  person: Person
+  /** Las cuentas de las que es dueño: se borran con él. */
+  owned: string[]
+}
+
+export interface SettingsValues {
+  name: string
+  country: string
+  currency: string
+  timeZone: string
+  volumeUnit: string
+  gasUnit: string
+  consumptionUnit: string
+  averageDisplay: string
+  advanceDistance: number
+  advanceDays: number
+  dateFormat: string
+  numberFormat: string
+  currencyDisplay: string
+  showMoneyDecimals: boolean
+  threeDecimalVolume: boolean
+}
+
+export interface SettingsPage {
+  values: SettingsValues
+  countries: { code: string; name: string; currency: string; timeZone: string }[]
+  timeZones: string[]
+  volumeUnits: Option[]
+  gasUnits: Option[]
+  consumptionUnits: Option[]
+  dateFormats: Option[]
+  numberFormats: Option[]
+  currencyDisplays: Option[]
+}
+
+export interface ListItemForm {
+  name: string
+  address: string
+  fuelKind: string
+  /** Un aditivo: su consumo no se mezcla con el del combustible. */
+  separateAverage: boolean
+  active: boolean
+}
+
+export interface ListItem extends ListItemForm {
+  id: string
+}
+
+export interface ListPage {
+  title: string
+  description: string
+  hasAddress: boolean
+  /** Solo en la de combustibles. */
+  fuelKinds: Option[]
+  items: ListItem[]
+  canCreate: boolean
+  canEdit: boolean
+  canDelete: boolean
+}
+
+export interface StoredFile {
+  id: string
+  entryId: string
+  name: string
+  kind: string
+  vehicle: string
+  date: string
+  size: string
+}
+
+export interface FilesPage {
+  used: string
+  quota: string
+  /** De 0 a 1. */
+  usedRatio: number
+  usage: { label: string; files: number; size: string }[]
+  files: StoredFile[]
+}
+
+export interface AccountChange {
+  id: number
+  when: string
+  who: string
+  action: 'INSERT' | 'UPDATE' | 'DELETE'
+  what: string
+  detail: string
+}

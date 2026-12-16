@@ -109,9 +109,11 @@ export function planStatus(
   }
 
   const daysLeft = Math.min(...candidates.map((c) => c.daysLeft))
+  const tone = toneForDays(daysLeft)
+  const nearByDistance = kmLeft !== null && kmLeft <= account.alertWindowDistance
   return {
     plan,
-    tone: toneForDays(daysLeft),
+    tone: tone === 'active' && nearByDistance ? 'warning' : tone,
     daysLeft,
     kmLeft,
     dueOn: addDays(today, daysLeft),

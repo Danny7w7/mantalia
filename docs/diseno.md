@@ -64,8 +64,8 @@ migrations/
 ### Panel de operación
 
 Es la entrada principal: ahí se llega al iniciar sesión, registrarse, crear una cuenta o
-cambiar de cuenta. Las demás páginas se abren desde *Otros registros* y
-*Configuración*, al pie del menú, y cubren lo que el panel aún no hace.
+cambiar de cuenta. Las demás páginas se abren desde *Otros registros*, al pie del menú,
+y desde *Configuración → Checklists*, y cubren lo que el panel aún no hace.
 
 Usa los mismos datos que las páginas: lo que se registra en un lado se ve en el otro.
 
@@ -99,6 +99,12 @@ Cada persona tiene una sola ficha, que se abre desde *Conductores* (la operació
 `/api/profiles`: se guardan al momento y no pasan por la cola de cambios del panel. Nadie
 da más permisos de los que tiene ni cambia a quien puede más que él. La invitación vence
 en 7 días; sin `SMTP_URL` no llega, y el panel lo avisa.
+
+La configuración también se guarda al momento, por `/api/me` (mi usuario), `/api/settings`
+(la cuenta), `/api/lists/{lista}`, `/api/files` y `/api/changes`. El panel escribe el dinero,
+los números y las fechas como diga la cuenta, y avisa de los vencimientos con su
+anticipación en días y en distancia, la misma de los correos. Esos formatos se crean al
+cargar la app: guardar la cuenta la recarga.
 
 Los contratos siguen el permiso de *Ingresos* y los documentos, el de *Gastos*. Solo
 salen los vehículos activos. Los inactivos están en *Vehículos → Inactivos*: ahí se

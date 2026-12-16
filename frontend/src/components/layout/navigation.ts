@@ -5,6 +5,7 @@ import {
   FileText,
   History,
   LayoutDashboard,
+  Settings,
   UserCog,
   Users,
   Wrench,
@@ -33,4 +34,5 @@ export const NAVIGATION: NavItem[] = [
   ...(OFFLINE || !(account.canSeeMembers || account.canSeeProfiles)
     ? []
     : [{ path: '/usuarios', label: 'Usuarios', icon: UserCog }]),
+  ...(OFFLINE ? [] : [{ path: '/configuracion', label: 'Configuración', icon: Settings }]),
 ]

@@ -1,7 +1,10 @@
 pub mod accounts;
 pub mod api;
+pub mod checklists;
 pub mod entries;
 pub mod history;
+pub mod lists;
+pub mod me;
 pub mod members;
 pub mod moved;
 pub mod profiles;
