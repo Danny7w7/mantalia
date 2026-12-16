@@ -77,7 +77,13 @@ Usa los mismos datos que las páginas: lo que se registra en un lado se ve en el
 | Conductor | Miembro de la cuenta con perfil de conductor, sin acceso hasta invitarlo |
 | Documento | `vehicle_documents`; lo que costó es un registro de gasto |
 | Contrato y tarifas | `contracts` |
-| Otros gastos | Registros de gasto y repostajes |
+| Gasto | Registro de gasto, con un `entry_items` por concepto |
+| Repostaje | Registro de repostaje, con un `refuel_lines` por tanque; el consumo lo calcula el servidor |
+| Lectura de odómetro | Registro de lectura |
+| Fotos y archivos | `attachments` del gasto, repostaje o servicio |
+
+Al corregir un gasto o repostaje se conserva lo que el panel no muestra: descuento, cuotas,
+motivo, método de pago y conductor. Esos datos solo se escriben en las páginas.
 
 Los contratos siguen el permiso de *Ingresos* y los documentos, el de *Gastos*. Solo
 salen los vehículos activos. Los recordatorios de una sola vez y los de gasto se ven

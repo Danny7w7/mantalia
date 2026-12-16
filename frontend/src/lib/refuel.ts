@@ -1,0 +1,39 @@
+import { account } from '@/lib/account'
+import type { Expense, Refuel } from '@/types/fleet'
+
+const sum = (values: number[]) => values.reduce((total, value) => total + value, 0)
+
+/** Lo que se pagó, ya con el descuento. */
+export const expenseTotal = ({ items, discount }: Pick<Expense, 'items' | 'discount'>) =>
+  sum(items.map((item) => item.amount)) - discount
+
+export const refuelTotal = ({ lines, discount }: Pick<Refuel, 'lines' | 'discount'>) =>
+  sum(lines.map((line) => line.total)) - discount
+
+export type FuelField = 'price' | 'total' | 'quantity'
+
+/** Precio, total y cantidad: con dos se sabe el tercero. */
+export interface FuelAmounts {
+  price: number | null
+  total: number | null
+  quantity: number | null
+  /** Los dos últimos que se escribieron; el otro se calcula. */
+  typed: FuelField[]
+}
+
+const round = (value: number, decimals: number) => Number(value.toFixed(decimals))
+
+export function typeAmount(line: FuelAmounts, field: FuelField, value: number | null): FuelAmounts {
+  const typed = [...line.typed.filter((f) => f !== field), field].slice(-2)
+  const next = { ...line, [field]: value, typed }
+  const { price, total, quantity } = next
+  if (!typed.includes('quantity')) {
+    next.quantity = total && price ? round(total / price, 3) : null
+  } else if (!typed.includes('total')) {
+    const decimals = account.showMoneyDecimals ? 2 : 0
+    next.total = price !== null && quantity ? round(price * quantity, decimals) : null
+  } else {
+    next.price = total !== null && quantity ? round(total / quantity, 3) : null
+  }
+  return next
+}

@@ -7,7 +7,7 @@
 use std::collections::{HashMap, HashSet};
 
 use axum::extract::rejection::JsonRejection;
-use axum::extract::State;
+use axum::extract::{Multipart, Path, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
@@ -21,19 +21,20 @@ use rust_decimal::prelude::*;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use super::entries::{odometer_message, remove_files};
+use super::entries::{self, odometer_message, remove_files};
 use super::members::require_manageable;
 use crate::auth::Ctx;
 use crate::db::Tx;
 use crate::error::{sentence, AppError, AppResult};
 use crate::models::catalog::{self, CatalogKind, NewItem};
+use crate::models::entry::{Entry, EntryInput, EntryKind, LineInput, Target};
 use crate::models::fleet::{
-    self, Contract, ContractKind, Document, Driver, FleetData, Frequency, MaintenanceLog, MaintenancePlan, Payment,
-    Rate, RateException, Scope, ServiceRef, ServiceType, Vehicle,
+    self, Contract, ContractKind, Document, Driver, Expense, FleetData, Frequency, Fuel, MaintenanceLog,
+    MaintenancePlan, Payment, Rate, RateException, Reading, Refuel, Scope, ServiceRef, ServiceType, Vehicle,
 };
 use crate::models::vehicle::VEHICLE_TYPES;
 use crate::models::{account, attachment, entry, member, opt, reminder, vehicle};
-use crate::AppState;
+use crate::{stats, views, AppState};
 
 // ---------------------------------------------------------------------------
 // Errores
@@ -154,7 +155,31 @@ async fn fleet_data(tx: &mut Tx, ctx: &Ctx) -> AppResult<FleetData> {
     }
     if sees(Module::Expense) {
         data.documents = fleet::documents(tx, &scope).await?;
-        data.expenses = fleet::expenses(tx, &scope, sees(Module::Refuel)).await?;
+        data.expenses = expenses(tx, ctx, &ids).await?;
+    }
+    if sees(Module::Refuel) {
+        data.refuels = refuels(tx, ctx, &ids).await?;
+    }
+    if sees(Module::Reading) {
+        data.readings = fleet::readings(tx, &scope).await?;
+    }
+    let with_files: Vec<&str> = [EntryKind::Expense, EntryKind::Refuel, EntryKind::Service]
+        .into_iter()
+        .filter(|k| sees(k.module()))
+        .map(EntryKind::as_str)
+        .collect();
+    data.attachments = fleet::attachments(tx, &scope, &with_files).await?;
+    let mut lists = catalog::all(tx).await?;
+    // El primero de cada tipo es el que se sugiere, como en `catalog::default_fuel`.
+    lists.sort_by_key(|i| (i.separate_average, i.id));
+    for item in lists {
+        if item.kind == CatalogKind::Fuel.as_str() {
+            let kind = item.fuel();
+            let unit = ctx.fmt.quantity_unit(kind).symbol();
+            data.fuels.push(Fuel { id: item.id, name: item.name, kind: kind.as_str(), unit, active: item.active });
+        } else if item.kind == CatalogKind::ExpenseType.as_str() && item.active {
+            data.expense_types.push(item.name);
+        }
     }
 
     data.drivers = fleet::drivers(tx, &scope).await?;
@@ -196,10 +221,82 @@ async fn fleet_data(tx: &mut Tx, ctx: &Ctx) -> AppResult<FleetData> {
                 odometer: own.iter().map(|(_, o)| *o).fold(0.0, f64::max),
                 average_daily_km: fleet::average_daily(own),
                 driver_id,
+                fuel_kinds: [Some(v.fuel_kind), v.second_fuel_kind].into_iter().flatten().collect(),
             }
         })
         .collect();
     Ok(data)
+}
+
+fn costs(vehicles: &[Uuid], kind: EntryKind, own_member: Option<Uuid>) -> entry::Filter {
+    entry::Filter {
+        vehicle_ids: vehicles.to_vec(),
+        kinds: Some(vec![kind.as_str().into()]),
+        own_member,
+        ascending: true,
+        ..Default::default()
+    }
+}
+
+async fn expenses(tx: &mut Tx, ctx: &Ctx, vehicles: &[Uuid]) -> AppResult<Vec<Expense>> {
+    let documents = fleet::document_entries(tx).await?;
+    let entries = entry::list(tx, &costs(vehicles, EntryKind::Expense, ctx.own_scope())).await?;
+    Ok(entries
+        .iter()
+        .filter(|e| !documents.contains(&e.row.id))
+        .map(|e| Expense::from_entry(e, ctx.fmt.local_date(&e.row.occurred_at)))
+        .collect())
+}
+
+async fn refuels(tx: &mut Tx, ctx: &Ctx, vehicles: &[Uuid]) -> AppResult<Vec<Refuel>> {
+    // El consumo se mide entre repostajes, también los de otros conductores.
+    let entries = entry::list(tx, &costs(vehicles, EntryKind::Refuel, None)).await?;
+    let mut by_vehicle: HashMap<Uuid, Vec<&Entry>> = HashMap::new();
+    for e in &entries {
+        by_vehicle.entry(e.row.vehicle_id).or_default().push(e);
+    }
+    let mut insights = HashMap::new();
+    for (id, own) in by_vehicle {
+        let unit = ctx.vehicle(id)?.unit();
+        insights.extend(views::refuel_insights(ctx, &stats::cycles_for_vehicle(&own, unit, &ctx.fmt), unit));
+    }
+    Ok(entries
+        .iter()
+        .filter(|e| visible(ctx, e))
+        .map(|e| {
+            let consumption = insights.remove(&e.row.id).map(|i| i.consumption).filter(|c| !c.is_empty());
+            Refuel::from_entry(e, ctx.fmt.local_date(&e.row.occurred_at), consumption)
+        })
+        .collect())
+}
+
+/// Con alcance propio, solo los registros del miembro o creados por él.
+fn visible(ctx: &Ctx, e: &Entry) -> bool {
+    let own = ctx.own_scope();
+    own.is_none() || e.row.member_id == own || e.row.created_by == own
+}
+
+// ---------------------------------------------------------------------------
+// Adjuntos
+// ---------------------------------------------------------------------------
+
+pub async fn upload(
+    State(state): State<AppState>,
+    ctx: Result<Ctx, AppError>,
+    Path(id): Path<Uuid>,
+    files: Multipart,
+) -> Result<StatusCode, ApiError> {
+    entries::add_files(&state, &ctx?, id, files).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+pub async fn delete_attachment(
+    State(state): State<AppState>,
+    ctx: Result<Ctx, AppError>,
+    Path(id): Path<Uuid>,
+) -> Result<StatusCode, ApiError> {
+    entries::remove_file(&state, &ctx?, id).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 // ---------------------------------------------------------------------------
@@ -236,6 +333,18 @@ pub enum Action {
     ContractClosed { contract_id: Uuid, on: NaiveDate },
     #[serde(rename = "contracts/updated")]
     ContractsUpdated { contracts: Vec<Contract> },
+    #[serde(rename = "expense/saved")]
+    ExpenseSaved { expense: Expense },
+    #[serde(rename = "expense/removed")]
+    ExpenseRemoved { expense_id: Uuid },
+    #[serde(rename = "refuel/saved")]
+    RefuelSaved { refuel: Refuel },
+    #[serde(rename = "refuel/removed")]
+    RefuelRemoved { refuel_id: Uuid },
+    #[serde(rename = "reading/added")]
+    ReadingAdded { reading: Reading },
+    #[serde(rename = "reading/removed")]
+    ReadingRemoved { reading_id: Uuid },
 }
 
 pub async fn apply(
@@ -317,7 +426,7 @@ impl Change<'_> {
     async fn run(&mut self, action: Action) -> AppResult<()> {
         match action {
             Action::PaymentAdded { payment } => self.payment_added(payment).await,
-            Action::PaymentRemoved { payment_id } => self.payment_removed(payment_id).await,
+            Action::PaymentRemoved { payment_id } => self.entry_removed(payment_id, EntryKind::Income).await,
             Action::MaintenanceAdded { log } => self.visit_added(&[log]).await,
             Action::VisitUpdated { replaced, logs } => self.visit_updated(&replaced, &logs).await,
             Action::ServiceAdded { service } => self.service_item(&service).await.map(drop),
@@ -329,6 +438,12 @@ impl Change<'_> {
             Action::ContractStarted { contract, deposit } => self.contract_started(contract, deposit).await,
             Action::ContractClosed { contract_id, on } => self.contract_closed(contract_id, on).await,
             Action::ContractsUpdated { contracts } => self.contracts_updated(contracts).await,
+            Action::ExpenseSaved { expense } => self.expense_saved(expense).await,
+            Action::ExpenseRemoved { expense_id } => self.entry_removed(expense_id, EntryKind::Expense).await,
+            Action::RefuelSaved { refuel } => self.refuel_saved(refuel).await,
+            Action::RefuelRemoved { refuel_id } => self.entry_removed(refuel_id, EntryKind::Refuel).await,
+            Action::ReadingAdded { reading } => self.reading_added(reading).await,
+            Action::ReadingRemoved { reading_id } => self.entry_removed(reading_id, EntryKind::Reading).await,
         }
     }
 
@@ -548,17 +663,18 @@ impl Change<'_> {
         .await
     }
 
-    async fn payment_removed(&mut self, id: Uuid) -> AppResult<()> {
-        self.ctx.require(Module::Income, Can::Delete)?;
+    async fn entry_removed(&mut self, id: Uuid, kind: EntryKind) -> AppResult<()> {
+        self.ctx.require(kind.module(), Can::Delete)?;
         let vehicles: Vec<Uuid> = self.vehicles.iter().copied().collect();
         let files = attachment::storage_keys_for_entry(&mut self.tx, id).await?;
         let removed = sqlx::query(
-            "DELETE FROM entries WHERE id = $1 AND kind = 'income' AND vehicle_id = ANY($2)
+            "DELETE FROM entries WHERE id = $1 AND kind = $4 AND vehicle_id = ANY($2)
                AND ($3::uuid IS NULL OR member_id = $3 OR created_by = $3)",
         )
         .bind(id)
         .bind(vehicles)
         .bind(self.ctx.own_scope())
+        .bind(kind.as_str())
         .execute(&mut *self.tx)
         .await?;
         if removed.rows_affected() == 0 {
@@ -566,6 +682,154 @@ impl Change<'_> {
         }
         self.files.extend(files);
         Ok(())
+    }
+
+    // --- Gastos, repostajes y lecturas --------------------------------------
+
+    /// El registro que se corrige, con permiso para hacerlo, o `None` si es nuevo.
+    async fn editing(&mut self, id: Uuid, vehicle_id: Uuid, kind: EntryKind) -> AppResult<Option<Entry>> {
+        self.vehicle(vehicle_id)?;
+        let current = match entry::get(&mut self.tx, id).await {
+            Ok(e) => e,
+            Err(sqlx::Error::RowNotFound) => {
+                self.ctx.require(kind.module(), Can::Create)?;
+                return Ok(None);
+            }
+            Err(e) => return Err(e.into()),
+        };
+        if current.kind() != kind || current.row.vehicle_id != vehicle_id || !visible(self.ctx, &current) {
+            return Err(AppError::NotFound);
+        }
+        self.ctx.require(kind.module(), Can::Edit)?;
+        Ok(Some(current))
+    }
+
+    /// Lo que ya tenía el registro, con la fecha nueva. La hora se conserva si la
+    /// fecha no cambió.
+    fn draft(&self, current: Option<&Entry>, vehicle_id: Uuid, kind: EntryKind, on: NaiveDate) -> AppResult<EntryInput> {
+        let mut input = match current {
+            Some(e) => EntryInput::from_cost(e),
+            None => {
+                let mut input = EntryInput::new(vehicle_id, kind, self.moment(on));
+                input.member_id = self.ctx.own_scope();
+                input
+            }
+        };
+        if current.is_none() || self.ctx.fmt.local_date(&input.occurred_at) != on {
+            self.not_future(on)?;
+            input.occurred_at = self.moment(on);
+        }
+        Ok(input)
+    }
+
+    async fn store(&mut self, id: Uuid, current: Option<&Entry>, input: &EntryInput) -> AppResult<()> {
+        let target = if current.is_some() { Target::Existing(id) } else { Target::New(id) };
+        entry::save(&mut self.tx, self.ctx.account.id, target, self.ctx.member.id, input).await?;
+        Ok(())
+    }
+
+    async fn expense_saved(&mut self, x: Expense) -> AppResult<()> {
+        let current = self.editing(x.id, x.vehicle_id, EntryKind::Expense).await?;
+        let mut input = self.draft(current.as_ref(), x.vehicle_id, EntryKind::Expense, x.spent_on)?;
+        if x.items.is_empty() || x.items.len() > 50 {
+            return bad("agrega entre 1 y 50 conceptos");
+        }
+        input.items.clear();
+        for item in &x.items {
+            let name = required(&item.name, 120, "el tipo de gasto")?;
+            let type_id = self.named_item(CatalogKind::ExpenseType, &name).await?;
+            input.items.push((type_id, money(item.amount)?));
+        }
+        input.amount = net(input.items.iter().map(|(_, amount)| *amount).sum(), input.discount)?;
+        input.odometer = x.odometer.map(distance).transpose()?;
+        if let Some(value) = x.odometer {
+            self.check_odometer(x.vehicle_id, x.spent_on, value, &[x.id]).await?;
+        }
+        input.place_id = self.place(CatalogKind::Place, &x.place, "el lugar").await?;
+        input.notes = optional(x.note.as_deref(), 2000, "la nota")?;
+        self.store(x.id, current.as_ref(), &input).await?;
+        if current.is_none() {
+            let types: Vec<Uuid> = input.items.iter().map(|(id, _)| *id).collect();
+            reminder::fulfil(&mut self.tx, x.vehicle_id, "expense", &types, input.odometer, x.spent_on).await?;
+        }
+        Ok(())
+    }
+
+    async fn refuel_saved(&mut self, x: Refuel) -> AppResult<()> {
+        let current = self.editing(x.id, x.vehicle_id, EntryKind::Refuel).await?;
+        let mut input = self.draft(current.as_ref(), x.vehicle_id, EntryKind::Refuel, x.filled_on)?;
+        let tanks: Vec<i16> = x.lines.iter().map(|l| l.tank).collect();
+        if !matches!(tanks[..], [1] | [2] | [1, 2]) {
+            return bad("revisa los tanques del repostaje");
+        }
+        let had_second = input.lines.iter().any(|l| l.tank == 2);
+        if tanks.contains(&2) && !had_second && self.ctx.vehicle(x.vehicle_id)?.second_fuel().is_none() {
+            return bad("este vehículo tiene un solo tanque");
+        }
+        let before = std::mem::take(&mut input.lines);
+        for l in &x.lines {
+            let fuel = catalog::get(&mut self.tx, l.fuel_id).await?;
+            if fuel.kind != CatalogKind::Fuel.as_str() {
+                return Err(AppError::NotFound);
+            }
+            let quantity = money(l.quantity)?;
+            if quantity.is_zero() {
+                return bad("escribe cuánto combustible se puso");
+            }
+            // La unidad y la batería de la carga se conservan si es el mismo combustible.
+            let same = before.iter().find(|b| b.tank == l.tank && b.fuel_id == l.fuel_id);
+            input.lines.push(LineInput {
+                fuel_id: fuel.id,
+                tank: l.tank,
+                unit_price: money(l.unit_price)?,
+                total: money(l.total)?,
+                quantity,
+                quantity_unit: same.map_or_else(
+                    || self.ctx.fmt.quantity_unit(fuel.fuel()).as_str().to_string(),
+                    |b| b.quantity_unit.clone(),
+                ),
+                full_tank: l.full_tank,
+                battery_start_pct: same.and_then(|b| b.battery_start_pct),
+                battery_end_pct: same.and_then(|b| b.battery_end_pct),
+                duration_minutes: same.and_then(|b| b.duration_minutes),
+            });
+        }
+        input.amount = net(input.lines.iter().map(|l| l.total).sum(), input.discount)?;
+        let odometer = distance(x.odometer)?;
+        self.check_odometer(x.vehicle_id, x.filled_on, x.odometer, &[x.id]).await?;
+        if entry::refuel_at_odometer(&mut self.tx, x.vehicle_id, odometer, Some(x.id)).await? {
+            return bad("ya hay un repostaje con este mismo odómetro");
+        }
+        input.odometer = Some(odometer);
+        input.missed_previous = x.missed_previous;
+        input.place_id = self.place(CatalogKind::GasStation, &x.station, "la estación").await?;
+        input.notes = optional(x.note.as_deref(), 2000, "la nota")?;
+        self.store(x.id, current.as_ref(), &input).await
+    }
+
+    async fn reading_added(&mut self, r: Reading) -> AppResult<()> {
+        self.ctx.require(Module::Reading, Can::Create)?;
+        self.vehicle(r.vehicle_id)?;
+        self.not_future(r.read_on)?;
+        self.check_odometer(r.vehicle_id, r.read_on, r.odometer, &[]).await?;
+        self.insert_entry(NewEntry {
+            id: r.id,
+            vehicle_id: r.vehicle_id,
+            kind: "reading",
+            occurred_at: self.moment(r.read_on),
+            odometer: Some(distance(r.odometer)?),
+            member_id: self.ctx.own_scope(),
+            ..Default::default()
+        })
+        .await
+    }
+
+    /// Un lugar escrito a mano; vacío es ninguno.
+    async fn place(&mut self, kind: CatalogKind, name: &str, what: &str) -> AppResult<Option<Uuid>> {
+        match optional(Some(name), 120, what)? {
+            Some(name) => Ok(Some(self.named_item(kind, &name).await?)),
+            None => Ok(None),
+        }
     }
 
     // --- Mantenimiento ------------------------------------------------------
@@ -580,10 +844,7 @@ impl Change<'_> {
         self.not_future(first.performed_on)?;
         let odometer = distance(first.odometer)?;
         self.check_odometer(first.vehicle_id, first.performed_on, first.odometer, editing).await?;
-        let place = match optional(Some(&first.workshop), 120, "el taller")? {
-            Some(name) => Some(self.named_item(CatalogKind::Place, &name).await?),
-            None => None,
-        };
+        let place = self.place(CatalogKind::Place, &first.workshop, "el taller").await?;
         Ok((odometer, place))
     }
 
@@ -640,12 +901,10 @@ impl Change<'_> {
         entries.dedup();
         let (Some(&main), Some(first)) = (entries.first(), logs.first()) else { return Err(AppError::NotFound) };
 
-        let own = self.ctx.own_scope();
         let mut types = vec![];
         for id in &entries {
             let e = entry::get(&mut self.tx, *id).await?;
-            let visible = own.is_none() || e.row.member_id == own || e.row.created_by == own;
-            if e.row.vehicle_id != first.vehicle_id || e.row.kind != "service" || !visible {
+            if e.row.vehicle_id != first.vehicle_id || e.row.kind != "service" || !visible(self.ctx, &e) {
                 return Err(AppError::NotFound);
             }
             if e.items.len() != owner.values().filter(|o| *o == id).count() {
@@ -1032,6 +1291,14 @@ fn distance(value: f64) -> AppResult<Decimal> {
     }
 }
 
+/// Lo que se pagó, con el descuento que ya tenía el registro.
+fn net(gross: Decimal, discount: Decimal) -> AppResult<Decimal> {
+    if discount > gross {
+        return bad("el descuento de este registro es mayor que el total");
+    }
+    Ok(gross - discount)
+}
+
 fn total(logs: &[&MaintenanceLog]) -> AppResult<Decimal> {
     logs.iter().map(|l| money(l.cost)).sum()
 }
@@ -1113,6 +1380,15 @@ mod tests {
             "paidOn":"2026-12-15","method":"cash","reference":null}},
           {"type":"payment/removed","paymentId":"018f0000-0000-7000-8000-000000000001","previousOdometer":10},
           {"type":"service/added","service":{"service":"other","name":"Bujías"}},
+          {"type":"expense/saved","expense":{"id":"018f0000-0000-7000-8000-000000000004",
+            "vehicleId":"018f0000-0000-7000-8000-000000000002","spentOn":"2026-12-16",
+            "items":[{"name":"Peaje","amount":12000}],"discount":0,"odometer":null,"place":"","note":null}},
+          {"type":"refuel/saved","refuel":{"id":"018f0000-0000-7000-8000-000000000005",
+            "vehicleId":"018f0000-0000-7000-8000-000000000002","filledOn":"2026-12-16","odometer":1100,
+            "lines":[{"tank":1,"fuelId":"018f0000-0000-7000-8000-000000000006","unitPrice":16000,"total":50000,
+              "quantity":3.125,"unit":"gal","fullTank":true}],
+            "discount":0,"station":"","missedPrevious":false,"note":null,"consumption":null}},
+          {"type":"reading/removed","readingId":"018f0000-0000-7000-8000-000000000007"},
           {"type":"contracts/updated","contracts":[{"id":"018f0000-0000-7000-8000-000000000003",
             "vehicleId":"018f0000-0000-7000-8000-000000000002","driverId":"018f0000-0000-7000-8000-000000000004",
             "kind":"daily_rental","frequency":"daily","startsOn":"2026-12-01","closedOn":null,

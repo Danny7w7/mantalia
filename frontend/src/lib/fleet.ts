@@ -1,7 +1,8 @@
 import { DOCUMENTS, serviceLabel } from '@/lib/catalog'
 import { startOfMonth } from '@/lib/dates'
 import { collectionInPeriod, summarizeFinance, type FinanceSummary } from '@/lib/finance'
-import { normalize } from '@/lib/format'
+import { formatQuantity, normalize } from '@/lib/format'
+import { expenseTotal, refuelTotal } from '@/lib/refuel'
 import { currentDocuments, planStatus, type DocumentStatus, type PlanStatus } from '@/lib/upkeep'
 import type {
   Contract,
@@ -15,12 +16,15 @@ import type {
   Vehicle,
 } from '@/types/fleet'
 
-/** Un gasto que no es de mantenimiento: un documento u otro gasto. */
+/** Un gasto que no es de mantenimiento: un documento, un repostaje u otro gasto. */
 export interface Outlay {
   id: string
+  kind: 'document' | 'expense' | 'refuel'
   name: string
   on: ISODate
   amount: number
+  /** Dónde se pagó, cuánto se puso. */
+  detail: string[]
   note: string | null
 }
 
@@ -55,7 +59,7 @@ export interface FleetUnit {
   /** Del más urgente al menos urgente. */
   plans: PlanStatus[]
   documents: DocumentStatus[]
-  /** Documentos, también los ya renovados, y otros gastos; lo más reciente primero. */
+  /** Documentos, también los ya renovados, repostajes y otros gastos; lo más reciente primero. */
   outlays: Outlay[]
   result: UnitResult
   tone: StatusTone
@@ -73,6 +77,7 @@ export function buildUnits(data: FleetData, today: ISODate): FleetUnit[] {
   const plans = groupByVehicle(data.maintenancePlans)
   const documents = groupByVehicle(data.documents)
   const expenses = groupByVehicle(data.expenses)
+  const refuels = groupByVehicle(data.refuels)
 
   return data.vehicles.map((vehicle) => {
     const ownPayments = (payments.get(vehicle.id) ?? []).toSorted((a, b) =>
@@ -97,17 +102,34 @@ export function buildUnits(data: FleetData, today: ISODate): FleetUnit[] {
     const outlays = [
       ...ownDocuments.map((d): Outlay => ({
         id: d.id,
+        kind: 'document',
         name: DOCUMENTS[d.type].label,
         on: d.issuedOn,
         amount: d.cost,
-        note: d.issuer || null,
+        detail: [d.issuer],
+        note: null,
       })),
-      ...(expenses.get(vehicle.id) ?? []).map(({ id, name, spentOn, amount, note }): Outlay => ({
-        id,
-        name,
-        on: spentOn,
-        amount,
-        note,
+      ...(expenses.get(vehicle.id) ?? []).map((e): Outlay => ({
+        id: e.id,
+        kind: 'expense',
+        name: e.items.map((item) => item.name).join(', '),
+        on: e.spentOn,
+        amount: expenseTotal(e),
+        detail: [e.place],
+        note: e.note,
+      })),
+      ...(refuels.get(vehicle.id) ?? []).map((r): Outlay => ({
+        id: r.id,
+        kind: 'refuel',
+        name: 'Repostaje',
+        on: r.filledOn,
+        amount: refuelTotal(r),
+        detail: [
+          ...r.lines.map((line) => `${formatQuantity(line.quantity)} ${line.unit}`),
+          r.consumption ?? '',
+          r.station,
+        ],
+        note: r.note,
       })),
     ].sort((a, b) => b.on.localeCompare(a.on))
     const unit = {

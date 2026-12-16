@@ -132,7 +132,15 @@ export function parseDrivvo(text: string): FleetData {
         })
       } else {
         const note = [row['Motivo'], row['Notas']].filter(Boolean).join(' · ') || null
-        expenses.push({ ...base, name, spentOn: paidOn, amount, note })
+        expenses.push({
+          ...base,
+          spentOn: paidOn,
+          items: [{ name, amount }],
+          discount: 0,
+          odometer: odometer(row) || null,
+          place: '',
+          note,
+        })
       }
     }
   })
@@ -178,6 +186,7 @@ export function parseDrivvo(text: string): FleetData {
       odometer: Math.max(0, ...own.map((entry) => entry.km)),
       averageDailyKm: averageDailyKm(own),
       driverId: active && latest ? driverId(latest.row) : null,
+      fuelKinds: ['liquid'],
     }
   })
 
@@ -191,6 +200,11 @@ export function parseDrivvo(text: string): FleetData {
     maintenanceLogs,
     documents,
     expenses,
+    expenseTypes: [...new Set(expenses.flatMap((e) => e.items.map((item) => item.name)))],
+    fuels: [],
+    refuels: [],
+    readings: [],
+    attachments: [],
     source: 'Datos de Drivvo',
   }
 }

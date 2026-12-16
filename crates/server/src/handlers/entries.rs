@@ -23,7 +23,7 @@ use crate::fmt::Fmt;
 use crate::forms::{self, FormErrors, FormValues, Reader, Upload};
 use crate::models::attachment::{self, AttachmentRow};
 use crate::models::catalog::{self, CatalogItem, CatalogKind};
-use crate::models::entry::{self, Entry, EntryInput, EntryKind, LineInput, StopInput};
+use crate::models::entry::{self, Entry, EntryInput, EntryKind, LineInput, StopInput, Target};
 use crate::models::vehicle::{self, VehicleBrief};
 use crate::models::{form, member, reminder};
 use crate::views::{self, InsightView, Opt};
@@ -1098,7 +1098,8 @@ async fn save_entry(
         return form_page(&state, ctx, kind, existing.as_ref(), v, errors, warnings).await;
     }
 
-    let id = entry::save(&mut tx, ctx.account.id, exclude, ctx.member.id, &input).await?;
+    let target = exclude.map_or_else(|| Target::New(Uuid::now_v7()), Target::Existing);
+    let id = entry::save(&mut tx, ctx.account.id, target, ctx.member.id, &input).await?;
     let written = match store_uploads(&state, &mut tx, &ctx, id, uploads).await {
         Ok(w) => w,
         Err(e) => {
@@ -1435,24 +1436,30 @@ pub async fn upload(
     Path(id): Path<Uuid>,
     mp: Multipart,
 ) -> AppResult<Response> {
+    add_files(&state, &ctx, id, mp).await?;
+    Ok(done(jar, "Archivos agregados.", &format!("/entries/{id}")).into_response())
+}
+
+/// Agrega a un registro los archivos de un formulario.
+pub async fn add_files(state: &AppState, ctx: &Ctx, id: Uuid, mp: Multipart) -> AppResult<()> {
     let (_, uploads) = forms::read_multipart(mp).await?;
     let mut tx = ctx.tx(&state.db).await?;
     let e = entry::get(&mut tx, id).await?;
-    check_visible(&ctx, &e)?;
+    check_visible(ctx, &e)?;
     ctx.require(e.kind().module(), Action::Edit)?;
     let mut errors = FormErrors::default();
     check_uploads(&uploads, &mut errors);
     if let Some(msg) = errors.fields.values().next() {
         return Err(AppError::BadRequest(msg.trim_end_matches('.').to_string()));
     }
-    let written = store_uploads(&state, &mut tx, &ctx, id, uploads).await?;
+    let written = store_uploads(state, &mut tx, ctx, id, uploads).await?;
     if let Err(err) = tx.commit().await {
         for p in written {
             let _ = tokio::fs::remove_file(p).await;
         }
         return Err(err.into());
     }
-    Ok(done(jar, "Archivos agregados.", &format!("/entries/{id}")).into_response())
+    Ok(())
 }
 
 async fn visible_attachment(state: &AppState, ctx: &Ctx, id: Uuid) -> AppResult<(AttachmentRow, Entry)> {
@@ -1494,11 +1501,17 @@ pub async fn delete_attachment(
     jar: CookieJar,
     Path(id): Path<Uuid>,
 ) -> AppResult<Response> {
-    let (a, e) = visible_attachment(&state, &ctx, id).await?;
+    let entry_id = remove_file(&state, &ctx, id).await?;
+    Ok(done(jar, "Archivo borrado.", &format!("/entries/{entry_id}")).into_response())
+}
+
+/// Borra un adjunto y devuelve el registro al que pertenecía.
+pub async fn remove_file(state: &AppState, ctx: &Ctx, id: Uuid) -> AppResult<Uuid> {
+    let (a, e) = visible_attachment(state, ctx, id).await?;
     ctx.require(e.kind().module(), Action::Edit)?;
     let mut tx = ctx.tx(&state.db).await?;
     attachment::delete(&mut tx, id).await?;
     tx.commit().await?;
-    remove_files(&state, &[a.storage_key]).await;
-    Ok(done(jar, "Archivo borrado.", &format!("/entries/{}", e.row.id)).into_response())
+    remove_files(state, &[a.storage_key]).await;
+    Ok(e.row.id)
 }

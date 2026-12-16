@@ -29,6 +29,11 @@ Con `npm run build`, el mismo servidor publica el panel en
   pantalla muestra el cambio de una vez y lo guarda en segundo plano, en orden. Si el
   servidor lo rechaza, sale un aviso y se vuelve a lo que sí quedó guardado.
 
+- Los archivos van aparte: `POST /api/entries/{id}/attachments` y
+  `DELETE /api/attachments/{id}`, en la misma cola, después de guardar su registro.
+- Si una acción cambia algo que calcula el servidor (consumo, última lectura), los datos se
+  vuelven a pedir al guardarla: ver `needsReload`.
+
 Una acción nueva en `fleet-reducer.ts` necesita su par en
 `crates/server/src/handlers/api.rs`.
 

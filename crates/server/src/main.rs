@@ -137,6 +137,8 @@ fn router(state: AppState) -> Router {
         .route("/api/account", get(api::show_account))
         .route("/api/fleet", get(api::load))
         .route("/api/fleet/actions", post(api::apply))
+        .route("/api/entries/{id}/attachments", post(api::upload).layer(uploads))
+        .route("/api/attachments/{id}", axum::routing::delete(api::delete_attachment))
         .route("/api/{*path}", any(api::not_found))
         .nest_service("/panel", panel)
         .nest_service("/static", ServeDir::new(static_dir))

@@ -83,6 +83,7 @@ export function VehicleDrawer() {
 }
 
 function DrawerHeader({ unit }: { unit: FleetUnit }) {
+  const { openModal } = useUi()
   const { vehicle, driver } = unit
   const status = OPERATIONAL_STATUS[vehicle.status]
   return (
@@ -120,7 +121,14 @@ function DrawerHeader({ unit }: { unit: FleetUnit }) {
           'Sin conductor asignado'
         )}
         {' · '}
-        {formatDistance(vehicle.odometer)}
+        <button
+          type="button"
+          aria-label={`Actualizar odómetro: ${formatDistance(vehicle.odometer)}`}
+          className="rounded text-cyan underline-offset-4 hover:underline"
+          onClick={() => openModal({ kind: 'reading', vehicleId: vehicle.id })}
+        >
+          {formatDistance(vehicle.odometer)}
+        </button>
       </p>
     </header>
   )

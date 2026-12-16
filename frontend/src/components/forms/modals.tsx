@@ -5,10 +5,13 @@ import { ContractForm } from '@/components/forms/contract-form'
 import { DayRateForm } from '@/components/forms/day-rate-form'
 import { DocumentForm } from '@/components/forms/document-form'
 import { DriverForm } from '@/components/forms/driver-form'
+import { ExpenseForm } from '@/components/forms/expense-form'
 import { MaintenanceForm } from '@/components/forms/maintenance-form'
 import { PaymentForm } from '@/components/forms/payment-form'
 import { PlanForm } from '@/components/forms/plan-form'
 import { RateForm } from '@/components/forms/rate-form'
+import { ReadingForm } from '@/components/forms/reading-form'
+import { RefuelForm } from '@/components/forms/refuel-form'
 import { VehicleForm } from '@/components/forms/vehicle-form'
 import { Dialog, DialogContent, DialogHeader } from '@/components/ui/dialog'
 import { useLast } from '@/hooks/use-last'
@@ -112,6 +115,40 @@ function ModalBody({ modal }: { modal: ModalState }) {
             description="Avisa cuando se acerca y vuelve a contar al registrar el servicio."
           />
           <PlanForm vehicleId={modal.vehicleId} planId={modal.planId} onDone={closeModal} />
+        </>
+      )
+    case 'expense':
+      return (
+        <>
+          <DialogHeader
+            title={modal.expenseId ? 'Editar gasto' : 'Registrar gasto'}
+            description="Peajes, parqueadero, multas y todo lo que no es mantenimiento."
+          />
+          <ExpenseForm
+            vehicleId={modal.vehicleId}
+            expenseId={modal.expenseId}
+            onDone={closeModal}
+          />
+        </>
+      )
+    case 'refuel':
+      return (
+        <>
+          <DialogHeader
+            title={modal.refuelId ? 'Editar repostaje' : 'Registrar repostaje'}
+            description="El consumo se calcula entre dos tanques llenos."
+          />
+          <RefuelForm vehicleId={modal.vehicleId} refuelId={modal.refuelId} onDone={closeModal} />
+        </>
+      )
+    case 'reading':
+      return (
+        <>
+          <DialogHeader
+            title="Actualizar odómetro"
+            description="Sirve para avisar a tiempo de los mantenimientos."
+          />
+          <ReadingForm vehicleId={modal.vehicleId} onDone={closeModal} />
         </>
       )
     case 'vehicle':

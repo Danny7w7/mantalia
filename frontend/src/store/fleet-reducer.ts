@@ -1,11 +1,14 @@
 import type {
   Contract,
   Driver,
+  Expense,
   FleetData,
   ISODate,
   MaintenanceLog,
   MaintenancePlan,
   PaymentRecord,
+  Reading,
+  Refuel,
   ServiceRef,
   Vehicle,
   VehicleDocument,
@@ -39,6 +42,30 @@ export type FleetAction =
   | { type: 'contract/closed'; contractId: string; on: ISODate }
   /** Cambios de tarifa, en uno o en varios contratos a la vez. */
   | { type: 'contracts/updated'; contracts: Contract[] }
+  /** Crea el gasto o reemplaza sus datos. */
+  | { type: 'expense/saved'; expense: Expense }
+  | { type: 'expense/removed'; expenseId: string }
+  /** Crea el repostaje o reemplaza sus datos. */
+  | { type: 'refuel/saved'; refuel: Refuel }
+  | { type: 'refuel/removed'; refuelId: string }
+  | { type: 'reading/added'; reading: Reading }
+  | { type: 'reading/removed'; readingId: string }
+
+/**
+ * Cambian algo que calcula el servidor: el consumo, la última lectura o los ids de
+ * los registros. Después de guardarlos se vuelven a pedir los datos.
+ */
+const DERIVED: FleetAction['type'][] = [
+  'maintenance/added',
+  'visit/updated',
+  'expense/saved',
+  'expense/removed',
+  'refuel/saved',
+  'refuel/removed',
+  'reading/added',
+  'reading/removed',
+]
+export const needsReload = (actions: FleetAction[]) => actions.some((a) => DERIVED.includes(a.type))
 
 export const emptyFleet: FleetData = {
   vehicles: [],
@@ -50,6 +77,11 @@ export const emptyFleet: FleetData = {
   maintenanceLogs: [],
   documents: [],
   expenses: [],
+  expenseTypes: [],
+  fuels: [],
+  refuels: [],
+  readings: [],
+  attachments: [],
 }
 
 export function fleetReducer(data: FleetData, action: FleetAction): FleetData {
@@ -192,8 +224,54 @@ export function fleetReducer(data: FleetData, action: FleetAction): FleetData {
       const changed = new Map(action.contracts.map((c) => [c.id, c]))
       return { ...data, contracts: data.contracts.map((c) => changed.get(c.id) ?? c) }
     }
+
+    case 'expense/saved': {
+      const { expense } = action
+      return {
+        ...data,
+        expenses: saved(data.expenses, expense),
+        vehicles: raiseOdometer(data.vehicles, expense.vehicleId, expense.odometer ?? 0),
+      }
+    }
+
+    case 'expense/removed':
+      return { ...data, expenses: data.expenses.filter((e) => e.id !== action.expenseId) }
+
+    case 'refuel/saved': {
+      const { refuel } = action
+      return {
+        ...data,
+        refuels: saved(data.refuels, refuel),
+        vehicles: raiseOdometer(data.vehicles, refuel.vehicleId, refuel.odometer),
+      }
+    }
+
+    case 'refuel/removed':
+      return { ...data, refuels: data.refuels.filter((r) => r.id !== action.refuelId) }
+
+    case 'reading/added': {
+      const { reading } = action
+      return {
+        ...data,
+        readings: [...data.readings, reading],
+        vehicles: raiseOdometer(data.vehicles, reading.vehicleId, reading.odometer),
+      }
+    }
+
+    case 'reading/removed':
+      return { ...data, readings: data.readings.filter((r) => r.id !== action.readingId) }
   }
 }
+
+/** Reemplaza el registro con el mismo id o lo agrega al final. */
+function saved<T extends { id: string }>(rows: T[], row: T): T[] {
+  return rows.some((r) => r.id === row.id)
+    ? rows.map((r) => (r.id === row.id ? row : r))
+    : [...rows, row]
+}
+
+const raiseOdometer = (vehicles: Vehicle[], id: string, reading: number) =>
+  updateVehicle(vehicles, id, (v) => ({ ...v, odometer: Math.max(v.odometer, reading) }))
 
 /** La lectura más alta que consta en los registros del vehículo. */
 function highestReading(data: FleetData, vehicleId: string): number {
@@ -204,6 +282,9 @@ function highestReading(data: FleetData, vehicleId: string): number {
     ...own(data.maintenanceLogs).map((l) => l.odometer),
     ...own(data.payments).map((p) => p.odometer ?? 0),
     ...own(data.maintenancePlans).map((p) => p.baselineKm),
+    ...own(data.expenses).map((e) => e.odometer ?? 0),
+    ...own(data.refuels).map((r) => r.odometer),
+    ...own(data.readings).map((r) => r.odometer),
   )
 }
 

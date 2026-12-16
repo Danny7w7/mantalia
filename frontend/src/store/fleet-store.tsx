@@ -9,11 +9,11 @@ import {
   type ReactNode,
 } from 'react'
 import { toast } from 'sonner'
-import { ApiError, loadFleet, saveActions } from '@/data/api'
+import { ApiError, deleteFile, loadFleet, OFFLINE, saveActions, uploadFiles } from '@/data/api'
 import { createSync } from '@/data/sync'
 import { useToday } from '@/hooks/use-today'
 import { buildUnits, type FleetUnit } from '@/lib/fleet'
-import { emptyFleet, fleetReducer, type FleetAction } from '@/store/fleet-reducer'
+import { emptyFleet, fleetReducer, needsReload, type FleetAction } from '@/store/fleet-reducer'
 import type { FleetData, ISODate } from '@/types/fleet'
 
 interface FleetStore {
@@ -23,6 +23,9 @@ interface FleetStore {
   units: FleetUnit[]
   /** Muestra el cambio de una vez y lo guarda en el servidor. */
   dispatch: Dispatch<FleetAction>
+  /** Sube archivos a un registro, también a uno que se acaba de guardar. */
+  attach: (entryId: string, files: File[]) => void
+  detach: (attachmentId: string) => void
   reload: () => void
 }
 
@@ -34,15 +37,22 @@ export function FleetProvider({ children }: { children: ReactNode }) {
   const [status, setStatus] = useState<FleetStore['status']>('loading')
   const [sync] = useState(() =>
     createSync<FleetAction>({
-      save: saveActions,
+      save: async (actions) => {
+        await saveActions(actions)
+        return !OFFLINE && needsReload(actions)
+      },
       // Un fallo inmediato llega antes que el aviso de «registrado», que hay que quitar.
       onError: (error) => setTimeout(() => reportUnsaved(error), 100),
-      onStale: () => {
-        // Vuelve a lo que sí quedó guardado.
+      onStale: (failed) => {
+        const version = sync.version()
         loadFleet().then(
-          // Si entretanto hubo otro cambio, recargar ahora lo borraría de la pantalla.
-          (saved) => sync.idle() && show({ type: 'loaded', data: saved }),
-          () => setStatus('error'),
+          (saved) => {
+            // Si entretanto hubo otro cambio, lo recargado lo borraría de la pantalla.
+            if (sync.version() === version) show({ type: 'loaded', data: saved })
+            else sync.refresh()
+          },
+          // Si todo se guardó, lo que se ve sirve aunque falte lo calculado.
+          () => failed && setStatus('error'),
         )
       },
     }),
@@ -85,6 +95,12 @@ export function FleetProvider({ children }: { children: ReactNode }) {
       dispatch: (action) => {
         show(action)
         sync.push(action)
+      },
+      attach: (entryId, files) => {
+        if (!OFFLINE && files.length > 0) sync.run(() => uploadFiles(entryId, files))
+      },
+      detach: (id) => {
+        if (!OFFLINE) sync.run(() => deleteFile(id))
       },
       // Se recarga la página entera porque la cuenta también pudo faltar.
       reload: () => window.location.reload(),

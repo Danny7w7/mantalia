@@ -39,4 +39,26 @@ describe('cola de guardado', () => {
     await tick()
     expect(events).toEqual(['error', 'guardado', 'recarga'])
   })
+
+  it('recarga si el servidor calculó algo, sin darlo por fallo', async () => {
+    const onStale = vi.fn()
+    const sync = createSync<string>({ save: async () => true, onError: vi.fn(), onStale })
+    sync.push('repostaje')
+    await tick()
+    expect(onStale.mock.calls).toEqual([[false]])
+  })
+
+  it('no sube los archivos de algo que no se guardó', async () => {
+    const save = vi.fn().mockRejectedValueOnce(new Error('no')).mockResolvedValue(false)
+    const sync = createSync<string>({ save, onError: vi.fn(), onStale: vi.fn() })
+    const upload = vi.fn(async () => {})
+    sync.push('gasto')
+    sync.run(upload)
+    await tick()
+    expect(upload).not.toHaveBeenCalled()
+    sync.push('gasto')
+    sync.run(upload)
+    await tick()
+    expect(upload).toHaveBeenCalledOnce()
+  })
 })

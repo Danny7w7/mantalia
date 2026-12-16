@@ -2,6 +2,7 @@ import { Pencil } from 'lucide-react'
 import { DetailList, SectionTitle } from '@/components/drawer/detail-list'
 import { CurrencyText } from '@/components/fleet/currency-text'
 import { planRemaining } from '@/components/fleet/unit-cells'
+import { FilesField } from '@/components/forms/files-field'
 import { Button } from '@/components/ui/button'
 import { serviceKey, serviceLabel } from '@/lib/catalog'
 import { formatDate } from '@/lib/dates'
@@ -13,11 +14,15 @@ import type { MaintenanceLog } from '@/types/fleet'
 
 /** Todo lo que se hizo en una visita, con lo que costó cada servicio. */
 export function VisitDetail({ vehicleId, visitId }: { vehicleId: string; visitId: string }) {
-  const { units } = useFleet()
+  const { units, attach } = useFleet()
   const { openDrawer, openModal, closeModal } = useUi()
   const unit = units.find((u) => u.vehicle.id === vehicleId)
   const visit = unit && findVisit(unit.logs, visitId)
   if (!unit || !visit) return null
+
+  // Llegan al guardar: una visita recién registrada todavía no los tiene.
+  const entryIds = [...new Set(visit.items.flatMap((log) => log.entryId ?? []))]
+  const [entryId] = entryIds
 
   /** Cuándo toca de nuevo; solo si nadie lo ha vuelto a hacer desde esta visita. */
   const next = (log: MaintenanceLog) => {
@@ -63,6 +68,7 @@ export function VisitDetail({ vehicleId, visitId }: { vehicleId: string; visitId
             </li>
           </ul>
         </div>
+        {entryId && <FilesField entryIds={entryIds} onAdd={(files) => attach(entryId, files)} />}
       </div>
       <div className="sticky bottom-0 flex gap-3 border-t border-line bg-surface px-5 py-4">
         <Button

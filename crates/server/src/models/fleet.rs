@@ -2,14 +2,17 @@
 //! `frontend/src/types/fleet.ts`. Aquí se leen; los cambios entran por
 //! `handlers::api`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 use chrono::{DateTime, Days, Months, NaiveDate, Utc};
 use mantalia_core::reminders::{add_period, RepeatUnit};
+use rust_decimal::prelude::*;
 use serde::{Deserialize, Serialize};
 use sqlx::types::Json;
 use sqlx::{FromRow, PgConnection};
 use uuid::Uuid;
+
+use super::entry::Entry;
 
 /// Recorrido diario que se supone mientras no haya lecturas suficientes.
 const DEFAULT_DAILY_KM: f64 = 100.0;
@@ -170,6 +173,9 @@ pub struct Vehicle {
     pub odometer: f64,
     pub average_daily_km: f64,
     pub driver_id: Option<Uuid>,
+    /// Tipo de combustible de cada tanque: uno o dos.
+    #[serde(default)]
+    pub fuel_kinds: Vec<String>,
 }
 
 #[derive(Debug, Clone, FromRow, Serialize, Deserialize)]
@@ -256,6 +262,9 @@ pub struct MaintenancePlan {
 #[serde(rename_all = "camelCase")]
 pub struct MaintenanceLog {
     pub id: Uuid,
+    /// Registro al que pertenece. Lo asigna el servidor.
+    #[serde(default)]
+    pub entry_id: Option<Uuid>,
     pub vehicle_id: Uuid,
     #[serde(flatten)]
     pub service: ServiceRef,
@@ -291,15 +300,138 @@ pub struct Document {
     pub cost: f64,
 }
 
-#[derive(Debug, Clone, FromRow, Serialize)]
+/// Un gasto que no es servicio ni documento, con uno o varios conceptos.
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Expense {
     pub id: Uuid,
     pub vehicle_id: Uuid,
-    pub name: String,
     pub spent_on: NaiveDate,
-    pub amount: f64,
+    pub items: Vec<ExpenseItem>,
+    /// Solo de lectura: el panel no lo cambia.
+    #[serde(default)]
+    pub discount: f64,
+    pub odometer: Option<f64>,
+    pub place: String,
     pub note: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ExpenseItem {
+    pub name: String,
+    pub amount: f64,
+}
+
+impl Expense {
+    pub fn from_entry(e: &Entry, spent_on: NaiveDate) -> Self {
+        Self {
+            id: e.row.id,
+            vehicle_id: e.row.vehicle_id,
+            spent_on,
+            items: e.items.iter().map(|i| ExpenseItem { name: i.type_name.clone(), amount: float(i.amount) }).collect(),
+            discount: float(e.row.discount),
+            odometer: e.row.odometer.map(float),
+            place: e.row.place_name.clone().unwrap_or_default(),
+            note: e.row.notes.clone(),
+        }
+    }
+}
+
+/// Un combustible de la lista de la cuenta.
+#[derive(Debug, Clone, Serialize)]
+pub struct Fuel {
+    pub id: Uuid,
+    pub name: String,
+    /// `liquid`, `lpg`, `cng` o `electric`.
+    pub kind: &'static str,
+    pub unit: &'static str,
+    pub active: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Refuel {
+    pub id: Uuid,
+    pub vehicle_id: Uuid,
+    pub filled_on: NaiveDate,
+    pub odometer: f64,
+    /// Uno por tanque.
+    pub lines: Vec<RefuelLine>,
+    /// Solo de lectura: el panel no lo cambia.
+    #[serde(default)]
+    pub discount: f64,
+    pub station: String,
+    /// No se registró el repostaje anterior: el consumo se vuelve a contar desde aquí.
+    pub missed_previous: bool,
+    pub note: Option<String>,
+    /// Ya con su unidad. Lo calcula el servidor.
+    #[serde(default)]
+    pub consumption: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RefuelLine {
+    pub tank: i16,
+    pub fuel_id: Uuid,
+    pub unit_price: f64,
+    pub total: f64,
+    pub quantity: f64,
+    #[serde(default)]
+    pub unit: String,
+    pub full_tank: bool,
+}
+
+impl Refuel {
+    pub fn from_entry(e: &Entry, filled_on: NaiveDate, consumption: Option<String>) -> Self {
+        Self {
+            id: e.row.id,
+            vehicle_id: e.row.vehicle_id,
+            filled_on,
+            odometer: e.row.odometer.map(float).unwrap_or_default(),
+            lines: e
+                .lines
+                .iter()
+                .map(|l| RefuelLine {
+                    tank: l.tank,
+                    fuel_id: l.fuel_id,
+                    unit_price: float(l.unit_price),
+                    total: float(l.total),
+                    quantity: float(l.quantity),
+                    unit: l.unit().symbol().into(),
+                    full_tank: l.full_tank,
+                })
+                .collect(),
+            discount: float(e.row.discount),
+            station: e.row.place_name.clone().unwrap_or_default(),
+            missed_previous: e.row.missed_previous,
+            note: e.row.notes.clone(),
+            consumption,
+        }
+    }
+}
+
+fn float(value: Decimal) -> f64 {
+    value.to_f64().unwrap_or_default()
+}
+
+#[derive(Debug, Clone, FromRow, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Reading {
+    pub id: Uuid,
+    pub vehicle_id: Uuid,
+    pub read_on: NaiveDate,
+    pub odometer: f64,
+}
+
+/// Un archivo adjunto. Se abre en `/attachments/{id}`.
+#[derive(Debug, Clone, FromRow, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Attachment {
+    pub id: Uuid,
+    pub entry_id: Uuid,
+    pub name: String,
+    pub size_bytes: i64,
 }
 
 #[derive(Debug, Default, Serialize)]
@@ -314,6 +446,12 @@ pub struct FleetData {
     pub maintenance_logs: Vec<MaintenanceLog>,
     pub documents: Vec<Document>,
     pub expenses: Vec<Expense>,
+    /// Nombres de los tipos de gasto de la cuenta.
+    pub expense_types: Vec<String>,
+    pub fuels: Vec<Fuel>,
+    pub refuels: Vec<Refuel>,
+    pub readings: Vec<Reading>,
+    pub attachments: Vec<Attachment>,
 }
 
 // ---------------------------------------------------------------------------
@@ -434,6 +572,7 @@ const ITEM_COST: &str = "(CASE WHEN e.discount > 0
 #[derive(FromRow)]
 struct LogRow {
     id: Uuid,
+    entry_id: Uuid,
     vehicle_id: Uuid,
     type_key: Option<String>,
     type_name: String,
@@ -447,7 +586,7 @@ struct LogRow {
 pub async fn maintenance_logs(c: &mut PgConnection, s: &Scope<'_>) -> sqlx::Result<Vec<MaintenanceLog>> {
     // Un servicio sin odómetro toma la última lectura que había en su fecha.
     let rows = sqlx::query_as::<_, LogRow>(&format!(
-        "SELECT i.id, e.vehicle_id, t.system_key AS type_key, t.name AS type_name,
+        "SELECT i.id, e.id AS entry_id, e.vehicle_id, t.system_key AS type_key, t.name AS type_name,
                 (e.occurred_at AT TIME ZONE $3)::date AS performed_on,
                 COALESCE(e.odometer, (SELECT max(GREATEST(x.odometer, x.end_odometer)) FROM entries x
                     WHERE x.vehicle_id = e.vehicle_id AND x.occurred_at <= e.occurred_at), 0)::float8 AS odometer,
@@ -470,6 +609,7 @@ pub async fn maintenance_logs(c: &mut PgConnection, s: &Scope<'_>) -> sqlx::Resu
         .into_iter()
         .map(|r| MaintenanceLog {
             id: r.id,
+            entry_id: Some(r.entry_id),
             vehicle_id: r.vehicle_id,
             service: ServiceRef::from_item(r.type_key.as_deref(), &r.type_name),
             performed_on: r.performed_on,
@@ -481,28 +621,42 @@ pub async fn maintenance_logs(c: &mut PgConnection, s: &Scope<'_>) -> sqlx::Resu
         .collect())
 }
 
-/// Gastos y repostajes. Los que pagaron un documento salen con él.
-pub async fn expenses(c: &mut PgConnection, s: &Scope<'_>, refuels: bool) -> sqlx::Result<Vec<Expense>> {
-    sqlx::query_as::<_, Expense>(&format!(
-        "SELECT i.id, e.vehicle_id, t.name, (e.occurred_at AT TIME ZONE $3)::date AS spent_on,
-                COALESCE({ITEM_COST}, 0) AS amount, e.notes AS note
-         FROM entries e
-         JOIN entry_items i ON i.entry_id = e.id
-         JOIN catalog_items t ON t.id = i.type_id
-         WHERE e.kind = 'expense' AND e.vehicle_id = ANY($1)
-           AND ($2::uuid IS NULL OR e.member_id = $2 OR e.created_by = $2)
-           AND NOT EXISTS (SELECT 1 FROM vehicle_documents d WHERE d.entry_id = e.id)
-         UNION ALL
-         SELECT e.id, e.vehicle_id, 'Repostaje', (e.occurred_at AT TIME ZONE $3)::date, e.amount::float8, e.notes
-         FROM entries e
-         WHERE $4 AND e.kind = 'refuel' AND e.vehicle_id = ANY($1)
-           AND ($2::uuid IS NULL OR e.member_id = $2 OR e.created_by = $2)
-         ORDER BY spent_on"
-    ))
+/// Registros que pagaron un documento: salen con él y no como otro gasto.
+pub async fn document_entries(c: &mut PgConnection) -> sqlx::Result<HashSet<Uuid>> {
+    let ids = sqlx::query_scalar::<_, Uuid>("SELECT entry_id FROM vehicle_documents WHERE entry_id IS NOT NULL")
+        .fetch_all(c)
+        .await?;
+    Ok(ids.into_iter().collect())
+}
+
+/// Lecturas de odómetro sueltas, sin otro registro.
+pub async fn readings(c: &mut PgConnection, s: &Scope<'_>) -> sqlx::Result<Vec<Reading>> {
+    sqlx::query_as::<_, Reading>(
+        "SELECT id, vehicle_id, (occurred_at AT TIME ZONE $3)::date AS read_on, odometer::float8 AS odometer
+         FROM entries
+         WHERE kind = 'reading' AND odometer IS NOT NULL AND vehicle_id = ANY($1)
+           AND ($2::uuid IS NULL OR member_id = $2 OR created_by = $2)
+         ORDER BY occurred_at, created_at",
+    )
     .bind(s.vehicles)
     .bind(s.own)
     .bind(s.timezone)
-    .bind(refuels)
+    .fetch_all(c)
+    .await
+}
+
+/// Archivos de los registros de esos tipos.
+pub async fn attachments(c: &mut PgConnection, s: &Scope<'_>, kinds: &[&str]) -> sqlx::Result<Vec<Attachment>> {
+    sqlx::query_as::<_, Attachment>(
+        "SELECT a.id, a.entry_id, a.file_name AS name, a.size_bytes
+         FROM attachments a JOIN entries e ON e.id = a.entry_id
+         WHERE e.kind = ANY($3) AND e.vehicle_id = ANY($1)
+           AND ($2::uuid IS NULL OR e.member_id = $2 OR e.created_by = $2)
+         ORDER BY a.created_at",
+    )
+    .bind(s.vehicles)
+    .bind(s.own)
+    .bind(kinds)
     .fetch_all(c)
     .await
 }

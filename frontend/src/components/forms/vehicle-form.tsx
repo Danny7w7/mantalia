@@ -71,6 +71,7 @@ export function VehicleForm({ onDone }: { onDone: () => void }) {
       odometer,
       averageDailyKm: DEFAULT_DAILY_KM,
       driverId: null,
+      fuelKinds: ['liquid'],
     }
     const plans: MaintenancePlan[] = oilKm
       ? [

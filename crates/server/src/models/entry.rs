@@ -475,11 +475,96 @@ pub struct EntryInput {
     pub stops: Vec<StopInput>,
 }
 
-/// Crea (id = None) o actualiza un registro con todos sus detalles.
+impl EntryInput {
+    /// Un registro sin más datos que su vehículo y su fecha.
+    pub fn new(vehicle_id: Uuid, kind: EntryKind, occurred_at: DateTime<Utc>) -> Self {
+        Self {
+            vehicle_id,
+            kind,
+            occurred_at,
+            odometer: None,
+            title: None,
+            amount: Decimal::ZERO,
+            discount: Decimal::ZERO,
+            member_id: None,
+            place_id: None,
+            reason_id: None,
+            payment_method_id: None,
+            income_type_id: None,
+            notes: None,
+            missed_previous: false,
+            installments: None,
+            ended_at: None,
+            end_odometer: None,
+            origin_id: None,
+            destination_id: None,
+            rate_per_distance: None,
+            is_freight: false,
+            cargo_type: None,
+            contractor: None,
+            cargo_quantity: None,
+            cargo_unit: None,
+            cargo_weight_kg: None,
+            cargo_volume_m3: None,
+            form_id: None,
+            form_snapshot: None,
+            answers: None,
+            items: vec![],
+            lines: vec![],
+            stops: vec![],
+        }
+    }
+
+    /// Lo que ya tiene un gasto o repostaje, para cambiar solo una parte.
+    pub fn from_cost(e: &Entry) -> Self {
+        let r = &e.row;
+        let period = r.installment_period.as_deref().and_then(installments::Period::parse);
+        Self {
+            odometer: r.odometer,
+            title: r.title.clone(),
+            amount: r.amount,
+            discount: r.discount,
+            member_id: r.member_id,
+            place_id: r.place_id,
+            reason_id: r.reason_id,
+            payment_method_id: r.payment_method_id,
+            notes: r.notes.clone(),
+            missed_previous: r.missed_previous,
+            installments: r.installments_count.zip(r.installment_first).zip(period).map(|((n, first), p)| (n, first, p)),
+            items: e.items.iter().map(|i| (i.type_id, i.amount)).collect(),
+            lines: e
+                .lines
+                .iter()
+                .map(|l| LineInput {
+                    fuel_id: l.fuel_id,
+                    tank: l.tank,
+                    unit_price: l.unit_price,
+                    total: l.total,
+                    quantity: l.quantity,
+                    quantity_unit: l.quantity_unit.clone(),
+                    full_tank: l.full_tank,
+                    battery_start_pct: l.battery_start_pct,
+                    battery_end_pct: l.battery_end_pct,
+                    duration_minutes: l.duration_minutes,
+                })
+                .collect(),
+            ..Self::new(r.vehicle_id, e.kind(), r.occurred_at)
+        }
+    }
+}
+
+/// Dónde guardar: un registro nuevo, con su id, o uno que ya existe.
+#[derive(Debug, Clone, Copy)]
+pub enum Target {
+    New(Uuid),
+    Existing(Uuid),
+}
+
+/// Crea o actualiza un registro con todos sus detalles.
 pub async fn save(
     c: &mut PgConnection,
     account_id: Uuid,
-    id: Option<Uuid>,
+    target: Target,
     created_by: Uuid,
     e: &EntryInput,
 ) -> sqlx::Result<Uuid> {
@@ -491,9 +576,8 @@ pub async fn save(
     let answers = e.answers.as_ref().map(Json);
     // El formulario no muestra la nota de cada servicio: se conserva la que tenga.
     let mut item_notes: HashMap<Uuid, String> = HashMap::new();
-    let id = match id {
-        None => {
-            let id = Uuid::now_v7();
+    let id = match target {
+        Target::New(id) => {
             sqlx::query(
                 "INSERT INTO entries (id, account_id, vehicle_id, kind, occurred_at, odometer, title, amount, discount,
                     member_id, place_id, reason_id, payment_method_id, income_type_id, notes, missed_previous,
@@ -542,7 +626,7 @@ pub async fn save(
             .await?;
             id
         }
-        Some(id) => {
+        Target::Existing(id) => {
             sqlx::query(
                 "UPDATE entries SET vehicle_id = $2, occurred_at = $3, odometer = $4, title = $5, amount = $6,
                     discount = $7, member_id = $8, place_id = $9, reason_id = $10, payment_method_id = $11,

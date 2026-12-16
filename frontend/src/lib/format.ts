@@ -14,6 +14,9 @@ const moneyCompact = new Intl.NumberFormat(account.locale, {
 })
 const integer = new Intl.NumberFormat(account.locale, { maximumFractionDigits: 0 })
 
+const quantity = new Intl.NumberFormat(account.locale, { maximumFractionDigits: 3 })
+
+export const formatQuantity = (value: number) => quantity.format(value)
 export const formatMoney = (value: number) => money.format(value)
 export const formatMoneyCompact = (value: number) => moneyCompact.format(value)
 export const formatNumber = (value: number) => integer.format(value)

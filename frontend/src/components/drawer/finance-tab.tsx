@@ -1,4 +1,4 @@
-import { Plus, UserPlus } from 'lucide-react'
+import { Fuel, Plus, Receipt, UserPlus } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 import { DetailList, SectionTitle } from '@/components/drawer/detail-list'
 import { FeeCalendar } from '@/components/drawer/fee-calendar'
@@ -69,21 +69,34 @@ export function FinanceTab({ unit }: { unit: FleetUnit }) {
           }))}
         />
       </div>
-      {outlays.length > 0 && (
-        <div>
-          <SectionTitle>Documentos y otros gastos</SectionTitle>
-          <Entries
-            empty=""
-            more="Ver más gastos"
-            entries={outlays.map((outlay) => ({
-              id: outlay.id,
-              title: outlay.name,
-              detail: [formatDate(outlay.on), outlay.note],
-              amount: outlay.amount,
-            }))}
-          />
+      <div>
+        <SectionTitle>Documentos y otros gastos</SectionTitle>
+        <div className="mt-2 grid grid-cols-2 gap-2">
+          <Button onClick={() => openModal({ kind: 'expense', vehicleId: vehicle.id })}>
+            <Receipt /> Gasto
+          </Button>
+          <Button onClick={() => openModal({ kind: 'refuel', vehicleId: vehicle.id })}>
+            <Fuel /> Repostaje
+          </Button>
         </div>
-      )}
+        <Entries
+          empty="Aún no hay gastos registrados"
+          more="Ver más gastos"
+          entries={outlays.map(({ id, kind, name, on, detail, note, amount }) => ({
+            id,
+            title: name,
+            detail: [formatDate(on), ...detail],
+            note: note ?? undefined,
+            amount,
+            onOpen:
+              kind === 'expense'
+                ? () => openModal({ kind, vehicleId: vehicle.id, expenseId: id })
+                : kind === 'refuel'
+                  ? () => openModal({ kind, vehicleId: vehicle.id, refuelId: id })
+                  : undefined,
+          }))}
+        />
+      </div>
     </div>
   )
 }
@@ -314,6 +327,8 @@ interface Entry {
   detail: (string | number | false | null | undefined)[]
   note?: string
   amount: number
+  /** Para verlo completo y corregirlo. */
+  onOpen?: () => void
 }
 
 function Entries({ entries, empty, more }: { entries: Entry[]; empty: string; more: string }) {
@@ -325,7 +340,17 @@ function Entries({ entries, empty, more }: { entries: Entry[]; empty: string; mo
         {entries.slice(0, limit).map((entry) => (
           <li key={entry.id} className="flex items-center justify-between gap-3 py-2.5">
             <div className="min-w-0">
-              <p className="text-sm tabular-nums text-ink">{entry.title}</p>
+              {entry.onOpen ? (
+                <button
+                  type="button"
+                  onClick={entry.onOpen}
+                  className="rounded text-left text-sm tabular-nums text-ink underline-offset-4 hover:underline"
+                >
+                  {entry.title}
+                </button>
+              ) : (
+                <p className="text-sm tabular-nums text-ink">{entry.title}</p>
+              )}
               <p className="text-xs tabular-nums text-ink-secondary">
                 {entry.detail.filter(Boolean).join(' · ')}
               </p>

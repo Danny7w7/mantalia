@@ -23,7 +23,11 @@ export interface Vehicle {
   averageDailyKm: number
   /** Conductor actual. */
   driverId: string | null
+  /** Tipo de combustible de cada tanque: uno o dos. */
+  fuelKinds: FuelKind[]
 }
+
+export type FuelKind = 'liquid' | 'lpg' | 'cng' | 'electric'
 
 export interface Driver {
   id: string
@@ -143,6 +147,8 @@ export interface MaintenancePlan extends ServiceRef {
 
 export interface MaintenanceLog extends ServiceRef {
   id: string
+  /** Registro del servidor al que pertenece: de ahí cuelgan los archivos. */
+  entryId?: string | null
   vehicleId: string
   performedOn: ISODate
   odometer: number
@@ -178,10 +184,65 @@ export interface VehicleDocument {
 export interface Expense {
   id: string
   vehicleId: string
-  name: string
   spentOn: ISODate
-  amount: number
+  items: { name: string; amount: number }[]
+  /** Se registró en las páginas del servidor; aquí solo se resta. */
+  discount: number
+  odometer: number | null
+  place: string
   note: string | null
+}
+
+/** Un combustible de la lista de la cuenta. */
+export interface Fuel {
+  id: string
+  name: string
+  kind: FuelKind
+  /** En qué se mide: gal, L, m³, kWh. */
+  unit: string
+  active: boolean
+}
+
+export interface RefuelLine {
+  tank: 1 | 2
+  fuelId: string
+  unitPrice: number
+  total: number
+  quantity: number
+  unit: string
+  fullTank: boolean
+}
+
+export interface Refuel {
+  id: string
+  vehicleId: string
+  filledOn: ISODate
+  odometer: number
+  /** Uno por tanque. */
+  lines: RefuelLine[]
+  /** Como en `Expense`. */
+  discount: number
+  station: string
+  /** Faltó registrar el anterior: el consumo se vuelve a contar desde aquí. */
+  missedPrevious: boolean
+  note: string | null
+  /** Con su unidad, calculado en el servidor: «42 km/gal». */
+  consumption: string | null
+}
+
+/** Una lectura de odómetro sin otro registro. */
+export interface Reading {
+  id: string
+  vehicleId: string
+  readOn: ISODate
+  odometer: number
+}
+
+export interface Attachment {
+  id: string
+  entryId: string
+  name: string
+  sizeBytes: number
 }
 
 // ---------------------------------------------------------------------------
@@ -199,6 +260,12 @@ export interface FleetData {
   maintenanceLogs: MaintenanceLog[]
   documents: VehicleDocument[]
   expenses: Expense[]
+  /** Nombres de los tipos de gasto de la cuenta. */
+  expenseTypes: string[]
+  fuels: Fuel[]
+  refuels: Refuel[]
+  readings: Reading[]
+  attachments: Attachment[]
   /** De dónde salieron los datos, si no son los de la cuenta. */
   source?: string
 }

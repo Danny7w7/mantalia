@@ -71,7 +71,9 @@ describe('exportación de Drivvo', () => {
   it('separa los documentos, con vencimiento estimado, de los demás gastos', () => {
     expect(data.documents).toHaveLength(1)
     expect(data.documents[0]).toMatchObject({ expiresOn: '2027-10-08', estimated: true })
-    expect(data.expenses).toMatchObject([{ name: 'GPS', note: 'Con "chip", instalado' }])
+    expect(data.expenses).toMatchObject([
+      { items: [{ name: 'GPS' }], note: 'Con "chip", instalado' },
+    ])
   })
 
   it('deduce el intervalo del recordatorio desde el último servicio igual', () => {

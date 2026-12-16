@@ -16,15 +16,8 @@ export class ApiError extends Error {
   }
 }
 
-async function request(path: string, body?: unknown): Promise<Response> {
-  const response = await fetch(`/api/${path}`, {
-    cache: 'no-store',
-    ...(body !== undefined && {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-    }),
-  }).catch(() => {
+async function request(path: string, init?: RequestInit): Promise<Response> {
+  const response = await fetch(`/api/${path}`, { cache: 'no-store', ...init }).catch(() => {
     throw new ApiError('No hay conexión con el servidor.')
   })
   if (response.ok) return response
@@ -55,5 +48,20 @@ export async function loadFleet(): Promise<FleetData> {
 
 /** El servidor guarda todas las acciones o ninguna. */
 export async function saveActions(actions: FleetAction[]): Promise<void> {
-  if (!OFFLINE) await request('fleet/actions', actions)
+  if (OFFLINE) return
+  await request('fleet/actions', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(actions),
+  })
+}
+
+export async function uploadFiles(entryId: string, files: File[]): Promise<void> {
+  const body = new FormData()
+  for (const file of files) body.append('files', file)
+  await request(`entries/${entryId}/attachments`, { method: 'POST', body })
+}
+
+export async function deleteFile(id: string): Promise<void> {
+  await request(`attachments/${id}`, { method: 'DELETE' })
 }

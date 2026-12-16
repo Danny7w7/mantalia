@@ -4,8 +4,11 @@ import {
   CalendarCog,
   Car,
   FileText,
+  Fuel,
+  Gauge,
   Menu,
   Plus,
+  Receipt,
   Search,
   UserPlus,
   Wrench,
@@ -41,6 +44,15 @@ function QuickAction({ disabled }: { disabled: boolean }) {
       <DropdownMenuContent>
         <DropdownMenuItem onSelect={() => openModal({ kind: 'payment' })}>
           <Banknote /> Registrar pago
+        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => openModal({ kind: 'expense' })}>
+          <Receipt /> Registrar gasto
+        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => openModal({ kind: 'refuel' })}>
+          <Fuel /> Registrar repostaje
+        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => openModal({ kind: 'reading' })}>
+          <Gauge /> Actualizar odómetro
         </DropdownMenuItem>
         <DropdownMenuItem onSelect={() => openModal({ kind: 'maintenance' })}>
           <Wrench /> Registrar mantenimiento
