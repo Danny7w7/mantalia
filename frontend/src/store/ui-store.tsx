@@ -6,6 +6,8 @@ export type DrawerTab = 'finance' | 'maintenance' | 'documents'
 export type ModalState =
   /** Sin `contractId`, el pago va al contrato abierto. */
   | { kind: 'payment'; vehicleId?: string; contractId?: string }
+  /** Otro ingreso que no es una cuota. Con `incomeId` se corrige cualquiera. */
+  | { kind: 'income'; vehicleId?: string; incomeId?: string }
   /** Un pago ya registrado, con sus archivos. */
   | { kind: 'payment-detail'; paymentId: string }
   /** `service` es la clave que da `serviceKey`. */

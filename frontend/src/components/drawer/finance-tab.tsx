@@ -8,7 +8,7 @@ import { Meter } from '@/components/fleet/meter'
 import { StatusPill } from '@/components/fleet/status-pill'
 import { FinancePill } from '@/components/fleet/unit-cells'
 import { Button } from '@/components/ui/button'
-import { CONTRACT_LABEL, PAYMENT_METHOD_LABEL } from '@/lib/catalog'
+import { CONTRACT_LABEL, paymentMethodLabel, paymentNote } from '@/lib/catalog'
 import { formatDate } from '@/lib/dates'
 import { openAccount, type ContractAccount, type FleetUnit } from '@/lib/fleet'
 import { formatDistance, formatMoney, formatNumber, formatPercent } from '@/lib/format'
@@ -60,11 +60,11 @@ export function FinanceTab({ unit }: { unit: FleetUnit }) {
               payment.isDeposit && 'Depósito',
               // Con un solo conductor en toda la historia, el nombre sobra.
               closed.length > 0 && payment.driverId && drivers.get(payment.driverId),
-              payment.method && PAYMENT_METHOD_LABEL[payment.method],
+              paymentMethodLabel(payment),
               payment.reference,
               payment.odometer && formatDistance(payment.odometer, unit.vehicle.distanceUnit),
             ],
-            note: payment.note,
+            note: paymentNote(payment) || undefined,
             amount: payment.amount,
             onOpen: () => openModal({ kind: 'payment-detail', paymentId: payment.id }),
           }))}

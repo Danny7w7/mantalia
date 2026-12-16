@@ -84,7 +84,7 @@ impl EntryKind {
     }
     /// Se crea y se corrige en el panel; las páginas solo lo muestran.
     pub fn in_panel(self) -> bool {
-        matches!(self, Self::Refuel | Self::Expense | Self::Reading)
+        !matches!(self, Self::Route | Self::Checklist)
     }
     pub fn module(self) -> Module {
         match self {
@@ -520,7 +520,7 @@ impl EntryInput {
         }
     }
 
-    /// Lo que ya tiene un gasto o repostaje, para cambiar solo una parte.
+    /// Lo que ya tiene un registro del panel, para cambiar solo una parte.
     pub fn from_cost(e: &Entry) -> Self {
         let r = &e.row;
         let period = r.installment_period.as_deref().and_then(installments::Period::parse);
@@ -533,6 +533,7 @@ impl EntryInput {
             place_id: r.place_id,
             reason_id: r.reason_id,
             payment_method_id: r.payment_method_id,
+            income_type_id: r.income_type_id,
             notes: r.notes.clone(),
             missed_previous: r.missed_previous,
             installments: r.installments_count.zip(r.installment_first).zip(period).map(|((n, first), p)| (n, first, p)),

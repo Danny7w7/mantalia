@@ -1,4 +1,4 @@
-//! Registros: crear, ver, editar y borrar los siete tipos, con adjuntos.
+//! Páginas de los registros: ver y borrar cualquiera, crear y editar rutas y checklists.
 
 use std::collections::HashMap;
 
@@ -25,7 +25,7 @@ use crate::models::attachment::{self, AttachmentRow};
 use crate::models::catalog::{self, CatalogItem, CatalogKind};
 use crate::models::entry::{self, Entry, EntryInput, EntryKind, StopInput, Target};
 use crate::models::vehicle::{self, VehicleBrief};
-use crate::models::{form, member, reminder};
+use crate::models::{form, member};
 use crate::views::{self, InsightView, Opt};
 use crate::{stats, AppState};
 
@@ -109,12 +109,8 @@ struct FormPage {
     last_odo_value: String,
     places: Vec<Opt>,
     reasons: Vec<Opt>,
-    payments: Vec<Opt>,
     drivers: Vec<Opt>,
-    types: Vec<Opt>,
-    income_types: Vec<Opt>,
     forms: Vec<Opt>,
-    items: Vec<RowPair>,
     stops: Vec<RowPair>,
     questions: Vec<QuestionView>,
     cargo_types: Vec<Opt>,
@@ -184,14 +180,6 @@ impl Lookups {
         self.items
             .iter()
             .filter(|i| i.kind == kind.as_str() && (i.active || i.id.to_string() == selected))
-            .map(|i| Opt::new(i.id.to_string(), i.name.clone()))
-            .collect()
-    }
-
-    fn opts_multi(&self, kind: CatalogKind, selected: &[&str]) -> Vec<Opt> {
-        self.items
-            .iter()
-            .filter(|i| i.kind == kind.as_str() && (i.active || selected.contains(&i.id.to_string().as_str())))
             .map(|i| Opt::new(i.id.to_string(), i.name.clone()))
             .collect()
     }
@@ -277,16 +265,6 @@ async fn form_page(
         vehicles = Vec::new();
     }
 
-    let item_types: Vec<&str> = v.all("item_type");
-    let types = lk.opts_multi(CatalogKind::ServiceType, &item_types);
-    let mut items: Vec<RowPair> = item_types
-        .iter()
-        .zip(v.all("item_amount").iter().chain(std::iter::repeat(&"")))
-        .map(|(a, b)| RowPair { a: a.to_string(), b: b.to_string() })
-        .collect();
-    if items.is_empty() {
-        items.push(RowPair { a: String::new(), b: String::new() });
-    }
     let stops: Vec<RowPair> = v
         .all("stop_place")
         .iter()
@@ -318,12 +296,8 @@ async fn form_page(
         last_odo_value,
         places: lk.opts(CatalogKind::Place, v.get("place")),
         reasons: lk.opts(CatalogKind::Reason, v.get("reason")),
-        payments: lk.opts(CatalogKind::PaymentMethod, v.get("payment")),
         drivers,
-        types,
-        income_types: lk.opts(CatalogKind::IncomeType, v.get("income_type")),
         forms,
-        items,
         stops,
         questions,
         cargo_types: CARGO_TYPES.iter().map(|(c, l)| Opt::new(*c, *l)).collect(),
@@ -373,12 +347,6 @@ pub async fn new_page(
     }
     let mut tx = ctx.tx(&state.db).await?;
     match kind {
-        EntryKind::Service => {
-            if q.has("type") {
-                v.push("item_type", q.get("type"));
-                v.push("item_amount", "");
-            }
-        }
         EntryKind::Route => {
             if let Some(o) = vehicle::last_odometer(&mut tx, vehicle.id).await? {
                 v.set("odometer", o.normalize().to_string());
@@ -411,15 +379,12 @@ fn values_from(fmt: &Fmt, e: &Entry) -> FormValues {
     if let Some(m) = r.member_id {
         v.set("member", m.to_string());
     }
-    for (key, id) in [("place", r.place_id), ("reason", r.reason_id), ("payment", r.payment_method_id), ("income_type", r.income_type_id), ("origin", r.origin_id), ("destination", r.destination_id), ("form", r.form_id)] {
+    for (key, id) in [("place", r.place_id), ("reason", r.reason_id), ("origin", r.origin_id), ("destination", r.destination_id), ("form", r.form_id)] {
         if let Some(id) = id {
             v.set(key, id.to_string());
         }
     }
     v.set("notes", r.notes.clone().unwrap_or_default());
-    if !r.discount.is_zero() {
-        v.set("discount", s(r.discount));
-    }
     // En una ruta, el valor calculado con la tarifa se deja vacío para que se
     // recalcule si cambian los odómetros.
     let distance = r.end_odometer.zip(r.odometer).map(|(b, a)| b - a).unwrap_or_default();
@@ -439,10 +404,6 @@ fn values_from(fmt: &Fmt, e: &Entry) -> FormValues {
         r.installment_first.map(|d| d.format("%Y-%m-%d").to_string()).unwrap_or_else(|| fmt.input_date(&r.occurred_at)),
     );
     v.set("inst_period", r.installment_period.clone().unwrap_or_else(|| "monthly".into()));
-    for i in &e.items {
-        v.push("item_type", i.type_id.to_string());
-        v.push("item_amount", s(i.amount));
-    }
     // Rutas
     if let Some(t) = r.ended_at {
         v.set("end_date", fmt.input_date(&t));
@@ -555,14 +516,9 @@ fn parse(ctx: &Ctx, kind: EntryKind, v: &FormValues, lk: &Lookups, vehicle: &Veh
         Some(own) => Some(own),
         None => r.uuid("member").filter(|id| lk.drivers.iter().any(|d| d.id == *id)),
     };
-    let place_raw = r.uuid("place");
-    let place_id = lk.check(place_raw, CatalogKind::Place);
     let reason_raw = r.uuid("reason");
     let reason_id = lk.check(reason_raw, CatalogKind::Reason);
-    let payment_raw = r.uuid("payment");
-    let payment_method_id = lk.check(payment_raw, CatalogKind::PaymentMethod);
     let notes = v.text("notes");
-    let discount = r.non_negative("discount").unwrap_or(Decimal::ZERO);
 
     let mut input = EntryInput {
         odometer,
@@ -572,52 +528,6 @@ fn parse(ctx: &Ctx, kind: EntryKind, v: &FormValues, lk: &Lookups, vehicle: &Veh
     };
 
     match kind {
-        // Van en el panel: ver `EntryKind::in_panel`.
-        EntryKind::Refuel | EntryKind::Expense | EntryKind::Reading => {}
-        EntryKind::Service => {
-            let types = v.all("item_type");
-            let amounts = v.all("item_amount");
-            for (i, t) in types.iter().enumerate() {
-                let amount_raw = amounts.get(i).copied().unwrap_or("");
-                if t.trim().is_empty() && amount_raw.trim().is_empty() {
-                    continue;
-                }
-                let type_id = lk.check(Uuid::parse_str(t.trim()).ok(), CatalogKind::ServiceType);
-                let amount = forms::parse_decimal_field(amount_raw).flatten();
-                match (type_id, amount) {
-                    (Some(id), Some(a)) if !a.is_sign_negative() => input.items.push((id, a)),
-                    (None, _) => r.errors.add("items", "Elige el tipo en cada fila."),
-                    _ => r.errors.add("items", "Escribe un valor válido en cada fila."),
-                }
-            }
-            if input.items.is_empty() && !r.errors.has("items") {
-                r.errors.add("items", "Agrega al menos un tipo con su valor.");
-            }
-            let gross: Decimal = input.items.iter().map(|(_, a)| *a).sum();
-            if discount > gross {
-                r.errors.add("discount", "El descuento no puede ser mayor que el total.");
-            }
-            input.discount = discount;
-            input.amount = gross - discount.min(gross);
-            input.place_id = place_id;
-            input.payment_method_id = payment_method_id;
-            input.installments = parse_installments(&mut r, occurred_at, fmt);
-        }
-        EntryKind::Income => {
-            let amount = r.non_negative("amount");
-            match amount {
-                Some(a) if a > Decimal::ZERO => input.amount = a,
-                _ => {
-                    if !r.errors.has("amount") {
-                        r.errors.add("amount", "Escribe el valor del ingreso.");
-                    }
-                }
-            }
-            let it = r.uuid("income_type");
-            input.income_type_id = lk.check(it, CatalogKind::IncomeType);
-            input.payment_method_id = payment_method_id;
-            input.installments = parse_installments(&mut r, occurred_at, fmt);
-        }
         EntryKind::Route => {
             let o = r.uuid("origin");
             input.origin_id = lk.check(o, CatalogKind::Place);
@@ -685,6 +595,8 @@ fn parse(ctx: &Ctx, kind: EntryKind, v: &FormValues, lk: &Lookups, vehicle: &Veh
                 }
             }
         }
+        // Los demás van en el panel: ver `EntryKind::in_panel`.
+        _ => {}
     }
     Parsed { input, errors: r.finish() }
 }
@@ -914,29 +826,13 @@ async fn save_entry(
             return Err(e);
         }
     };
-    let mut fulfilled = 0;
-    if existing.is_none() && kind == EntryKind::Service {
-        let types: Vec<Uuid> = input.items.iter().map(|(t, _)| *t).collect();
-        fulfilled = reminder::fulfil(
-            &mut tx,
-            vehicle.id,
-            kind.as_str(),
-            &types,
-            input.odometer,
-            ctx.fmt.local_date(&input.occurred_at),
-        )
-        .await?;
-    }
     if let Err(e) = tx.commit().await {
         for p in written {
             let _ = tokio::fs::remove_file(p).await;
         }
         return Err(e.into());
     }
-    let mut msg = if existing.is_some() { format!("{} {}.", kind.label(), kind.agree("actualizado")) } else { format!("{} {}.", kind.label(), kind.agree("registrado")) };
-    if fulfilled > 0 {
-        msg.push_str(" Se actualizó el recordatorio de este tipo.");
-    }
+    let msg = if existing.is_some() { format!("{} {}.", kind.label(), kind.agree("actualizado")) } else { format!("{} {}.", kind.label(), kind.agree("registrado")) };
     let to = if v.has("next") && v.get("next").starts_with('/') && !v.get("next").starts_with("//") {
         v.get("next").to_string()
     } else {

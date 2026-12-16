@@ -145,6 +145,14 @@ export interface PaymentRecord {
   odometer?: number
   /** Garantía: no cubre cuotas hasta que se cierra el contrato. */
   isDeposit?: boolean
+  /** Nombres de las listas de la cuenta. El medio puede ser otro que los de `method`. */
+  incomeType?: string
+  paymentMethod?: string
+  /** `HH:MM`. */
+  time?: string | null
+  installments?: Installments | null
+  /** Es el flete de una ruta: se corrige en ella. */
+  freight?: boolean
 }
 
 // ---------------------------------------------------------------------------
@@ -196,9 +204,17 @@ export interface MaintenanceLog extends ServiceRef {
   vehicleId: string
   performedOn: ISODate
   odometer: number
+  /** Lo que se pagó, con el descuento de la visita ya repartido. */
   cost: number
+  /** Lo que valía antes del descuento; si falta, es igual a `cost`. */
+  price?: number
   workshop: string
   notes: string | null
+}
+
+/** Lo que se sabe de una visita al taller además de sus servicios. */
+export interface VisitDetails extends CostDetails {
+  installments: Installments | null
 }
 
 // ---------------------------------------------------------------------------
@@ -224,7 +240,7 @@ export interface VehicleDocument {
 // Otros gastos
 // ---------------------------------------------------------------------------
 
-/** Lo que comparten los gastos y los repostajes; todo es opcional. */
+/** Lo que comparten los gastos, los repostajes y los servicios; todo es opcional. */
 export interface CostDetails {
   /** `HH:MM`. Sin ella, el servidor toma la hora actual o el mediodía de otro día. */
   time: string | null
@@ -238,7 +254,7 @@ export interface CostDetails {
 
 export type InstallmentPeriod = 'monthly' | 'biweekly' | 'weekly'
 
-/** Un gasto que se paga por partes: cada cuota cuenta el día en que vence. */
+/** Un gasto o ingreso por partes: cada cuota cuenta el día en que vence. */
 export interface Installments {
   count: number
   firstOn: ISODate
@@ -328,10 +344,13 @@ export interface FleetData {
   services: ServiceRef[]
   maintenancePlans: MaintenancePlan[]
   maintenanceLogs: MaintenanceLog[]
+  /** Los detalles de cada registro de servicio. */
+  visits: (VisitDetails & { entryId: string })[]
   documents: VehicleDocument[]
   expenses: Expense[]
   /** Nombres de los tipos de gasto de la cuenta. */
   expenseTypes: string[]
+  incomeTypes: string[]
   reasons: string[]
   paymentMethods: string[]
   /** Personas de la cuenta; vacío si el usuario solo registra lo suyo. */

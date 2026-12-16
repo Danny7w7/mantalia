@@ -8,6 +8,7 @@ import type {
   OperationalStatus,
   Ownership,
   PaymentMethod,
+  PaymentRecord,
   Period,
   PeriodUnit,
   ServiceRef,
@@ -93,6 +94,18 @@ export const FREQUENCY_SUFFIX: Record<ChargeFrequency, string> = {
   biweekly: 'por quincena',
   monthly: 'por mes',
 }
+
+/** El medio de un pago, con el nombre que tiene en la cuenta. */
+export const paymentMethodLabel = ({ method, paymentMethod }: PaymentRecord): string =>
+  paymentMethod || (method ? PAYMENT_METHOD_LABEL[method] : '')
+
+/** Qué ingreso es; vacío si es el alquiler de siempre. */
+export const incomeTypeLabel = ({ incomeType }: PaymentRecord): string =>
+  incomeType && normalize(incomeType) !== 'alquiler' ? incomeType : ''
+
+/** El tipo y la nota, para las listas. */
+export const paymentNote = (payment: PaymentRecord): string =>
+  [incomeTypeLabel(payment), payment.note].filter(Boolean).join(' · ')
 
 export const PAYMENT_METHOD_LABEL: Record<PaymentMethod, string> = {
   cash: 'Efectivo',

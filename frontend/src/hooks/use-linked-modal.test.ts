@@ -20,6 +20,20 @@ describe('enlaces que abren un formulario', () => {
     expect(open(`edit=plan&id=${plan?.id}`)).toMatchObject({ kind: 'plan', planId: plan?.id })
   })
 
+  it('abre un mantenimiento y un ingreso', () => {
+    expect(open('new=service&vehicle=veh-1')).toEqual({ kind: 'maintenance', vehicleId: 'veh-1' })
+    const [log] = data.maintenanceLogs
+    const [payment] = data.payments
+    if (!log || !payment) throw new Error('la semilla no tiene registros')
+    const saved = { ...data, maintenanceLogs: [{ ...log, entryId: 'visita' }] }
+    expect(linkedModal(new URLSearchParams('edit=service&id=visita'), saved)).toEqual({
+      kind: 'visit-edit',
+      vehicleId: log.vehicleId,
+      visitId: log.id,
+    })
+    expect(open(`edit=income&id=${payment.id}`)).toMatchObject({ incomeId: payment.id })
+  })
+
   it('no abre un registro que no existe ni un tipo desconocido', () => {
     expect(open('edit=expense&id=otro')).toBeNull()
     expect(open('new=otro')).toBeNull()

@@ -11,7 +11,7 @@ import { Panel } from '@/components/fleet/panel'
 import { SegmentedControl } from '@/components/fleet/segmented-control'
 import { AccountPill, PlateButton } from '@/components/fleet/unit-cells'
 import { Button } from '@/components/ui/button'
-import { PAYMENT_METHOD_LABEL } from '@/lib/catalog'
+import { paymentMethodLabel, paymentNote } from '@/lib/catalog'
 import {
   addDays,
   addMonths,
@@ -161,8 +161,8 @@ function Debtors({ units }: { units: FleetUnit[] }) {
   )
 }
 
-const methodLabel = ({ method, isDeposit }: PaymentRecord) =>
-  [isDeposit && 'Depósito', method && PAYMENT_METHOD_LABEL[method]].filter(Boolean).join(' · ')
+const methodLabel = (payment: PaymentRecord) =>
+  [payment.isDeposit && 'Depósito', paymentMethodLabel(payment)].filter(Boolean).join(' · ')
 
 interface PaymentRow {
   payment: PaymentRecord
@@ -208,8 +208,8 @@ function PaymentHistory({ units }: { units: FleetUnit[] }) {
               cell: ({ payment }) => (
                 <div className="max-w-64 text-xs text-ink-secondary">
                   {payment.reference && <p className="font-mono">{payment.reference}</p>}
-                  {payment.note && <p className="text-ink">{payment.note}</p>}
-                  {!payment.reference && !payment.note && '—'}
+                  {paymentNote(payment) && <p className="text-ink">{paymentNote(payment)}</p>}
+                  {!payment.reference && !paymentNote(payment) && '—'}
                 </div>
               ),
             },
@@ -226,7 +226,9 @@ function PaymentHistory({ units }: { units: FleetUnit[] }) {
                 <p className="mt-1 truncate text-xs text-ink-secondary">
                   {[formatDate(payment.paidOn), methodLabel(payment)].filter(Boolean).join(' · ')}
                 </p>
-                {payment.note && <p className="mt-0.5 text-xs text-ink">{payment.note}</p>}
+                {paymentNote(payment) && (
+                  <p className="mt-0.5 text-xs text-ink">{paymentNote(payment)}</p>
+                )}
               </div>
               <CurrencyText value={payment.amount} mono className="text-sm font-medium" />
             </div>

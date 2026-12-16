@@ -18,6 +18,10 @@ interface CostDetailsFieldsProps {
   onChange: (value: CostDetails) => void
   timeError?: string | false
   discountError?: string | false
+  /** En un ingreso no hay motivo ni descuento. */
+  income?: boolean
+  /** El pago de un contrato es de su conductor: no se elige. */
+  fixedDriver?: boolean
 }
 
 /** Lo que casi nunca hace falta: queda plegado si no hay nada escrito. */
@@ -26,6 +30,8 @@ export function CostDetailsFields({
   onChange,
   timeError,
   discountError,
+  income,
+  fixedDriver,
 }: CostDetailsFieldsProps) {
   const { data } = useFleet()
   const { driverId, reason, paymentMethod, discount } = value
@@ -88,18 +94,22 @@ export function CostDetailsFields({
               />
             )}
           </Field>
-          <Field label="Descuento" error={discountError}>
-            {(control) => (
-              <MoneyInput
-                {...control}
-                value={discount || null}
-                onChange={(next) => onChange({ ...value, discount: next ?? 0 })}
-              />
-            )}
-          </Field>
-          {named('reason', 'Motivo', data.reasons)}
+          {!income && (
+            <>
+              <Field label="Descuento" error={discountError}>
+                {(control) => (
+                  <MoneyInput
+                    {...control}
+                    value={discount || null}
+                    onChange={(next) => onChange({ ...value, discount: next ?? 0 })}
+                  />
+                )}
+              </Field>
+              {named('reason', 'Motivo', data.reasons)}
+            </>
+          )}
           {named('paymentMethod', 'Método de pago', data.paymentMethods)}
-          {data.people.length > 0 && (
+          {data.people.length > 0 && !fixedDriver && (
             <Field label="Conductor" className="col-span-2">
               {({ id }) => (
                 <Select

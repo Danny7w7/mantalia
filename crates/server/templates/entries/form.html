@@ -40,57 +40,6 @@
     </label>
   </div>
 
-  {% if kind == "service" %}
-  <fieldset class="group">
-    <legend>Servicios realizados</legend>
-    {{ errors.html("items")|safe }}
-    <div class="rows" id="item-rows" data-sum-group>
-      {% for it in items %}
-      <div class="row-line">
-        <select name="item_type" data-quick-add="service-types" aria-label="Tipo">
-          <option value="">Elige el tipo…</option>
-          {% for o in types %}<option value="{{ o.value }}" {% if it.a == o.value %}selected{% endif %}>{{ o.label }}</option>{% endfor %}
-          {% if ctx.can_str("service_types", "create") %}<option value="__new__">+ Agregar nuevo…</option>{% endif %}
-        </select>
-        <input type="number" name="item_amount" value="{{ it.b }}" step="any" min="0" placeholder="Valor ({{ currency }})" aria-label="Valor" data-sum>
-        <button type="button" class="icon-button" data-remove-row aria-label="Quitar fila">×</button>
-      </div>
-      {% endfor %}
-    </div>
-    <template id="item-row-template">
-      <div class="row-line">
-        <select name="item_type" data-quick-add="service-types" aria-label="Tipo">
-          <option value="">Elige el tipo…</option>
-          {% for o in types %}<option value="{{ o.value }}">{{ o.label }}</option>{% endfor %}
-          {% if ctx.can_str("service_types", "create") %}<option value="__new__">+ Agregar nuevo…</option>{% endif %}
-        </select>
-        <input type="number" name="item_amount" step="any" min="0" placeholder="Valor ({{ currency }})" aria-label="Valor" data-sum>
-        <button type="button" class="icon-button" data-remove-row aria-label="Quitar fila">×</button>
-      </div>
-    </template>
-    <div class="row-actions">
-      <button type="button" class="btn small" data-add-row="item-rows" data-template="item-row-template">+ Agregar otro</button>
-      <span class="sum">Total: <strong data-sum-out="item-rows">—</strong></span>
-    </div>
-  </fieldset>
-  {% endif %}
-
-  {% if kind == "income" %}
-  <div class="form-grid">
-    <label class="field">Valor ({{ currency }}) *
-      <input type="number" name="amount" value="{{ v.get("amount") }}" step="any" min="0" inputmode="decimal" required class="{{ errors.cls("amount") }}">
-      {{ errors.html("amount")|safe }}
-    </label>
-    <label class="field">Tipo de ingreso
-      <select name="income_type" data-quick-add="income-types">
-        <option value="">Sin tipo</option>
-        {% for o in income_types %}<option value="{{ o.value }}" {% if v.is("income_type", o.value.as_str()) %}selected{% endif %}>{{ o.label }}</option>{% endfor %}
-        {% if ctx.can_str("income_types", "create") %}<option value="__new__">+ Agregar nuevo…</option>{% endif %}
-      </select>
-    </label>
-  </div>
-  {% endif %}
-
   {% if kind == "route" %}
   <fieldset class="group">
     <legend>Trayecto</legend>
@@ -230,24 +179,9 @@
   </fieldset>
   {% endif %}
 
-  {% if kind == "service" || kind == "income" %}
-  <fieldset class="group">
-    {% include "entries/_installments.html" %}
-  </fieldset>
-  {% endif %}
-
   <fieldset class="group">
     <legend>Más detalles</legend>
     <div class="form-grid">
-      {% if kind == "service" %}
-      <label class="field span-2">Lugar
-        <select name="place" data-quick-add="places">
-          <option value="">Sin indicar</option>
-          {% for o in places %}<option value="{{ o.value }}" {% if v.is("place", o.value.as_str()) %}selected{% endif %}>{{ o.label }}</option>{% endfor %}
-          {% if ctx.can_str("places", "create") %}<option value="__new__">+ Agregar nuevo…</option>{% endif %}
-        </select>
-      </label>
-      {% endif %}
       {% if can_pick_driver %}
       <label class="field">Conductor
         <select name="member">
@@ -263,21 +197,6 @@
           {% for o in reasons %}<option value="{{ o.value }}" {% if v.is("reason", o.value.as_str()) %}selected{% endif %}>{{ o.label }}</option>{% endfor %}
           {% if ctx.can_str("reasons", "create") %}<option value="__new__">+ Agregar nuevo…</option>{% endif %}
         </select>
-      </label>
-      {% endif %}
-      {% if kind == "service" || kind == "income" %}
-      <label class="field">Método de pago
-        <select name="payment" data-quick-add="payment-methods">
-          <option value="">Sin indicar</option>
-          {% for o in payments %}<option value="{{ o.value }}" {% if v.is("payment", o.value.as_str()) %}selected{% endif %}>{{ o.label }}</option>{% endfor %}
-          {% if ctx.can_str("payment_methods", "create") %}<option value="__new__">+ Agregar nuevo…</option>{% endif %}
-        </select>
-      </label>
-      {% endif %}
-      {% if kind == "service" %}
-      <label class="field">Descuento ({{ currency }})
-        <input type="number" name="discount" value="{{ v.get("discount") }}" step="any" min="0" class="{{ errors.cls("discount") }}">
-        {{ errors.html("discount")|safe }}
       </label>
       {% endif %}
       <label class="field span-2">Notas

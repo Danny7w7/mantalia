@@ -12,6 +12,7 @@ import type {
   ServiceRef,
   Vehicle,
   VehicleDocument,
+  VisitDetails,
 } from '@/types/fleet'
 
 export type FleetAction =
@@ -19,21 +20,25 @@ export type FleetAction =
   | { type: 'payment/added'; payment: PaymentRecord }
   /** Con `previousOdometer`, deshace también la lectura que trajo el pago. */
   | { type: 'payment/removed'; paymentId: string; previousOdometer?: number }
-  | { type: 'maintenance/added'; log: MaintenanceLog }
+  /** Crea un ingreso que no es una cuota o corrige cualquiera. */
+  | { type: 'income/saved'; income: PaymentRecord }
+  | { type: 'maintenance/added'; log: MaintenanceLog; details?: VisitDetails }
   | { type: 'service/added'; service: ServiceRef }
   /** Programa un servicio o reemplaza su intervalo. */
   | { type: 'plan/saved'; plan: MaintenancePlan }
   | { type: 'plan/removed'; planId: string }
   /**
    * Cambia los registros de una visita por los corregidos. Con `previousOdometer`,
-   * deshace también la lectura del vehículo.
+   * deshace también la lectura del vehículo. Sin `details`, conserva los que tenía.
    */
   | {
       type: 'visit/updated'
       replaced: MaintenanceLog[]
       logs: MaintenanceLog[]
+      details?: VisitDetails
       previousOdometer?: number
     }
+  | { type: 'visit/removed'; entryIds: string[] }
   | { type: 'document/added'; document: VehicleDocument }
   | { type: 'vehicle/added'; vehicle: Vehicle; plans: MaintenancePlan[] }
   | { type: 'vehicle/updated'; vehicle: Vehicle }
@@ -61,8 +66,12 @@ export type FleetAction =
  * registros o qué recordatorio se cumplió. Después de guardarlos se vuelven a pedir los datos.
  */
 const DERIVED: FleetAction['type'][] = [
+  'payment/added',
+  'contract/started',
+  'income/saved',
   'maintenance/added',
   'visit/updated',
+  'visit/removed',
   'document/added',
   'vehicle/added',
   'vehicle/updated',
@@ -86,9 +95,11 @@ export const emptyFleet: FleetData = {
   services: [],
   maintenancePlans: [],
   maintenanceLogs: [],
+  visits: [],
   documents: [],
   expenses: [],
   expenseTypes: [],
+  incomeTypes: [],
   reasons: [],
   paymentMethods: [],
   people: [],
@@ -129,6 +140,15 @@ export function fleetReducer(data: FleetData, action: FleetAction): FleetData {
       }
     }
 
+    case 'income/saved': {
+      const { income } = action
+      return {
+        ...data,
+        payments: saved(data.payments, income),
+        vehicles: raiseOdometer(data.vehicles, income.vehicleId, income.odometer ?? 0),
+      }
+    }
+
     case 'maintenance/added': {
       const { log } = action
       return {
@@ -163,6 +183,14 @@ export function fleetReducer(data: FleetData, action: FleetAction): FleetData {
         })),
       }
     }
+
+    case 'visit/removed':
+      return {
+        ...data,
+        maintenanceLogs: data.maintenanceLogs.filter(
+          (log) => !log.entryId || !action.entryIds.includes(log.entryId),
+        ),
+      }
 
     case 'service/added':
       return { ...data, services: [...data.services, action.service] }

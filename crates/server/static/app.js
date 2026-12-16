@@ -108,12 +108,6 @@
   });
 
   // ---------- Filas que se agregan y quitan ----------
-  function sumRows(box) {
-    const out = $(`[data-sum-out="${box.id}"]`);
-    if (!out) return;
-    const values = $$("[data-sum]", box).map(val).filter((n) => n !== null);
-    out.textContent = values.length ? money(values.reduce((a, b) => a + b, 0)) : "—";
-  }
   document.addEventListener("click", (e) => {
     const add = e.target.closest("[data-add-row]");
     if (add) {
@@ -125,10 +119,7 @@
     }
     const del = e.target.closest("[data-remove-row]");
     if (del) {
-      const row = del.closest(".row-line");
-      const box = row.parentElement;
-      row.remove();
-      sumRows(box);
+      del.closest(".row-line").remove();
       return;
     }
     const fill = e.target.closest("[data-fill]");
@@ -139,11 +130,6 @@
       input.focus();
     }
   });
-  document.addEventListener("input", (e) => {
-    const group = e.target.closest("[data-sum-group]");
-    if (group && e.target.matches("[data-sum]")) sumRows(group);
-  });
-  $$("[data-sum-group]").forEach(sumRows);
 
   // ---------- Agregar a un catálogo sin salir del formulario ----------
   let dialog;

@@ -517,6 +517,8 @@ export function buildSeed(today: ISODate): FleetData {
     maintenanceLogs: [],
     documents: [],
     expenses: [],
+    visits: [],
+    incomeTypes: ['Alquiler', 'Publicidad'],
     expenseTypes: ['Lavado', 'Multa', 'Parqueadero', 'Peaje'],
     reasons: ['Personal', 'Trabajo'],
     paymentMethods: ['Efectivo', 'Transferencia'],

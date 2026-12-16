@@ -7,7 +7,7 @@ import { DeleteButton } from '@/components/forms/delete-button'
 import { Field } from '@/components/forms/field'
 import { FilesField } from '@/components/forms/files-field'
 import { FormFooter } from '@/components/forms/form-footer'
-import { InstallmentsFields } from '@/components/forms/installments-fields'
+import { InstallmentsFields, installmentsError } from '@/components/forms/installments-fields'
 import { MoneyInput } from '@/components/forms/money-input'
 import { OdometerInput } from '@/components/forms/odometer-input'
 import { VehiclePicker } from '@/components/forms/vehicle-picker'
@@ -72,10 +72,7 @@ export function ExpenseForm({ vehicleId, expenseId, expenseType, onDone }: Expen
     spentOn:
       (!isValidISODate(spentOn) && 'Elige una fecha') ||
       (spentOn > today && spentOn !== expense?.spentOn && 'La fecha no puede ser futura'),
-    installments:
-      installments !== null &&
-      (((installments.count < 2 || installments.count > 99) && 'Escribe entre 2 y 99 cuotas') ||
-        (!isValidISODate(installments.firstOn) && 'Elige la fecha de la primera cuota')),
+    installments: installmentsError(installments),
     lines: lines.some((line) => lineError(line)) && 'Faltan datos de un concepto',
     time:
       spentOn === today &&

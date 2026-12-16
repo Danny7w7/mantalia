@@ -303,6 +303,19 @@ pub struct Payment {
     pub odometer: Option<f64>,
     #[serde(default)]
     pub is_deposit: bool,
+    /// Nombre en la lista de tipos de ingreso; vacío es ninguno.
+    #[serde(default)]
+    pub income_type: String,
+    /// Nombre en la lista de la cuenta: `method` solo distingue efectivo y transferencia.
+    #[serde(default)]
+    pub payment_method: String,
+    #[serde(default)]
+    pub time: Option<String>,
+    #[serde(default)]
+    pub installments: Option<Installments>,
+    /// Es el flete de una ruta: se corrige en ella.
+    #[serde(default)]
+    pub freight: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -362,9 +375,38 @@ pub struct MaintenanceLog {
     pub service: ServiceRef,
     pub performed_on: NaiveDate,
     pub odometer: f64,
+    /// Lo que se pagó, con el descuento de la visita ya repartido.
     pub cost: f64,
+    /// Lo que valía antes del descuento. Sin él, es igual a `cost`.
+    #[serde(default)]
+    pub price: Option<f64>,
     pub workshop: String,
     pub notes: Option<String>,
+}
+
+/// Lo que se sabe de una visita al taller además de sus servicios.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VisitDetails {
+    pub installments: Option<Installments>,
+    #[serde(flatten)]
+    pub cost: CostDetails,
+}
+
+/// Los detalles de un registro de servicio, con su id.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Visit {
+    pub entry_id: Uuid,
+    #[serde(flatten)]
+    pub details: VisitDetails,
+}
+
+impl Visit {
+    pub fn from_entry(e: &Entry, fmt: &Fmt) -> Self {
+        let details = VisitDetails { installments: Installments::from_entry(e), cost: CostDetails::from_entry(e, fmt) };
+        Self { entry_id: e.row.id, details }
+    }
 }
 
 impl MaintenanceLog {
@@ -392,8 +434,8 @@ pub struct Document {
     pub cost: f64,
 }
 
-/// Lo que comparten los gastos y los repostajes.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// Lo que comparten los gastos, los repostajes y los servicios.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CostDetails {
     /// `HH:MM`. Sin ella se toma la hora actual o, en otro día, el mediodía.
@@ -406,7 +448,7 @@ pub struct CostDetails {
 }
 
 impl CostDetails {
-    fn from_entry(e: &Entry, fmt: &Fmt) -> Self {
+    pub fn from_entry(e: &Entry, fmt: &Fmt) -> Self {
         Self {
             time: Some(fmt.input_time(&e.row.occurred_at)),
             driver_id: e.row.member_id,
@@ -417,7 +459,7 @@ impl CostDetails {
     }
 }
 
-/// Cuotas en las que se reparte un gasto.
+/// Cuotas en las que se reparte un gasto o un ingreso.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Installments {
@@ -425,6 +467,16 @@ pub struct Installments {
     pub first_on: NaiveDate,
     /// `monthly`, `biweekly` o `weekly`.
     pub period: String,
+}
+
+impl Installments {
+    fn from_entry(e: &Entry) -> Option<Self> {
+        let r = &e.row;
+        Self::from_parts(r.installments_count, r.installment_first, r.installment_period.clone())
+    }
+    fn from_parts(count: Option<i32>, first_on: Option<NaiveDate>, period: Option<String>) -> Option<Self> {
+        Some(Self { count: count?, first_on: first_on?, period: period? })
+    }
 }
 
 /// Un gasto que no es servicio, con uno o varios conceptos.
@@ -463,11 +515,7 @@ impl Expense {
             odometer: r.odometer.map(float),
             place: r.place_name.clone().unwrap_or_default(),
             note: r.notes.clone(),
-            installments: r
-                .installments_count
-                .zip(r.installment_first)
-                .zip(r.installment_period.clone())
-                .map(|((count, first_on), period)| Installments { count, first_on, period }),
+            installments: Installments::from_entry(e),
             for_document,
             details: CostDetails::from_entry(e, fmt),
         }
@@ -589,10 +637,13 @@ pub struct FleetData {
     pub services: Vec<ServiceRef>,
     pub maintenance_plans: Vec<MaintenancePlan>,
     pub maintenance_logs: Vec<MaintenanceLog>,
+    /// Los detalles de cada registro de servicio.
+    pub visits: Vec<Visit>,
     pub documents: Vec<Document>,
     pub expenses: Vec<Expense>,
     /// Nombres de los tipos de gasto de la cuenta.
     pub expense_types: Vec<String>,
+    pub income_types: Vec<String>,
     pub reasons: Vec<String>,
     pub payment_methods: Vec<String>,
     /// A quién se le puede anotar un gasto: cualquier miembro activo.
@@ -663,11 +714,15 @@ struct PaymentRow {
     method_key: Option<String>,
     method_name: Option<String>,
     reference: Option<String>,
-    type_key: Option<String>,
     type_name: Option<String>,
     notes: Option<String>,
     odometer: Option<f64>,
     is_deposit: bool,
+    freight: bool,
+    time: String,
+    installments_count: Option<i32>,
+    installment_first: Option<NaiveDate>,
+    installment_period: Option<String>,
 }
 
 /// Todo lo que entra: pagos, otros ingresos y fletes terminados.
@@ -675,7 +730,8 @@ pub async fn payments(c: &mut PgConnection, s: &Scope<'_>) -> sqlx::Result<Vec<P
     let rows = sqlx::query_as::<_, PaymentRow>(
         "SELECT e.id, e.vehicle_id, e.contract_id, e.member_id, e.amount::float8 AS amount,
                 (e.occurred_at AT TIME ZONE $3)::date AS paid_on, pm.system_key AS method_key, pm.name AS method_name,
-                e.reference, it.system_key AS type_key,
+                e.reference, e.kind = 'route' AS freight, to_char(e.occurred_at AT TIME ZONE $3, 'HH24:MI') AS time,
+                e.installments_count, e.installment_first, e.installment_period,
                 CASE WHEN e.kind = 'route' THEN 'Flete' ELSE it.name END AS type_name, e.notes,
                 COALESCE(e.end_odometer, e.odometer)::float8 AS odometer, e.is_deposit
          FROM entries e
@@ -693,9 +749,7 @@ pub async fn payments(c: &mut PgConnection, s: &Scope<'_>) -> sqlx::Result<Vec<P
     Ok(rows
         .into_iter()
         .map(|r| {
-            let rental = |name: &str| r.type_key.as_deref() == Some(RENTAL.0) || same_name(name, RENTAL.1);
-            let type_name = r.type_name.clone().filter(|n| !rental(n));
-            let note: Vec<String> = [type_name, r.notes].into_iter().flatten().collect();
+            let payment_method = r.method_name.unwrap_or_default();
             Payment {
                 id: r.id,
                 vehicle_id: r.vehicle_id,
@@ -703,11 +757,20 @@ pub async fn payments(c: &mut PgConnection, s: &Scope<'_>) -> sqlx::Result<Vec<P
                 driver_id: r.member_id,
                 amount: r.amount,
                 paid_on: r.paid_on,
-                method: r.method_name.and_then(|n| PaymentMethod::from_item(r.method_key.as_deref(), &n)),
+                method: PaymentMethod::from_item(r.method_key.as_deref(), &payment_method),
                 reference: r.reference,
-                note: (!note.is_empty()).then(|| note.join(" · ")),
+                note: r.notes,
                 odometer: r.odometer,
                 is_deposit: r.is_deposit,
+                income_type: r.type_name.unwrap_or_default(),
+                payment_method,
+                time: Some(r.time),
+                installments: Installments::from_parts(
+                    r.installments_count,
+                    r.installment_first,
+                    r.installment_period,
+                ),
+                freight: r.freight,
             }
         })
         .collect())
@@ -728,6 +791,7 @@ struct LogRow {
     performed_on: NaiveDate,
     odometer: f64,
     cost: Option<f64>,
+    price: f64,
     workshop: String,
     notes: Option<String>,
 }
@@ -739,7 +803,7 @@ pub async fn maintenance_logs(c: &mut PgConnection, s: &Scope<'_>) -> sqlx::Resu
                 (e.occurred_at AT TIME ZONE $3)::date AS performed_on,
                 COALESCE(e.odometer, (SELECT max(GREATEST(x.odometer, x.end_odometer)) FROM entries x
                     WHERE x.vehicle_id = e.vehicle_id AND x.occurred_at <= e.occurred_at), 0)::float8 AS odometer,
-                {ITEM_COST} AS cost, COALESCE(p.name, '') AS workshop,
+                {ITEM_COST} AS cost, i.amount::float8 AS price, COALESCE(p.name, '') AS workshop,
                 CASE WHEN i.position = 0 THEN e.notes ELSE i.notes END AS notes
          FROM entries e
          JOIN entry_items i ON i.entry_id = e.id
@@ -764,6 +828,7 @@ pub async fn maintenance_logs(c: &mut PgConnection, s: &Scope<'_>) -> sqlx::Resu
             performed_on: r.performed_on,
             odometer: r.odometer,
             cost: r.cost.unwrap_or(0.0),
+            price: Some(r.price),
             workshop: r.workshop,
             notes: r.notes,
         })

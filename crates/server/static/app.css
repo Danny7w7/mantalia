@@ -132,8 +132,6 @@ fieldset.plain { display: contents; }
 .row-line { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) 34px; gap: .5rem; align-items: center; }
 .row-actions { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; }
 .row-actions form { display: inline; }
-.row-actions .sum { margin-left: auto; color: var(--muted); }
-.row-actions .sum strong { color: var(--text); }
 
 /* ---------- Alertas ---------- */
 .alert { padding: .8rem 1rem; border-radius: var(--radius-sm); background: var(--accent-soft); border: 1px solid #d9dcfb; margin-bottom: 1rem; }

@@ -3,6 +3,7 @@ import { Field } from '@/components/forms/field'
 import { NumberInput } from '@/components/forms/number-input'
 import { Input } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
+import { isValidISODate } from '@/lib/dates'
 import type { InstallmentPeriod, Installments, ISODate } from '@/types/fleet'
 
 const PERIODS: { value: InstallmentPeriod; label: string }[] = [
@@ -14,19 +15,32 @@ const PERIODS: { value: InstallmentPeriod; label: string }[] = [
 interface InstallmentsFieldsProps {
   value: Installments | null
   onChange: (value: Installments | null) => void
-  /** Fecha del gasto: la primera cuota, si no se cambia. */
+  /** Fecha del registro: la primera cuota, si no se cambia. */
   startsOn: ISODate
   error?: string | false
+  label?: string
 }
 
-export function InstallmentsFields({ value, onChange, startsOn, error }: InstallmentsFieldsProps) {
+/** Qué falta en las cuotas, si se usan. */
+export const installmentsError = (value: Installments | null) =>
+  value !== null &&
+  (((value.count < 2 || value.count > 99) && 'Escribe entre 2 y 99 cuotas') ||
+    (!isValidISODate(value.firstOn) && 'Elige la fecha de la primera cuota'))
+
+export function InstallmentsFields({
+  value,
+  onChange,
+  startsOn,
+  error,
+  label = 'Se paga en cuotas',
+}: InstallmentsFieldsProps) {
   return (
     <div className="space-y-2">
       <Checkbox
         checked={value !== null}
         onChange={(on) => onChange(on ? { count: 2, firstOn: startsOn, period: 'monthly' } : null)}
       >
-        Se paga en cuotas
+        {label}
       </Checkbox>
       {value && (
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">

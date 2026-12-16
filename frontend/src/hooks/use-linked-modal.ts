@@ -18,6 +18,10 @@ export function linkedModal(params: URLSearchParams, data: FleetData): ModalStat
       return { kind: 'refuel', vehicleId }
     case 'reading':
       return { kind: 'reading', vehicleId }
+    case 'service':
+      return { kind: 'maintenance', vehicleId }
+    case 'income':
+      return { kind: 'income', vehicleId }
     case 'plan':
       return { kind: 'plan', vehicleId }
     case 'vehicle':
@@ -46,6 +50,14 @@ export function linkedModal(params: URLSearchParams, data: FleetData): ModalStat
     case 'reading': {
       const found = find(data.readings)
       return found ? { kind: 'reading', vehicleId: found.vehicleId } : null
+    }
+    case 'service': {
+      const found = data.maintenanceLogs.find((log) => log.entryId === id)
+      return found ? { kind: 'visit-edit', vehicleId: found.vehicleId, visitId: found.id } : null
+    }
+    case 'income': {
+      const found = find(data.payments)
+      return found ? { kind: 'income', vehicleId: found.vehicleId, incomeId: found.id } : null
     }
     case 'plan': {
       const found = find(data.maintenancePlans)

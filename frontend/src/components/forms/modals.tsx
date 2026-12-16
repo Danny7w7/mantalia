@@ -6,6 +6,7 @@ import { ContractForm } from '@/components/forms/contract-form'
 import { DayRateForm } from '@/components/forms/day-rate-form'
 import { DocumentForm } from '@/components/forms/document-form'
 import { ExpenseForm } from '@/components/forms/expense-form'
+import { IncomeForm } from '@/components/forms/income-form'
 import { ListItemForm } from '@/components/forms/list-item-form'
 import { MaintenanceForm } from '@/components/forms/maintenance-form'
 import { PaymentForm } from '@/components/forms/payment-form'
@@ -54,6 +55,20 @@ function ModalBody({ modal }: { modal: ModalState }) {
             contractId={modal.contractId}
             onDone={closeModal}
           />
+        </>
+      )
+    case 'income':
+      return (
+        <>
+          <DialogHeader
+            title={modal.incomeId ? 'Editar ingreso' : 'Registrar otro ingreso'}
+            description={
+              modal.incomeId
+                ? 'Corrige el valor, la fecha o los datos de lo que se recibió.'
+                : 'Lo que entra aparte de la cuota del conductor.'
+            }
+          />
+          <IncomeForm vehicleId={modal.vehicleId} incomeId={modal.incomeId} onDone={closeModal} />
         </>
       )
     case 'payment-detail':

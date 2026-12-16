@@ -82,8 +82,10 @@ Usa los mismos datos que las páginas: lo que se registra en un lado se ve en el
 | Lectura de odómetro | Registro de lectura |
 | Fotos y archivos | `attachments` del gasto, repostaje, servicio o pago |
 
-Los gastos, repostajes y lecturas se crean y corrigen solo en el panel
-(`EntryKind::in_panel`). Sus direcciones viejas, `/entries/new/{tipo}` y
+Los gastos, repostajes, servicios, ingresos y lecturas se crean y corrigen solo en el panel
+(`EntryKind::in_panel`). Al corregir el pago de un contrato no cambian ni el contrato ni el
+conductor. Una visita importada puede reunir varios registros de servicio: al corregirla,
+cada uno conserva su descuento, sus cuotas y su método de pago. Sus direcciones viejas, `/entries/new/{tipo}` y
 `/entries/{id}/edit`, abren el formulario del panel con `?new=…` o `?edit=…`. Para corregir uno de un vehículo
 inactivo hay que activarlo.
 

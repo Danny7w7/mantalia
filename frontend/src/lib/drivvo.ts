@@ -207,6 +207,8 @@ export function parseDrivvo(text: string): FleetData {
     maintenanceLogs,
     documents,
     expenses,
+    visits: [],
+    incomeTypes: [],
     expenseTypes: [...new Set(expenses.flatMap((e) => e.items.map((item) => item.name)))],
     reasons: [],
     paymentMethods: [],

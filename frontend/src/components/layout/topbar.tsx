@@ -6,6 +6,7 @@ import {
   FileText,
   Fuel,
   Gauge,
+  HandCoins,
   Menu,
   Plus,
   Receipt,
@@ -44,6 +45,9 @@ function QuickAction({ disabled }: { disabled: boolean }) {
       <DropdownMenuContent>
         <DropdownMenuItem onSelect={() => openModal({ kind: 'payment' })}>
           <Banknote /> Registrar pago
+        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => openModal({ kind: 'income' })}>
+          <HandCoins /> Registrar otro ingreso
         </DropdownMenuItem>
         <DropdownMenuItem onSelect={() => openModal({ kind: 'expense' })}>
           <Receipt /> Registrar gasto

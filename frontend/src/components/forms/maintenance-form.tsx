@@ -2,8 +2,12 @@ import { Plus, Trash2 } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
 import { toast } from 'sonner'
 import { planRemaining } from '@/components/fleet/unit-cells'
+import { CostDetailsFields } from '@/components/forms/cost-details-fields'
+import { DeleteButton } from '@/components/forms/delete-button'
 import { Field } from '@/components/forms/field'
+import { FilesField } from '@/components/forms/files-field'
 import { FormFooter } from '@/components/forms/form-footer'
+import { InstallmentsFields, installmentsError } from '@/components/forms/installments-fields'
 import { NumberInput } from '@/components/forms/number-input'
 import { OdometerInput } from '@/components/forms/odometer-input'
 import { ServicePicker } from '@/components/forms/service-picker'
@@ -11,19 +15,20 @@ import { VehiclePicker } from '@/components/forms/vehicle-picker'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { planKey, serviceKey, serviceLabel, SERVICES } from '@/lib/catalog'
-import { isValidISODate } from '@/lib/dates'
+import { currentTime, isValidISODate } from '@/lib/dates'
 import { hasMouse } from '@/lib/device'
 import { findVisit, vehicleName, type FleetUnit } from '@/lib/fleet'
 import { formatMoney } from '@/lib/format'
 import { newId } from '@/lib/id'
 import { odometerError, odometerWarning } from '@/lib/odometer'
+import { emptyDetails, pickDetails } from '@/lib/refuel'
 import { serviceChoices } from '@/lib/services'
 import { lastService } from '@/lib/upkeep'
 import { useFleet } from '@/store/fleet-store'
 import { useUi } from '@/store/ui-store'
-import type { MaintenanceLog, ServiceRef } from '@/types/fleet'
+import type { MaintenanceLog, ServiceRef, VisitDetails } from '@/types/fleet'
 
-/** Un servicio del registro, con lo que costó esta vez. */
+/** Un servicio del registro, con lo que valió esta vez antes del descuento. */
 interface Line {
   id: string
   /** Clave del servicio; vacía mientras no se elige. */
@@ -39,7 +44,7 @@ interface Line {
 function suggestedCost(unit: FleetUnit | undefined, ref: ServiceRef | undefined): number | null {
   if (!ref) return null
   const last = unit && lastService(ref, unit.logs)
-  return last?.cost ?? (ref.name ? null : SERVICES[ref.service].standardCost || null)
+  return last?.price ?? last?.cost ?? (ref.name ? null : SERVICES[ref.service].standardCost || null)
 }
 
 const lineError = ({ service, cost }: Line) =>
@@ -60,11 +65,22 @@ export function MaintenanceForm({
   visitId,
   onDone,
 }: MaintenanceFormProps) {
-  const { data, units, today, dispatch } = useFleet()
+  const { data, units, today, dispatch, attach } = useFleet()
   const [selectedId, setSelectedId] = useState(vehicleId ?? null)
   const unit = units.find((u) => u.vehicle.id === selectedId)
   const { openModal } = useUi()
   const visit = unit && visitId ? findVisit(unit.logs, visitId) : undefined
+  // Una visita importada puede reunir varios registros; cada uno tiene sus detalles.
+  const [entryIds] = useState(() =>
+    visit ? [...new Set(visit.items.flatMap((log) => log.entryId ?? []))] : [newId()],
+  )
+  const [entryId] = entryIds
+  const [before] = useState(() => data.visits.filter((v) => entryIds.includes(v.entryId)))
+  const editsDetails = entryIds.length === 1
+  const [own] = editsDetails ? before : []
+  const [details, setDetails] = useState(() => pickDetails(own ?? emptyDetails))
+  const [installments, setInstallments] = useState(own?.installments ?? null)
+  const [files, setFiles] = useState<File[]>([])
   const choices = serviceChoices(data.services)
   const suggest = (target: FleetUnit | undefined, service: string) =>
     suggestedCost(target, choices.get(service))
@@ -73,7 +89,7 @@ export function MaintenanceForm({
       return visit.items.map((log) => ({
         id: log.id,
         service: serviceKey(log),
-        cost: log.cost,
+        cost: log.price ?? log.cost,
         log,
         note: log.notes ?? undefined,
       }))
@@ -94,7 +110,11 @@ export function MaintenanceForm({
   const hasOwnNotes = lines.some((line) => line.note !== undefined)
   const refOf = ({ service, log }: Line): ServiceRef | undefined =>
     log && serviceKey(log) === service ? log : choices.get(service)
-  const total = lines.reduce((sum, line) => sum + (line.cost ?? 0), 0)
+  const gross = lines.reduce((sum, line) => sum + (line.cost ?? 0), 0)
+  const discount = editsDetails
+    ? details.discount
+    : before.reduce((sum, { discount }) => sum + discount, 0)
+  const total = gross - discount
 
   const current = unit?.vehicle.odometer ?? 0
   const errors = {
@@ -107,6 +127,14 @@ export function MaintenanceForm({
       // Al corregir, la lectura equivocada puede ser justo la que marca el vehículo.
       (!visit && odometerError(odometer, unit?.vehicle, performedOn, today)),
     lines: lines.some((line) => lineError(line)) && 'Faltan datos de un servicio',
+    installments: installmentsError(installments),
+    time:
+      performedOn === today &&
+      details.time !== null &&
+      details.time !== own?.time &&
+      details.time > currentTime() &&
+      'La hora no puede ser futura',
+    discount: total < 0 && 'Es mayor que el total',
   }
 
   const submit = (event: FormEvent) => {
@@ -122,12 +150,14 @@ export function MaintenanceForm({
       return [
         {
           id: line.log?.id ?? newId(),
+          entryId: line.log?.entryId ?? entryId,
           vehicleId: unit.vehicle.id,
           service: ref.service,
           ...(ref.name !== undefined && { name: ref.name }),
           performedOn,
           odometer,
-          cost: line.cost,
+          cost: gross > 0 ? (line.cost * total) / gross : line.cost,
+          price: line.cost,
           workshop: workshop.trim(),
           notes: note?.trim() || null,
         },
@@ -136,11 +166,15 @@ export function MaintenanceForm({
     const description = `${unit.vehicle.plate} · ${formatMoney(total)}`
     const [first] = logs
     if (!first) return
+    const visitDetails: VisitDetails | undefined = editsDetails
+      ? { ...details, installments }
+      : undefined
 
     if (visit) {
       const ids = new Set(visit.items.map((log) => log.id))
       const replaced = data.maintenanceLogs.filter((log) => ids.has(log.id))
-      dispatch({ type: 'visit/updated', replaced, logs })
+      dispatch({ type: 'visit/updated', replaced, logs, details: visitDetails })
+      if (entryId) attach(entryId, files)
       toast.success('Mantenimiento corregido', {
         description,
         action: {
@@ -150,6 +184,7 @@ export function MaintenanceForm({
               type: 'visit/updated',
               replaced: logs,
               logs: replaced,
+              details: own && { ...pickDetails(own), installments: own.installments },
               previousOdometer: current,
             }),
         },
@@ -159,7 +194,10 @@ export function MaintenanceForm({
       return
     }
 
-    for (const log of logs) dispatch({ type: 'maintenance/added', log })
+    for (const log of logs) {
+      dispatch({ type: 'maintenance/added', log, details: visitDetails })
+    }
+    if (entryId) attach(entryId, files)
     toast.success(
       logs.length === 1
         ? `${serviceLabel(first)}: servicio registrado`
@@ -300,6 +338,14 @@ export function MaintenanceForm({
             )}
           </Field>
         </div>
+        {editsDetails && (
+          <InstallmentsFields
+            value={installments}
+            onChange={setInstallments}
+            startsOn={performedOn}
+            error={submitted && errors.installments}
+          />
+        )}
         <Field label="Taller (opcional)">
           {(control) => (
             <Input
@@ -322,13 +368,44 @@ export function MaintenanceForm({
             )}
           </Field>
         )}
+        {editsDetails ? (
+          <CostDetailsFields
+            value={details}
+            onChange={setDetails}
+            timeError={submitted && errors.time}
+            discountError={submitted && errors.discount}
+          />
+        ) : (
+          submitted &&
+          errors.discount && (
+            <p role="alert" className="text-xs text-danger">
+              El descuento que ya tenía es mayor que el total.
+            </p>
+          )
+        )}
+        <FilesField
+          entryIds={visit ? entryIds : []}
+          pending={files}
+          onAdd={(added) => setFiles([...files, ...added])}
+          onDiscard={(file) => setFiles(files.filter((f) => f !== file))}
+        />
+        {visit && (
+          <DeleteButton
+            what="mantenimiento"
+            onDelete={() => {
+              dispatch({ type: 'visit/removed', entryIds })
+              toast.success('Mantenimiento eliminado')
+              onDone()
+            }}
+          />
+        )}
       </div>
       <FormFooter submit={visit ? 'Guardar cambios' : 'Guardar mantenimiento'}>
         <p
           className="flex items-baseline justify-between text-xs text-ink-secondary"
           aria-live="polite"
         >
-          Total
+          {discount > 0 ? 'Total con descuento' : 'Total'}
           <span className="font-mono text-base font-semibold tabular-nums text-ink">
             {formatMoney(total)}
           </span>
