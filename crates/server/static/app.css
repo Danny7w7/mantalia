@@ -134,12 +134,6 @@ fieldset.plain { display: contents; }
 .row-actions form { display: inline; }
 .row-actions .sum { margin-left: auto; color: var(--muted); }
 .row-actions .sum strong { color: var(--text); }
-.check-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: .5rem 1rem; }
-.profile-options { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: .6rem; }
-.option-card { display: flex; gap: .6rem; align-items: flex-start; padding: .75rem; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); cursor: pointer; font-weight: 450; }
-.option-card:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); }
-.option-card span { display: flex; flex-direction: column; gap: .15rem; }
-.option-card small { color: var(--muted); }
 .danger-zone { border-color: #f3c6c6; }
 
 /* ---------- Alertas ---------- */
@@ -313,7 +307,6 @@ fieldset.plain { display: contents; }
 .table tr:last-child td { border-bottom: 0; }
 .table .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .table tr.muted td { color: var(--muted); }
-.perm-table td:not(:first-child), .perm-table th:not(:first-child) { text-align: center; width: 76px; }
 
 /* ---------- Vehículos ---------- */
 

@@ -122,9 +122,9 @@ pub struct MemberRow {
     pub id: Uuid,
     pub user_id: Option<Uuid>,
     pub profile_id: Uuid,
-    pub profile_name: String,
     pub is_owner: bool,
     pub name: String,
+    pub document_id: Option<String>,
     pub email: Option<String>,
     pub phone: Option<String>,
     pub license_number: Option<String>,
@@ -132,19 +132,6 @@ pub struct MemberRow {
     pub license_expires_on: Option<NaiveDate>,
     pub active: bool,
     pub has_login: bool,
-    pub vehicle_count: i64,
-}
-
-impl MemberRow {
-    pub fn initials(&self) -> String {
-        initials(&self.name)
-    }
-    pub fn email_text(&self) -> &str {
-        self.email.as_deref().unwrap_or("")
-    }
-    pub fn phone_text(&self) -> &str {
-        self.phone.as_deref().unwrap_or("")
-    }
 }
 
 pub fn initials(name: &str) -> String {
@@ -158,12 +145,10 @@ pub fn initials(name: &str) -> String {
     }
 }
 
-const MEMBER_SELECT: &str = "SELECT m.id, m.user_id, m.profile_id, p.name AS profile_name, m.is_owner, m.name, m.email,
+const MEMBER_SELECT: &str = "SELECT m.id, m.user_id, m.profile_id, m.is_owner, m.name, m.document_id, m.email,
         m.phone, m.license_number, m.license_category, m.license_expires_on, m.active,
-        (u.password_hash IS NOT NULL) AS has_login,
-        (SELECT count(*) FROM member_vehicles mv WHERE mv.member_id = m.id) AS vehicle_count
+        (u.password_hash IS NOT NULL) AS has_login
     FROM members m
-    JOIN profiles p ON p.id = m.profile_id
     LEFT JOIN users u ON u.id = m.user_id";
 
 pub async fn list(c: &mut PgConnection, account_id: Uuid) -> sqlx::Result<Vec<MemberRow>> {
@@ -196,6 +181,7 @@ pub struct MemberInput {
     pub profile_id: Uuid,
     pub is_owner: bool,
     pub name: String,
+    pub document_id: Option<String>,
     pub email: Option<String>,
     pub phone: Option<String>,
     pub license_number: Option<String>,
@@ -208,8 +194,8 @@ pub async fn insert(c: &mut PgConnection, account_id: Uuid, m: &MemberInput) -> 
     let id = Uuid::now_v7();
     sqlx::query(
         "INSERT INTO members (id, account_id, user_id, profile_id, is_owner, name, email, phone, license_number,
-                              license_category, license_expires_on, active)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)",
+                              license_category, license_expires_on, active, document_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)",
     )
     .bind(id)
     .bind(account_id)
@@ -223,6 +209,7 @@ pub async fn insert(c: &mut PgConnection, account_id: Uuid, m: &MemberInput) -> 
     .bind(&m.license_category)
     .bind(m.license_expires_on)
     .bind(m.active)
+    .bind(&m.document_id)
     .execute(c)
     .await?;
     Ok(id)
@@ -232,7 +219,7 @@ pub async fn update(c: &mut PgConnection, account_id: Uuid, id: Uuid, m: &Member
     sqlx::query(
         "UPDATE members SET profile_id = $3, name = $4, email = $5, phone = $6, license_number = $7,
                 license_category = $8, license_expires_on = $9, active = $10, user_id = $11,
-                updated_at = now()
+                document_id = $12, updated_at = now()
          WHERE account_id = $1 AND id = $2",
     )
     .bind(account_id)
@@ -246,6 +233,7 @@ pub async fn update(c: &mut PgConnection, account_id: Uuid, id: Uuid, m: &Member
     .bind(m.license_expires_on)
     .bind(m.active)
     .bind(m.user_id)
+    .bind(&m.document_id)
     .execute(c)
     .await?;
     Ok(())
@@ -288,6 +276,11 @@ pub async fn delete(c: &mut PgConnection, account_id: Uuid, id: Uuid) -> sqlx::R
         .execute(c)
         .await?;
     Ok(())
+}
+
+/// Los vehículos asignados en toda la cuenta: (miembro, vehículo).
+pub async fn assigned_vehicles(c: &mut PgConnection) -> sqlx::Result<Vec<(Uuid, Uuid)>> {
+    sqlx::query_as("SELECT member_id, vehicle_id FROM member_vehicles").fetch_all(c).await
 }
 
 pub async fn vehicle_ids(c: &mut PgConnection, member_id: Uuid) -> sqlx::Result<Vec<Uuid>> {

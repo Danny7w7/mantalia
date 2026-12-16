@@ -14,6 +14,10 @@ export interface Account {
   /** Lo que el perfil deja abrir en el menú. */
   canReport: boolean
   canSeeMembers: boolean
+  canAddMembers: boolean
+  canEditMembers: boolean
+  canDeleteMembers: boolean
+  canSeeProfiles: boolean
 }
 
 /**
@@ -34,6 +38,10 @@ export const account: Account = {
   onboarding: false,
   canReport: true,
   canSeeMembers: true,
+  canAddMembers: true,
+  canEditMembers: true,
+  canDeleteMembers: true,
+  canSeeProfiles: true,
 }
 
 /** Los formatos se crean al importar sus módulos: llamar antes de importar la app. */

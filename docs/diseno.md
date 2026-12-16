@@ -64,7 +64,7 @@ migrations/
 ### Panel de operación
 
 Es la entrada principal: ahí se llega al iniciar sesión, registrarse, crear una cuenta o
-cambiar de cuenta. Las demás páginas se abren desde *Otros registros*, *Usuarios* y
+cambiar de cuenta. Las demás páginas se abren desde *Otros registros* y
 *Configuración*, al pie del menú, y cubren lo que el panel aún no hace.
 
 Usa los mismos datos que las páginas: lo que se registra en un lado se ve en el otro.
@@ -74,7 +74,7 @@ Usa los mismos datos que las páginas: lo que se registra en un lado se ve en el
 | Pago | Registro de ingreso (`entries`), con su contrato si lo tiene |
 | Visita de mantenimiento | Registro de servicio, con un `entry_items` por servicio |
 | Recordatorio | Recordatorio pendiente de servicio o de gasto, que se repite o de una sola vez |
-| Conductor | Miembro de la cuenta con perfil de conductor, sin acceso hasta invitarlo |
+| Conductor | Miembro de la cuenta; es el mismo de *Usuarios*. Sin acceso hasta invitarlo |
 | Documento | `vehicle_documents`; lo que costó es un registro de gasto |
 | Contrato y tarifas | `contracts` |
 | Gasto | Registro de gasto, con un `entry_items` por concepto |
@@ -93,6 +93,12 @@ dibuja. Incluyen a los vehículos inactivos. Sus filtros van en la dirección co
 nombres de antes, así que los enlaces viejos a `/history` y `/reports` siguen sirviendo.
 Las rutas, los checklists y los registros de vehículos inactivos se abren en su página,
 `/entries/{id}`.
+
+Cada persona tiene una sola ficha, que se abre desde *Conductores* (la operación) o desde
+*Usuarios* (quién entra y qué puede hacer). Va por `/api/members` y los perfiles por
+`/api/profiles`: se guardan al momento y no pasan por la cola de cambios del panel. Nadie
+da más permisos de los que tiene ni cambia a quien puede más que él. La invitación vence
+en 7 días; sin `SMTP_URL` no llega, y el panel lo avisa.
 
 Los contratos siguen el permiso de *Ingresos* y los documentos, el de *Gastos*. Solo
 salen los vehículos activos. Los inactivos están en *Vehículos → Inactivos*: ahí se

@@ -2,6 +2,7 @@ import { configureAccount, type Account } from '@/lib/account'
 import { todayISO } from '@/lib/dates'
 import type { FleetAction } from '@/store/fleet-reducer'
 import type { FleetData } from '@/types/fleet'
+import type { Invitation, MemberForm, ProfileForm } from '@/types/server'
 
 /** Con `npm run dev:local` no hay servidor: datos locales o de prueba, sin guardar. */
 export const OFFLINE = import.meta.env.MODE === 'local'
@@ -25,10 +26,44 @@ async function request(path: string, init?: RequestInit): Promise<Response> {
   throw new ApiError(error ?? 'El servidor no respondió. Inténtalo de nuevo.', goto)
 }
 
-/** Lo que calcula el servidor: el histórico y los informes. */
+/** Lo que no viene con la flota: el histórico, los informes y los usuarios. */
 export async function loadJson<T>(path: string): Promise<T> {
-  if (OFFLINE) throw new ApiError('Sin servidor no hay histórico ni informes.')
+  if (OFFLINE) throw new ApiError('Esto necesita el servidor.')
   return (await (await request(path)).json()) as T
+}
+
+async function send(method: 'POST' | 'PUT', path: string, body?: unknown): Promise<Response> {
+  return request(path, {
+    method,
+    headers: { 'Content-Type': 'application/json' },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  })
+}
+
+/** Sin `id` agrega a alguien. Responde cómo salió el correo con el acceso. */
+export async function saveMember(id: string | undefined, form: MemberForm): Promise<Invitation> {
+  const response = id
+    ? await send('PUT', `members/${id}`, form)
+    : await send('POST', 'members', form)
+  return ((await response.json()) as { invitation: Invitation }).invitation
+}
+
+export async function inviteMember(id: string): Promise<Invitation> {
+  const response = await send('POST', `members/${id}/invite`)
+  return ((await response.json()) as { invitation: Invitation }).invitation
+}
+
+export async function deleteMember(id: string): Promise<void> {
+  await request(`members/${id}`, { method: 'DELETE' })
+}
+
+export async function saveProfile(id: string | undefined, form: ProfileForm): Promise<void> {
+  if (id) await send('PUT', `profiles/${id}`, form)
+  else await send('POST', 'profiles', form)
+}
+
+export async function deleteProfile(id: string): Promise<void> {
+  await request(`profiles/${id}`, { method: 'DELETE' })
 }
 
 export async function dismissOnboarding(): Promise<void> {

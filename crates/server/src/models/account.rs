@@ -147,6 +147,7 @@ pub async fn create(
             profile_id: admin,
             is_owner: true,
             name: owner_name.to_string(),
+            document_id: None,
             email: Some(owner_email.to_string()),
             phone: None,
             license_number: None,

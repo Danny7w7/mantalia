@@ -1,4 +1,4 @@
-//! Configuración: cuenta, mi usuario, listas, perfiles, formularios, archivos y auditoría.
+//! Configuración: cuenta, mi usuario, listas, formularios, archivos y auditoría.
 
 use askama::Template;
 use axum::extract::{Path, State};
@@ -9,7 +9,7 @@ use axum_extra::extract::CookieJar;
 use chrono::{DateTime, Utc};
 use mantalia_core::checklist::{FieldKind, Question};
 use mantalia_core::format::{CurrencyDisplay, DateFormat, MoneyFormat, NumberFormat};
-use mantalia_core::permissions::{Action, DataScope, Group, Module, Permissions, Rights, VehicleScope};
+use mantalia_core::permissions::{Action, Module};
 use mantalia_core::units::{ConsumptionUnit, FuelKind, QuantityUnit};
 use rust_decimal_macros::dec;
 use uuid::Uuid;
@@ -53,7 +53,7 @@ fn side(ctx: &Ctx, current: &str) -> Vec<SideLink> {
         out.push(SideLink { url: url.to_string(), label, active: url == current });
     };
     if ctx.can(Module::Profiles, Action::View) {
-        push("/settings/profiles", "Perfiles de acceso");
+        push("/panel/usuarios/perfiles", "Perfiles de acceso");
     }
     if ctx.can(Module::Forms, Action::View) {
         push("/settings/forms", "Formularios de checklist");
@@ -529,254 +529,6 @@ pub async fn quick_add(State(state): State<AppState>, ctx: Ctx, Form(pairs): Pai
     let id = catalog::find_or_create(&mut tx, ctx.account.id, kind, &name).await?;
     tx.commit().await?;
     Ok(Json(serde_json::json!({"id": id, "name": name})).into_response())
-}
-
-// ---------------------------------------------------------------------------
-// Perfiles de acceso
-// ---------------------------------------------------------------------------
-
-pub struct ProfileItem {
-    pub id: String,
-    pub name: String,
-    pub description: &'static str,
-    pub system: bool,
-    pub scope: &'static str,
-    pub data: &'static str,
-    pub members: i64,
-}
-
-#[derive(Template)]
-#[template(path = "settings/profiles.html")]
-struct ProfilesPage {
-    ctx: Ctx,
-    nav: &'static str,
-    side: Vec<SideLink>,
-    items: Vec<ProfileItem>,
-    can_create: bool,
-}
-
-pub async fn profiles_page(State(state): State<AppState>, ctx: Ctx) -> AppResult<Response> {
-    ctx.require(Module::Profiles, Action::View)?;
-    let mut tx = ctx.tx(&state.db).await?;
-    let profiles = member::profiles(&mut tx).await?;
-    let counts: Vec<(Uuid, i64)> = sqlx::query_as("SELECT profile_id, count(*) FROM members GROUP BY profile_id").fetch_all(&mut *tx).await?;
-    tx.commit().await?;
-    let items = profiles
-        .iter()
-        .map(|p| ProfileItem {
-            id: p.id.to_string(),
-            name: p.name.clone(),
-            description: p.description(),
-            system: p.is_system(),
-            scope: p.vehicle_scope().label(),
-            data: p.data_scope().label(),
-            members: counts.iter().find(|(id, _)| *id == p.id).map(|(_, n)| *n).unwrap_or(0),
-        })
-        .collect();
-    let page = ProfilesPage {
-        nav: "settings",
-        side: side(&ctx, "/settings/profiles"),
-        items,
-        can_create: ctx.can(Module::Profiles, Action::Create),
-        ctx,
-    };
-    Ok(render(&page)?.into_response())
-}
-
-pub struct PermCell {
-    pub name: String,
-    pub checked: bool,
-    pub enabled: bool,
-}
-
-pub struct PermRow {
-    pub label: &'static str,
-    pub cells: Vec<PermCell>,
-}
-
-pub struct PermGroup {
-    pub title: &'static str,
-    pub rows: Vec<PermRow>,
-}
-
-#[derive(Template)]
-#[template(path = "settings/profile_form.html")]
-struct ProfileFormPage {
-    ctx: Ctx,
-    nav: &'static str,
-    side: Vec<SideLink>,
-    action: String,
-    editing: bool,
-    readonly: bool,
-    can_delete: bool,
-    name: String,
-    vehicle_scope: &'static str,
-    data_scope: &'static str,
-    groups: Vec<PermGroup>,
-    errors: FormErrors,
-}
-
-fn perm_groups(p: &Permissions) -> Vec<PermGroup> {
-    [(Group::Records, "Registros"), (Group::Catalogs, "Listas"), (Group::Admin, "Administración")]
-        .into_iter()
-        .map(|(g, title)| PermGroup {
-            title,
-            rows: Module::ALL
-                .iter()
-                .filter(|m| m.group() == g)
-                .map(|m| PermRow {
-                    label: m.label(),
-                    cells: Action::ALL
-                        .iter()
-                        .map(|a| PermCell {
-                            name: format!("perm_{}_{}", m.as_str(), a.as_str()),
-                            checked: p.can(*m, *a),
-                            enabled: !m.view_only() || *a == Action::View,
-                        })
-                        .collect(),
-                })
-                .collect(),
-        })
-        .collect()
-}
-
-#[allow(clippy::too_many_arguments)]
-fn profile_render(
-    ctx: Ctx,
-    id: Option<Uuid>,
-    readonly: bool,
-    name: String,
-    vs: VehicleScope,
-    ds: DataScope,
-    p: &Permissions,
-    errors: FormErrors,
-) -> AppResult<Response> {
-    let page = ProfileFormPage {
-        nav: "settings",
-        side: side(&ctx, "/settings/profiles"),
-        action: id.map(|id| format!("/settings/profiles/{id}")).unwrap_or_else(|| "/settings/profiles/new".into()),
-        editing: id.is_some(),
-        readonly: readonly || !ctx.can(Module::Profiles, if id.is_some() { Action::Edit } else { Action::Create }),
-        can_delete: id.is_some() && !readonly && ctx.can(Module::Profiles, Action::Delete),
-        name,
-        vehicle_scope: vs.as_str(),
-        data_scope: ds.as_str(),
-        groups: perm_groups(p),
-        errors,
-        ctx,
-    };
-    Ok(render(&page)?.into_response())
-}
-
-pub async fn profile_new(ctx: Ctx) -> AppResult<Response> {
-    ctx.require(Module::Profiles, Action::Create)?;
-    profile_render(ctx, None, false, String::new(), VehicleScope::Assigned, DataScope::Own, &Permissions::driver(), FormErrors::default())
-}
-
-pub async fn profile_edit(State(state): State<AppState>, ctx: Ctx, Path(id): Path<Uuid>) -> AppResult<Response> {
-    ctx.require(Module::Profiles, Action::View)?;
-    let mut tx = ctx.tx(&state.db).await?;
-    let p = member::profile(&mut tx, id).await?;
-    tx.commit().await?;
-    let perms = p.permissions.0.clone();
-    profile_render(ctx, Some(id), p.is_system(), p.name.clone(), p.vehicle_scope(), p.data_scope(), &perms, FormErrors::default())
-}
-
-fn parse_permissions(v: &FormValues) -> Permissions {
-    let mut p = Permissions::default();
-    for m in Module::ALL {
-        let has = |a: Action| v.checked(&format!("perm_{}_{}", m.as_str(), a.as_str()));
-        let mut r = Rights { view: has(Action::View), create: has(Action::Create), edit: has(Action::Edit), delete: has(Action::Delete) };
-        if m.view_only() {
-            r = Rights { view: r.view, ..Rights::NONE };
-        }
-        // Sin "ver" no tiene sentido lo demás.
-        if r.create || r.edit || r.delete {
-            r.view = true;
-        }
-        p.set(m, r);
-    }
-    p
-}
-
-async fn profile_save(state: AppState, ctx: Ctx, jar: CookieJar, id: Option<Uuid>, pairs: Vec<(String, String)>) -> AppResult<Response> {
-    let v = FormValues::new(pairs);
-    let name = v.get("name").trim().to_string();
-    let vs = VehicleScope::parse(v.get("vehicle_scope"));
-    let ds = DataScope::parse(v.get("data_scope"));
-    let perms = parse_permissions(&v);
-    if name.is_empty() {
-        let mut errors = FormErrors::default();
-        errors.add("name", "Escribe un nombre.");
-        return profile_render(ctx, id, false, name, vs, ds, &perms, errors);
-    }
-    if !ctx.can_grant_rights(vs, ds, &perms) {
-        let mut errors = FormErrors::default();
-        errors.add("name", "No puedes dar más permisos de los que tienes.");
-        return profile_render(ctx, id, false, name, vs, ds, &perms, errors);
-    }
-    let mut tx = ctx.tx(&state.db).await?;
-    // Los nombres no distinguen mayúsculas.
-    let taken: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM profiles WHERE lower(name) = lower($1) AND ($2::uuid IS NULL OR id <> $2))")
-        .bind(&name)
-        .bind(id)
-        .fetch_one(&mut *tx)
-        .await?;
-    if taken {
-        tx.rollback().await?;
-        let mut errors = FormErrors::default();
-        errors.add("name", "Ya existe un perfil con ese nombre.");
-        return profile_render(ctx, id, false, name, vs, ds, &perms, errors);
-    }
-    let result = match id {
-        Some(id) => {
-            let p = member::profile(&mut tx, id).await?;
-            if p.is_system() || !ctx.can_grant(&p) {
-                return Err(AppError::Forbidden);
-            }
-            member::update_profile(&mut tx, id, &name, vs, ds, &perms).await.map(|_| id)
-        }
-        None => member::insert_profile(&mut tx, ctx.account.id, None, &name, vs, ds, &perms).await,
-    };
-    if let Err(e) = result {
-        tx.rollback().await?;
-        let mut errors = FormErrors::default();
-        errors.add("name", sentence(&in_use_error(e, "el perfil").to_string()));
-        return profile_render(ctx, id, false, name, vs, ds, &perms, errors);
-    }
-    tx.commit().await?;
-    Ok(done(jar, "Perfil guardado.", "/settings/profiles").into_response())
-}
-
-pub async fn profile_create(State(state): State<AppState>, ctx: Ctx, jar: CookieJar, Form(pairs): Pairs) -> AppResult<Response> {
-    ctx.require(Module::Profiles, Action::Create)?;
-    profile_save(state, ctx, jar, None, pairs).await
-}
-
-pub async fn profile_update(
-    State(state): State<AppState>,
-    ctx: Ctx,
-    jar: CookieJar,
-    Path(id): Path<Uuid>,
-    Form(pairs): Pairs,
-) -> AppResult<Response> {
-    ctx.require(Module::Profiles, Action::Edit)?;
-    profile_save(state, ctx, jar, Some(id), pairs).await
-}
-
-pub async fn profile_delete(State(state): State<AppState>, ctx: Ctx, jar: CookieJar, Path(id): Path<Uuid>) -> AppResult<Response> {
-    ctx.require(Module::Profiles, Action::Delete)?;
-    let mut tx = ctx.tx(&state.db).await?;
-    let p = member::profile(&mut tx, id).await?;
-    if p.is_system() || !ctx.can_grant(&p) {
-        return Err(AppError::Forbidden);
-    }
-    if member::delete_profile(&mut tx, id).await.is_err() {
-        tx.rollback().await?;
-        return Ok(done(jar, "No se puede borrar: hay usuarios con este perfil. Cámbiales el perfil primero.", "/settings/profiles").into_response());
-    }
-    tx.commit().await?;
-    Ok(done(jar, "Perfil borrado.", "/settings/profiles").into_response())
 }
 
 // ---------------------------------------------------------------------------

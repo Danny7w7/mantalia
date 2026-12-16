@@ -47,7 +47,7 @@
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 16v-4l2-5h14l2 5v4H3zM3 16v2h3v-2M18 16v2h3v-2M7 12h.01M17 12h.01"/></svg>Vehículos</a>
       {% endif %}
       {% if ctx.can_str("members", "view") %}
-      <a href="/members" {% if nav == "members" %}class="active" aria-current="page"{% endif %}>
+      <a href="/panel/usuarios">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM2 21v-1a6 6 0 0 1 12 0v1M16 3.5a4 4 0 0 1 0 7M22 21v-1a6 6 0 0 0-4-5.6"/></svg>Usuarios</a>
       {% endif %}
       <a href="/settings/account" {% if nav == "settings" %}class="active" aria-current="page"{% endif %}>

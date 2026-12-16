@@ -22,9 +22,19 @@ export function linkedModal(params: URLSearchParams, data: FleetData): ModalStat
       return { kind: 'plan', vehicleId }
     case 'vehicle':
       return { kind: 'vehicle' }
+    case 'person':
+      return { kind: 'person', access: true }
+    case 'profile':
+      return { kind: 'profile' }
   }
-  const find = <T extends { id: string }>(rows: T[]) => rows.find((r) => r.id === params.get('id'))
+  const id = params.get('id')
+  const find = <T extends { id: string }>(rows: T[]) => rows.find((r) => r.id === id)
   switch (params.get('edit')) {
+    // Estos los busca su propio formulario: no vienen con la flota.
+    case 'person':
+      return id ? { kind: 'person', personId: id, access: true } : null
+    case 'profile':
+      return id ? { kind: 'profile', profileId: id } : null
     case 'expense': {
       const found = find(data.expenses)
       return found ? { kind: 'expense', vehicleId: found.vehicleId, expenseId: found.id } : null

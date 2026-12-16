@@ -23,7 +23,9 @@ export type ModalState =
   | { kind: 'reading'; vehicleId?: string }
   /** Con `vehicleId` se edita uno que ya existe, activo o no. */
   | { kind: 'vehicle'; vehicleId?: string }
-  | { kind: 'driver'; driverId?: string }
+  /** La ficha de una persona. `access` la abre con la parte de acceso a la vista. */
+  | { kind: 'person'; personId?: string; access?: boolean }
+  | { kind: 'profile'; profileId?: string }
   | { kind: 'contract'; vehicleId?: string }
   | { kind: 'contract-close'; vehicleId: string }
   | { kind: 'rate'; vehicleId: string }

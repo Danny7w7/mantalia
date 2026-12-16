@@ -1,3 +1,5 @@
+import type { ISODate } from '@/types/fleet'
+
 /** Respuestas que el servidor ya manda con los formatos de la cuenta. */
 
 export interface Option {
@@ -109,4 +111,76 @@ export interface Report {
   charts: ReportChart[]
   tables: ReportTable[]
   note: string
+}
+
+/** Cómo salió el correo con el acceso. `off`: el servidor no tiene correo configurado. */
+export type Invitation = 'none' | 'sent' | 'failed' | 'off'
+
+/** Lo que se guarda de la ficha de una persona. */
+export interface MemberForm {
+  name: string
+  documentId: string
+  email: string
+  phone: string
+  licenseNumber: string
+  licenseCategory: string
+  licenseExpiresOn: ISODate | null
+  profileId: string
+  vehicles: string[]
+  active: boolean
+  invite: boolean
+}
+
+export interface Member extends Omit<MemberForm, 'invite'> {
+  id: string
+  /** `pending`: tiene una invitación sin aceptar. `no`: es solo conductor. */
+  access: 'yes' | 'pending' | 'no'
+  isOwner: boolean
+  isMe: boolean
+  /** Nadie cambia a quien tiene más permisos que él. */
+  manageable: boolean
+}
+
+export interface ProfileOption {
+  id: string
+  name: string
+  description: string
+  /** Solo ve los vehículos que se le asignan. */
+  assigned: boolean
+  /** El que lleva un conductor nuevo. */
+  driver: boolean
+  grantable: boolean
+}
+
+export interface MembersPage {
+  members: Member[]
+  profiles: ProfileOption[]
+}
+
+export type Right = 'view' | 'create' | 'edit' | 'delete'
+/** Por módulo. El que falta no tiene ningún permiso. */
+export type Permissions = Record<string, Record<Right, boolean>>
+
+export interface ProfileForm {
+  name: string
+  vehicleScope: 'all' | 'assigned'
+  dataScope: 'all' | 'own'
+  permissions: Permissions
+}
+
+export interface Profile extends ProfileForm {
+  id: string
+  description: string
+  /** Los del sistema no se cambian ni se borran. */
+  systemKey: 'admin' | 'manager' | 'driver' | null
+  members: number
+  mine: boolean
+  canEdit: boolean
+  canDelete: boolean
+}
+
+export interface ProfilesPage {
+  groups: { title: string; modules: { key: string; label: string; viewOnly: boolean }[] }[]
+  profiles: Profile[]
+  canCreate: boolean
 }

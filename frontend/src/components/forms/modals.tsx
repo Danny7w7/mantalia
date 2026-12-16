@@ -5,11 +5,12 @@ import { CloseContractForm } from '@/components/forms/close-contract-form'
 import { ContractForm } from '@/components/forms/contract-form'
 import { DayRateForm } from '@/components/forms/day-rate-form'
 import { DocumentForm } from '@/components/forms/document-form'
-import { DriverForm } from '@/components/forms/driver-form'
 import { ExpenseForm } from '@/components/forms/expense-form'
 import { MaintenanceForm } from '@/components/forms/maintenance-form'
 import { PaymentForm } from '@/components/forms/payment-form'
+import { PersonForm } from '@/components/forms/person-form'
 import { PlanForm } from '@/components/forms/plan-form'
+import { ProfileForm } from '@/components/forms/profile-form'
 import { RateForm } from '@/components/forms/rate-form'
 import { ReadingForm } from '@/components/forms/reading-form'
 import { RefuelForm } from '@/components/forms/refuel-form'
@@ -181,14 +182,24 @@ function ModalBody({ modal }: { modal: ModalState }) {
           )}
         </>
       )
-    case 'driver':
+    case 'person':
       return (
         <>
           <DialogHeader
-            title={modal.driverId ? 'Editar conductor' : 'Nuevo conductor'}
-            description="Con la fecha de la licencia, la app avisa antes de que venza."
+            title={`${modal.personId ? 'Editar' : 'Nuevo'} ${modal.access ? 'usuario' : 'conductor'}`}
+            description="La misma ficha sirve en Conductores y en Usuarios."
           />
-          <DriverForm driverId={modal.driverId} onDone={closeModal} />
+          <PersonForm personId={modal.personId} access={modal.access} onDone={closeModal} />
+        </>
+      )
+    case 'profile':
+      return (
+        <>
+          <DialogHeader
+            title={modal.profileId ? 'Perfil de acceso' : 'Nuevo perfil de acceso'}
+            description="Qué puede ver y hacer quien lo tenga."
+          />
+          <ProfileForm profileId={modal.profileId} onDone={closeModal} />
         </>
       )
     case 'contract':

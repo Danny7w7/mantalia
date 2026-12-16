@@ -1,11 +1,4 @@
-import {
-  ClipboardList,
-  LogOut,
-  PanelLeftClose,
-  PanelLeftOpen,
-  Settings,
-  UserCog,
-} from 'lucide-react'
+import { ClipboardList, LogOut, PanelLeftClose, PanelLeftOpen, Settings } from 'lucide-react'
 import { NavLink } from 'react-router'
 import { NAVIGATION } from '@/components/layout/navigation'
 import { Tooltip } from '@/components/ui/tooltip'
@@ -44,7 +37,6 @@ const footerItem =
 /** Lo que vive en las páginas del servidor: no son rutas de esta app. */
 const SERVER_LINKS = [
   { href: '/entries/new', label: 'Otros registros', icon: ClipboardList },
-  ...(account.canSeeMembers ? [{ href: '/members', label: 'Usuarios', icon: UserCog }] : []),
   { href: '/settings/account', label: 'Configuración', icon: Settings },
 ]
 

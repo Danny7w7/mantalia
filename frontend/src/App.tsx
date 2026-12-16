@@ -7,6 +7,7 @@ import { Conductores } from '@/pages/conductores'
 import { Documentos } from '@/pages/documentos'
 import { Historico } from '@/pages/historico'
 import { Resumen } from '@/pages/resumen'
+import { Usuarios } from '@/pages/usuarios'
 import { Vehiculos } from '@/pages/vehiculos'
 import { FleetProvider } from '@/store/fleet-store'
 import { UiProvider } from '@/store/ui-store'
@@ -32,6 +33,7 @@ export function App() {
                 <Route path="conductores" element={<Conductores />} />
                 <Route path="historico" element={<Historico />} />
                 <Route path="informes/:tab?" element={<Informes />} />
+                <Route path="usuarios/:tab?" element={<Usuarios />} />
                 <Route path="*" element={<Navigate to="/" replace />} />
               </Route>
             </Routes>

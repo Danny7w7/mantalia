@@ -21,8 +21,14 @@ interface GlobalSearchProps {
 export function GlobalSearch({ className, autoFocus, shortcut }: GlobalSearchProps) {
   const { units } = useFleet()
   const { query, setQuery, openDrawer } = useUi()
-  const inHistory = useLocation().pathname === '/historico'
-  const label = inHistory ? 'Buscar en los registros' : 'Placa o conductor'
+  const { pathname } = useLocation()
+  const inHistory = pathname === '/historico'
+  const inUsers = pathname.startsWith('/usuarios')
+  const label = inHistory
+    ? 'Buscar en los registros'
+    : inUsers
+      ? 'Nombre o correo'
+      : 'Placa o conductor'
   const input = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
@@ -43,7 +49,7 @@ export function GlobalSearch({ className, autoFocus, shortcut }: GlobalSearchPro
       className={cn('relative', className)}
       onSubmit={(event) => {
         event.preventDefault()
-        if (inHistory) return
+        if (inHistory || inUsers) return
         const match = query.trim() && units.find((unit) => unitMatchesQuery(unit, query))
         if (match) openDrawer(match.vehicle.id)
       }}
@@ -62,7 +68,7 @@ export function GlobalSearch({ className, autoFocus, shortcut }: GlobalSearchPro
           if (event.key === 'Escape') setQuery('')
         }}
         placeholder={label}
-        aria-label={inHistory ? label : 'Buscar por placa o conductor'}
+        aria-label={inHistory ? label : `Buscar por ${label.toLowerCase()}`}
         autoComplete="off"
         spellCheck={false}
         enterKeyHint="search"

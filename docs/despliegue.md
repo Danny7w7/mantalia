@@ -43,7 +43,8 @@ POSTGRES_NETWORK=<red-de-soplax>
 MANTALIA_BIND=127.0.0.1
 MANTALIA_PORT=3000
 
-# Opcional: si no tienes SMTP, déjalo vacío y los correos salen en los logs.
+# Sin SMTP no llegan las invitaciones, los avisos ni la recuperación de contraseña:
+# quedan solo en los logs.
 SMTP_URL=
 MAIL_FROM=Mantalia <no-reply@tudominio.com>
 RUST_LOG=mantalia=info,tower_http=info

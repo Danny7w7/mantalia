@@ -57,3 +57,27 @@ pub async fn new_reminder(Query(q): Query<ForVehicle>) -> Redirect {
 pub async fn edit_reminder(Path(id): Path<Uuid>) -> Redirect {
     Redirect::to(&format!("{PANEL}?edit=plan&id={id}"))
 }
+
+pub async fn members() -> Redirect {
+    Redirect::to(&format!("{PANEL}usuarios"))
+}
+
+pub async fn new_member() -> Redirect {
+    Redirect::to(&format!("{PANEL}usuarios?new=person"))
+}
+
+pub async fn edit_member(Path(id): Path<Uuid>) -> Redirect {
+    Redirect::to(&format!("{PANEL}usuarios?edit=person&id={id}"))
+}
+
+pub async fn profiles() -> Redirect {
+    Redirect::to(&format!("{PANEL}usuarios/perfiles"))
+}
+
+pub async fn new_profile() -> Redirect {
+    Redirect::to(&format!("{PANEL}usuarios/perfiles?new=profile"))
+}
+
+pub async fn edit_profile(Path(id): Path<Uuid>) -> Redirect {
+    Redirect::to(&format!("{PANEL}usuarios/perfiles?edit=profile&id={id}"))
+}

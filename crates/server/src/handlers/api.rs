@@ -83,6 +83,13 @@ pub async fn not_found() -> ApiError {
     ApiError(AppError::NotFound)
 }
 
+pub fn body<T>(sent: Result<Json<T>, JsonRejection>) -> AppResult<T> {
+    sent.map(|Json(value)| value).map_err(|e| {
+        tracing::warn!(error = %e.body_text(), "el panel envió datos que no se entienden");
+        AppError::BadRequest("los datos no tienen el formato esperado. Recarga la página".into())
+    })
+}
+
 fn bad<T>(message: impl Into<String>) -> AppResult<T> {
     Err(AppError::BadRequest(message.into()))
 }
@@ -105,6 +112,10 @@ pub struct Account {
     /// Lo que el perfil deja abrir en el menú.
     can_report: bool,
     can_see_members: bool,
+    can_add_members: bool,
+    can_edit_members: bool,
+    can_delete_members: bool,
+    can_see_profiles: bool,
 }
 
 pub async fn show_account(State(state): State<AppState>, ctx: Result<Ctx, AppError>) -> Result<Json<Account>, ApiError> {
@@ -122,6 +133,10 @@ pub async fn show_account(State(state): State<AppState>, ctx: Result<Ctx, AppErr
         onboarding: ctx.is_admin() && !ctx.account.onboarding_dismissed,
         can_report: ctx.can(Module::Report, Can::View),
         can_see_members: ctx.can(Module::Members, Can::View),
+        can_add_members: ctx.can(Module::Members, Can::Create),
+        can_edit_members: ctx.can(Module::Members, Can::Edit),
+        can_delete_members: ctx.can(Module::Members, Can::Delete),
+        can_see_profiles: ctx.can(Module::Profiles, Can::View),
     }))
 }
 
@@ -392,10 +407,7 @@ pub async fn apply(
     body: Result<Json<Vec<Action>>, JsonRejection>,
 ) -> Result<StatusCode, ApiError> {
     let ctx = ctx?;
-    let Json(actions) = body.map_err(|e| {
-        tracing::warn!(error = %e.body_text(), "el panel envió datos que no se entienden");
-        AppError::BadRequest("los datos no tienen el formato esperado. Recarga la página".into())
-    })?;
+    let actions = self::body(body)?;
     let tx = ctx.tx(&state.db).await?;
     let vehicles = ctx.active_vehicles().iter().map(|v| v.id).collect();
     let mut change = Change { ctx: &ctx, tx, vehicles, files: vec![] };
@@ -1532,14 +1544,14 @@ fn total(logs: &[&MaintenanceLog]) -> AppResult<Decimal> {
     logs.iter().map(|l| money(l.cost)).sum()
 }
 
-fn valid_date(date: NaiveDate) -> AppResult<()> {
+pub fn valid_date(date: NaiveDate) -> AppResult<()> {
     if !(1900..=2200).contains(&date.year()) {
         return bad("la fecha no es válida");
     }
     Ok(())
 }
 
-fn optional(value: Option<&str>, max: usize, what: &str) -> AppResult<Option<String>> {
+pub fn optional(value: Option<&str>, max: usize, what: &str) -> AppResult<Option<String>> {
     let value = value.and_then(opt);
     if value.as_ref().is_some_and(|v| v.chars().count() > max) {
         return bad(format!("{what} no puede pasar de {max} caracteres"));
@@ -1547,7 +1559,7 @@ fn optional(value: Option<&str>, max: usize, what: &str) -> AppResult<Option<Str
     Ok(value)
 }
 
-fn required(value: &str, max: usize, what: &str) -> AppResult<String> {
+pub fn required(value: &str, max: usize, what: &str) -> AppResult<String> {
     optional(Some(value), max, what)?.ok_or_else(|| AppError::BadRequest(format!("escribe {what}")))
 }
 

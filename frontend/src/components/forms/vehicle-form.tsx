@@ -6,7 +6,7 @@ import {
   contractErrors,
   newContractDraft,
 } from '@/components/forms/contract-fields'
-import { newDriver } from '@/components/forms/driver-form'
+import { newDriver } from '@/lib/person'
 import { Field } from '@/components/forms/field'
 import { FormFooter } from '@/components/forms/form-footer'
 import { NumberInput } from '@/components/forms/number-input'

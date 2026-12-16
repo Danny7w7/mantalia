@@ -5,6 +5,7 @@ import {
   FileText,
   History,
   LayoutDashboard,
+  UserCog,
   Users,
   Wrench,
   type LucideIcon,
@@ -29,4 +30,7 @@ export const NAVIGATION: NavItem[] = [
   ...(OFFLINE || !account.canReport
     ? []
     : [{ path: '/informes', label: 'Informes', icon: ChartColumn }]),
+  ...(OFFLINE || !(account.canSeeMembers || account.canSeeProfiles)
+    ? []
+    : [{ path: '/usuarios', label: 'Usuarios', icon: UserCog }]),
 ]

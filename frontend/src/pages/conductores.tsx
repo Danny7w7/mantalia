@@ -1,20 +1,20 @@
 import { Pencil, UserPlus } from 'lucide-react'
 import { CurrencyText } from '@/components/fleet/currency-text'
 import { DataTable } from '@/components/fleet/data-table'
-import { DocumentPill } from '@/components/fleet/document-pill'
 import { EmptyState } from '@/components/fleet/empty-state'
 import { NoResults } from '@/components/fleet/no-results'
 import { Panel } from '@/components/fleet/panel'
+import { Identity, License } from '@/components/fleet/person-cells'
 import { StatusPill } from '@/components/fleet/status-pill'
 import { FinancePill, PlateButton } from '@/components/fleet/unit-cells'
 import { Button } from '@/components/ui/button'
-import { daysBetween, formatDate } from '@/lib/dates'
+import { account as permissions } from '@/lib/account'
+import { formatDate } from '@/lib/dates'
 import { matchesQuery, type ContractAccount, type FleetUnit } from '@/lib/fleet'
-import { formatNumber, initials, plural } from '@/lib/format'
-import { toneForDays } from '@/lib/upkeep'
+import { formatNumber, plural } from '@/lib/format'
 import { useFleet } from '@/store/fleet-store'
 import { useUi } from '@/store/ui-store'
-import type { Driver, ISODate } from '@/types/fleet'
+import type { Driver } from '@/types/fleet'
 
 interface Row {
   driver: Driver
@@ -39,38 +39,6 @@ function buildRows(drivers: Driver[], units: FleetUnit[]): Row[] {
         Number(b.unit !== null) - Number(a.unit !== null) ||
         a.driver.name.localeCompare(b.driver.name),
     )
-}
-
-function License({ driver, today }: { driver: Driver; today: ISODate }) {
-  if (!driver.licenseExpiresOn) return <StatusPill tone="idle">Sin registrar</StatusPill>
-  const daysLeft = daysBetween(today, driver.licenseExpiresOn)
-  return (
-    <div>
-      <DocumentPill tone={toneForDays(daysLeft)} daysLeft={daysLeft} />
-      <p className="mt-1 whitespace-nowrap pl-2 text-xs text-ink-secondary">
-        {driver.licenseCategory} · {formatDate(driver.licenseExpiresOn)}
-      </p>
-    </div>
-  )
-}
-
-function Identity({ driver }: { driver: Driver }) {
-  return (
-    <div className="flex min-w-0 items-center gap-3">
-      <span
-        className="flex size-9 shrink-0 items-center justify-center rounded-full border border-line bg-elevated text-xs font-semibold text-ink-secondary"
-        aria-hidden="true"
-      >
-        {initials(driver.name)}
-      </span>
-      <div className="min-w-0">
-        <p className="truncate font-medium text-ink">{driver.name}</p>
-        <p className="truncate text-xs text-ink-secondary">
-          {driver.documentId || 'Sin documento'}
-        </p>
-      </div>
-    </div>
-  )
 }
 
 function VehicleCell({ unit, past }: Row) {
@@ -119,30 +87,33 @@ export function Conductores() {
   const open = ({ driver, unit, past }: Row) => {
     const shown = unit ?? past[0]?.unit
     if (shown) openDrawer(shown.vehicle.id, 'finance')
-    else openModal({ kind: 'driver', driverId: driver.id })
+    else if (permissions.canEditMembers) openModal({ kind: 'person', personId: driver.id })
   }
-  const edit = ({ driver }: Row) => (
-    <Button
-      size="sm"
-      variant="ghost"
-      aria-label={`Editar a ${driver.name}`}
-      onClick={(event) => {
-        event.stopPropagation()
-        openModal({ kind: 'driver', driverId: driver.id })
-      }}
-    >
-      <Pencil /> Editar
-    </Button>
-  )
+  const edit = ({ driver }: Row) =>
+    permissions.canEditMembers && (
+      <Button
+        size="sm"
+        variant="ghost"
+        aria-label={`Editar a ${driver.name}`}
+        onClick={(event) => {
+          event.stopPropagation()
+          openModal({ kind: 'person', personId: driver.id })
+        }}
+      >
+        <Pencil /> Editar
+      </Button>
+    )
 
   return (
     <Panel
       title="Conductores"
       description={`${plural(all.length, 'registrado', 'registrados')} · ${formatNumber(all.filter((r) => r.unit).length)} con vehículo`}
       actions={
-        <Button onClick={() => openModal({ kind: 'driver' })}>
-          <UserPlus /> Nuevo conductor
-        </Button>
+        permissions.canAddMembers && (
+          <Button onClick={() => openModal({ kind: 'person' })}>
+            <UserPlus /> Nuevo conductor
+          </Button>
+        )
       }
     >
       {all.length === 0 ? (
@@ -159,7 +130,12 @@ export function Conductores() {
           rowKey={(row) => row.driver.id}
           onRowClick={open}
           columns={[
-            { header: 'Conductor', cell: ({ driver }) => <Identity driver={driver} /> },
+            {
+              header: 'Conductor',
+              cell: ({ driver }) => (
+                <Identity name={driver.name} detail={driver.documentId || 'Sin documento'} />
+              ),
+            },
             {
               header: 'Teléfono',
               cell: ({ driver }) =>
@@ -178,7 +154,7 @@ export function Conductores() {
             { header: 'Vehículo', cell: (row) => <VehicleCell {...row} /> },
             {
               header: 'Licencia',
-              cell: ({ driver }) => <License driver={driver} today={today} />,
+              cell: ({ driver }) => <License person={driver} today={today} />,
             },
             { header: 'Estado financiero', cell: (row) => <Debt {...row} /> },
             { header: 'Acciones', align: 'right', cell: edit },
@@ -186,7 +162,10 @@ export function Conductores() {
           card={(row) => (
             <>
               <div className="flex items-center justify-between gap-3">
-                <Identity driver={row.driver} />
+                <Identity
+                  name={row.driver.name}
+                  detail={row.driver.documentId || 'Sin documento'}
+                />
                 <VehicleCell {...row} />
               </div>
               <div className="mt-3 flex items-end justify-between gap-3">

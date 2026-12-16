@@ -1,150 +1,117 @@
-//! Usuarios de la cuenta: conductores, gestores y administradores.
+//! API de los usuarios de la cuenta: conductores, gestores y administradores.
 
-use askama::Template;
+use axum::extract::rejection::JsonRejection;
 use axum::extract::{Path, State};
-use axum::response::{IntoResponse, Response};
-use axum::Form;
-use axum_extra::extract::CookieJar;
-use chrono::{Duration, Utc};
+use axum::Json;
+use chrono::{Duration, NaiveDate, Utc};
 use mantalia_core::permissions::{Action, Module, VehicleScope};
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use super::{done, render};
+use super::api::{body, optional, required, valid_date, ApiError};
 use crate::auth::{self, Ctx};
-use crate::error::{AppError, AppResult};
-use crate::forms::{valid_email, FormErrors, FormValues, Reader};
+use crate::error::{in_use_error, AppError, AppResult};
+use crate::forms::valid_email;
 use crate::models::member::{self, MemberInput, MemberRow, ProfileRow};
 use crate::models::user;
-use crate::views::Opt;
 use crate::AppState;
 
-type Pairs = Form<Vec<(String, String)>>;
-
-pub struct MemberItem {
-    pub id: String,
-    pub name: String,
-    pub initials: String,
-    pub email: String,
-    pub phone: String,
-    pub profile: String,
-    pub license: String,
-    pub license_status: &'static str,
-    pub vehicles: String,
-    pub access: &'static str,
-    pub access_class: &'static str,
-    pub can_invite: bool,
-    pub active: bool,
-    pub is_owner: bool,
-    pub is_me: bool,
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Item {
+    id: Uuid,
+    name: String,
+    document_id: String,
+    email: String,
+    phone: String,
+    license_number: String,
+    license_category: String,
+    license_expires_on: Option<NaiveDate>,
+    profile_id: Uuid,
+    /// Solo los que ve quien consulta.
+    vehicles: Vec<Uuid>,
+    active: bool,
+    /// `yes` ya entra, `pending` tiene una invitación sin aceptar y `no` es solo conductor.
+    access: &'static str,
+    is_owner: bool,
+    is_me: bool,
     /// No se puede tocar a quien tiene más permisos que uno.
-    pub manageable: bool,
+    manageable: bool,
 }
 
-#[derive(Template)]
-#[template(path = "members/list.html")]
-struct ListPage {
-    ctx: Ctx,
-    nav: &'static str,
-    items: Vec<MemberItem>,
-    can_create: bool,
-    can_edit: bool,
-    can_delete: bool,
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProfileOption {
+    id: Uuid,
+    name: String,
+    description: &'static str,
+    /// Solo ve los vehículos que se le asignan.
+    assigned: bool,
+    /// El que lleva un conductor nuevo.
+    driver: bool,
+    /// Si quien consulta lo puede dar.
+    grantable: bool,
 }
 
-pub async fn list(State(state): State<AppState>, ctx: Ctx) -> AppResult<Response> {
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Page {
+    members: Vec<Item>,
+    profiles: Vec<ProfileOption>,
+}
+
+pub async fn list(State(state): State<AppState>, ctx: Result<Ctx, AppError>) -> Result<Json<Page>, ApiError> {
+    let ctx = ctx?;
     ctx.require(Module::Members, Action::View)?;
     let mut tx = ctx.tx(&state.db).await?;
     let rows = member::list(&mut tx, ctx.account.id).await?;
     let profiles = member::profiles(&mut tx).await?;
+    let assigned = member::assigned_vehicles(&mut tx).await?;
     tx.commit().await?;
-    let today = ctx.fmt.today();
-    let items = rows
-        .iter()
-        .map(|m| {
-            let scope_all = profiles.iter().find(|p| p.id == m.profile_id).map(|p| p.vehicle_scope() == VehicleScope::All).unwrap_or(true);
-            let (license, license_status) = match m.license_expires_on {
-                Some(d) => {
-                    let days = (d - today).num_days();
-                    let status = if days < 0 { "overdue" } else if days <= 30 { "soon" } else { "ok" };
-                    (format!("Vence {}", ctx.fmt.date(&d)), status)
-                }
-                None => (String::new(), ""),
-            };
-            let (access, access_class) = if m.has_login {
-                ("Con acceso", "ok")
-            } else if m.user_id.is_some() {
-                ("Invitación pendiente", "soon")
-            } else {
-                ("Sin acceso a la app", "muted")
-            };
-            MemberItem {
-                id: m.id.to_string(),
-                name: m.name.clone(),
-                initials: m.initials(),
-                email: m.email_text().to_string(),
-                phone: m.phone_text().to_string(),
-                profile: m.profile_name.clone(),
-                license,
-                license_status,
-                vehicles: match m.vehicle_count {
-                    _ if scope_all => "Todos".into(),
-                    1 => "1 asignado".into(),
-                    n => format!("{n} asignados"),
-                },
-                access,
-                access_class,
-                can_invite: !m.has_login && m.email.is_some() && m.active,
-                active: m.active,
-                is_owner: m.is_owner,
-                is_me: m.id == ctx.member.id,
-                manageable: profiles.iter().find(|p| p.id == m.profile_id).map(|p| ctx.can_grant(p)).unwrap_or(false),
-            }
+    let profiles: Vec<ProfileOption> = profiles
+        .into_iter()
+        .map(|p| ProfileOption {
+            id: p.id,
+            description: p.description(),
+            assigned: p.vehicle_scope() == VehicleScope::Assigned,
+            driver: p.system_key.as_deref() == Some("driver"),
+            grantable: ctx.can_grant(&p),
+            name: p.name,
         })
         .collect();
-    let page = ListPage {
-        nav: "members",
-        items,
-        can_create: ctx.can(Module::Members, Action::Create),
-        can_edit: ctx.can(Module::Members, Action::Edit),
-        can_delete: ctx.can(Module::Members, Action::Delete),
-        ctx,
-    };
-    Ok(render(&page)?.into_response())
+    let members = rows
+        .into_iter()
+        .map(|m| Item {
+            vehicles: assigned
+                .iter()
+                .filter(|(member, vehicle)| *member == m.id && sees(&ctx, *vehicle))
+                .map(|(_, vehicle)| *vehicle)
+                .collect(),
+            access: match (m.has_login, m.user_id) {
+                (true, _) => "yes",
+                (false, Some(_)) => "pending",
+                (false, None) => "no",
+            },
+            manageable: profiles.iter().any(|p| p.id == m.profile_id && p.grantable),
+            is_me: m.id == ctx.member.id,
+            id: m.id,
+            name: m.name,
+            document_id: m.document_id.unwrap_or_default(),
+            email: m.email.unwrap_or_default(),
+            phone: m.phone.unwrap_or_default(),
+            license_number: m.license_number.unwrap_or_default(),
+            license_category: m.license_category.unwrap_or_default(),
+            license_expires_on: m.license_expires_on,
+            profile_id: m.profile_id,
+            active: m.active,
+            is_owner: m.is_owner,
+        })
+        .collect();
+    Ok(Json(Page { members, profiles }))
 }
 
-pub struct ProfileOpt {
-    pub id: String,
-    pub name: String,
-    pub description: &'static str,
-    pub assigned: bool,
-}
-
-pub struct VehicleCheck {
-    pub id: String,
-    pub label: String,
-    pub checked: bool,
-    pub active: bool,
-}
-
-#[derive(Template)]
-#[template(path = "members/form.html")]
-struct FormPage {
-    ctx: Ctx,
-    nav: &'static str,
-    action: String,
-    editing: bool,
-    is_owner: bool,
-    has_login: bool,
-    v: FormValues,
-    errors: FormErrors,
-    profiles: Vec<ProfileOpt>,
-    vehicles: Vec<VehicleCheck>,
-    categories: Vec<Opt>,
-}
-
-/// Perfiles que este usuario puede asignar (nunca con más permisos que los suyos).
-async fn grantable_profiles(tx: &mut sqlx::PgConnection, ctx: &Ctx) -> AppResult<Vec<ProfileRow>> {
-    Ok(member::profiles(tx).await?.into_iter().filter(|p| ctx.can_grant(p)).collect())
+fn sees(ctx: &Ctx, vehicle: Uuid) -> bool {
+    ctx.vehicles.iter().any(|v| v.id == vehicle)
 }
 
 /// Nadie puede cambiar a un usuario que tiene más permisos que él.
@@ -157,84 +124,110 @@ pub async fn require_manageable(tx: &mut sqlx::PgConnection, ctx: &Ctx, m: &Memb
     }
 }
 
-async fn form_page(state: &AppState, ctx: Ctx, existing: Option<&MemberRow>, v: FormValues, errors: FormErrors) -> AppResult<Response> {
-    let mut tx = ctx.tx(&state.db).await?;
-    let profiles = grantable_profiles(&mut tx, &ctx).await?;
-    tx.commit().await?;
-    let vehicles = ctx
-        .vehicles
-        .iter()
-        .map(|x| VehicleCheck { id: x.id.to_string(), label: x.display(), checked: v.contains("vehicles", &x.id.to_string()), active: x.active })
-        .collect();
-    let page = FormPage {
-        nav: "members",
-        action: existing.map(|m| format!("/members/{}", m.id)).unwrap_or_else(|| "/members".into()),
-        editing: existing.is_some(),
-        is_owner: existing.map(|m| m.is_owner).unwrap_or(false),
-        has_login: existing.map(|m| m.has_login).unwrap_or(false),
-        profiles: profiles
-            .iter()
-            .map(|p: &ProfileRow| ProfileOpt {
-                id: p.id.to_string(),
-                name: p.name.clone(),
-                description: p.description(),
-                assigned: p.vehicle_scope() == VehicleScope::Assigned,
-            })
-            .collect(),
-        vehicles,
-        categories: ["A1", "A2", "B1", "B2", "B3", "C1", "C2", "C3", "A", "B", "C", "D", "E"]
-            .iter()
-            .map(|c| Opt::new(*c, *c))
-            .collect(),
-        v,
-        errors,
-        ctx,
+/// La ficha de una persona.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Form {
+    name: String,
+    document_id: String,
+    email: String,
+    phone: String,
+    license_number: String,
+    license_category: String,
+    license_expires_on: Option<NaiveDate>,
+    profile_id: Uuid,
+    vehicles: Vec<Uuid>,
+    active: bool,
+    /// Enviarle el acceso al correo, si todavía no entra.
+    invite: bool,
+}
+
+/// Cómo salió el correo con el acceso.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Invitation {
+    None,
+    Sent,
+    /// Lo demás sí se guardó.
+    Failed,
+    /// Este servidor no tiene correo configurado: el mensaje solo quedó en el log.
+    Off,
+}
+
+#[derive(Serialize)]
+pub struct Saved {
+    invitation: Invitation,
+}
+
+struct Parsed {
+    input: MemberInput,
+    profile: ProfileRow,
+    vehicles: Vec<Uuid>,
+    invite: bool,
+}
+
+async fn parse(tx: &mut sqlx::PgConnection, ctx: &Ctx, form: Form) -> AppResult<Parsed> {
+    let email = optional(Some(&form.email), 200, "el correo")?.map(|e| e.to_lowercase());
+    if email.as_deref().is_some_and(|e| !valid_email(e)) {
+        return Err(AppError::BadRequest("el correo no es válido".into()));
+    }
+    if form.invite && email.is_none() {
+        return Err(AppError::BadRequest("para enviar el acceso hace falta el correo".into()));
+    }
+    if let Some(date) = form.license_expires_on {
+        valid_date(date)?;
+    }
+    let profile = member::profile(tx, form.profile_id).await?;
+    let mut vehicles = form.vehicles;
+    vehicles.retain(|id| sees(ctx, *id));
+    vehicles.sort();
+    vehicles.dedup();
+    let input = MemberInput {
+        user_id: None,
+        profile_id: profile.id,
+        is_owner: false,
+        name: required(&form.name, 120, "el nombre")?,
+        document_id: optional(Some(&form.document_id), 40, "el documento")?,
+        email,
+        phone: optional(Some(&form.phone), 40, "el teléfono")?,
+        license_number: optional(Some(&form.license_number), 40, "el número de la licencia")?,
+        license_category: optional(Some(&form.license_category), 40, "la categoría")?,
+        license_expires_on: form.license_expires_on,
+        active: form.active,
     };
-    Ok(render(&page)?.into_response())
+    Ok(Parsed { input, profile, vehicles, invite: form.invite })
 }
 
-pub async fn new_page(State(state): State<AppState>, ctx: Ctx) -> AppResult<Response> {
-    ctx.require(Module::Members, Action::Create)?;
-    let mut tx = ctx.tx(&state.db).await?;
-    let driver = member::profile_by_key(&mut tx, "driver").await?;
-    tx.commit().await?;
-    let mut v = FormValues::default();
-    v.set("profile", driver.id.to_string());
-    v.set("active", "on");
-    v.set("invite", "on");
-    if let Some(cur) = &ctx.current {
-        v.push("vehicles", cur.id.to_string());
+fn repeated_email(e: sqlx::Error) -> AppError {
+    let code = e.as_database_error().and_then(|d| d.code()).map(|c| c.to_string());
+    if code.as_deref() == Some("23505") {
+        return AppError::BadRequest("ese correo ya pertenece a otro usuario de esta cuenta".into());
     }
-    form_page(&state, ctx, None, v, FormErrors::default()).await
+    e.into()
 }
 
-pub async fn edit_page(State(state): State<AppState>, ctx: Ctx, Path(id): Path<Uuid>) -> AppResult<Response> {
-    ctx.require(Module::Members, Action::Edit)?;
-    let mut tx = ctx.tx(&state.db).await?;
-    let m = member::get(&mut tx, ctx.account.id, id).await?;
-    require_manageable(&mut tx, &ctx, &m).await?;
-    let vehicles = member::vehicle_ids(&mut tx, id).await?;
-    tx.commit().await?;
-    let mut v = FormValues::default();
-    v.set("name", m.name.clone());
-    v.set("email", m.email.clone().unwrap_or_default());
-    v.set("phone", m.phone.clone().unwrap_or_default());
-    v.set("profile", m.profile_id.to_string());
-    v.set("license_number", m.license_number.clone().unwrap_or_default());
-    v.set("license_category", m.license_category.clone().unwrap_or_default());
-    v.set("license_expires_on", m.license_expires_on.map(|d| d.format("%Y-%m-%d").to_string()).unwrap_or_default());
-    if m.active {
-        v.set("active", "on");
+async fn link_user(tx: &mut sqlx::PgConnection, account_id: Uuid, member_id: Option<Uuid>, email: &str, name: &str) -> AppResult<Uuid> {
+    let user_id = match user::by_email(&mut *tx, email).await? {
+        Some(u) => u.id,
+        None => user::create(&mut *tx, email, name, None).await?,
+    };
+    let taken = sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS (SELECT 1 FROM members WHERE account_id = $1 AND user_id = $2 AND ($3::uuid IS NULL OR id <> $3))",
+    )
+    .bind(account_id)
+    .bind(user_id)
+    .bind(member_id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if taken {
+        return Err(AppError::BadRequest("ese correo ya pertenece a otro usuario de esta cuenta".into()));
     }
-    for vid in vehicles {
-        v.push("vehicles", vid.to_string());
-    }
-    form_page(&state, ctx, Some(&m), v, FormErrors::default()).await
+    Ok(user_id)
 }
 
 /// Envía el acceso: invitación con enlace si no tiene contraseña, o aviso si ya usa Mantalia.
 /// Siempre al correo con el que entra el usuario: el enlace da acceso a su cuenta.
-async fn send_access(state: &AppState, ctx: &Ctx, user_id: Uuid, name: &str) -> AppResult<bool> {
+async fn send_access(state: &AppState, ctx: &Ctx, user_id: Uuid, name: &str) -> AppResult<Invitation> {
     let mut tx = ctx.tx(&state.db).await?;
     let u = user::by_id(&mut tx, user_id).await?;
     let body = if u.password_hash.is_some() {
@@ -257,199 +250,125 @@ async fn send_access(state: &AppState, ctx: &Ctx, user_id: Uuid, name: &str) -> 
             ctx.member.name, ctx.account.name, state.config.base_url
         )
     };
-    Ok(state.mailer.send(&u.email, &format!("Acceso a «{}» en Mantalia", ctx.account.name), &body).await)
+    let sent = state.mailer.send(&u.email, &format!("Acceso a «{}» en Mantalia", ctx.account.name), &body).await;
+    Ok(match sent {
+        _ if !state.mailer.configured() => Invitation::Off,
+        true => Invitation::Sent,
+        false => Invitation::Failed,
+    })
 }
 
-struct Parsed {
-    input: MemberInput,
-    vehicles: Vec<Uuid>,
-    invite: bool,
-    errors: FormErrors,
-}
-
-fn parse(ctx: &Ctx, v: &FormValues, profiles: &[ProfileRow]) -> Parsed {
-    let mut r = Reader::new(v);
-    let name = r.required("name", "el nombre");
-    let email = v.text("email").map(|e| e.to_lowercase());
-    if let Some(e) = &email {
-        if !valid_email(e) {
-            r.errors.add("email", "Correo inválido.");
-        }
-    }
-    let invite = v.checked("invite");
-    if invite && email.is_none() {
-        r.errors.add("email", "Para enviar el acceso hace falta el correo.");
-    }
-    let profile_id = r.uuid("profile").filter(|id| profiles.iter().any(|p| p.id == *id));
-    if profile_id.is_none() {
-        r.errors.add("profile", "Elige un perfil.");
-    }
-    let license_expires_on = r.date("license_expires_on");
-    let vehicles: Vec<Uuid> = v
-        .all("vehicles")
-        .iter()
-        .filter_map(|s| Uuid::parse_str(s).ok())
-        .filter(|id| ctx.vehicles.iter().any(|x| x.id == *id))
-        .collect();
-    let input = MemberInput {
-        user_id: None,
-        profile_id: profile_id.unwrap_or_else(Uuid::nil),
-        is_owner: false,
-        name,
-        email,
-        phone: v.text("phone"),
-        license_number: v.text("license_number"),
-        license_category: v.text("license_category"),
-        license_expires_on,
-        active: v.checked("active"),
-    };
-    Parsed { input, vehicles, invite, errors: r.finish() }
-}
-
-async fn link_user(tx: &mut sqlx::PgConnection, account_id: Uuid, member_id: Option<Uuid>, email: &str, name: &str) -> AppResult<Result<Uuid, String>> {
-    let user_id = match user::by_email(&mut *tx, email).await? {
-        Some(u) => u.id,
-        None => user::create(&mut *tx, email, name, None).await?,
-    };
-    let taken = sqlx::query_scalar::<_, bool>(
-        "SELECT EXISTS (SELECT 1 FROM members WHERE account_id = $1 AND user_id = $2 AND ($3::uuid IS NULL OR id <> $3))",
-    )
-    .bind(account_id)
-    .bind(user_id)
-    .bind(member_id)
-    .fetch_one(&mut *tx)
-    .await?;
-    if taken {
-        return Ok(Err("Ese correo ya pertenece a otro usuario de esta cuenta.".into()));
-    }
-    Ok(Ok(user_id))
-}
-
-pub async fn create(State(state): State<AppState>, ctx: Ctx, jar: CookieJar, Form(pairs): Pairs) -> AppResult<Response> {
+pub async fn create(
+    State(state): State<AppState>,
+    ctx: Result<Ctx, AppError>,
+    form: Result<Json<Form>, JsonRejection>,
+) -> Result<Json<Saved>, ApiError> {
+    let ctx = ctx?;
     ctx.require(Module::Members, Action::Create)?;
-    let v = FormValues::new(pairs);
     let mut tx = ctx.tx(&state.db).await?;
-    let profiles = grantable_profiles(&mut tx, &ctx).await?;
-    let Parsed { mut input, vehicles, invite, mut errors } = parse(&ctx, &v, &profiles);
-    if errors.is_empty() && invite {
-        let email = input.email.clone().unwrap_or_default();
-        match link_user(&mut tx, ctx.account.id, None, &email, &input.name).await? {
-            Ok(uid) => input.user_id = Some(uid),
-            Err(msg) => errors.add("email", msg),
-        }
+    let Parsed { mut input, profile, vehicles, invite } = parse(&mut tx, &ctx, body(form)?).await?;
+    if !ctx.can_grant(&profile) {
+        return Err(AppError::Forbidden.into());
     }
-    if errors.any() {
-        tx.rollback().await?;
-        return form_page(&state, ctx, None, v, errors).await;
+    if let (true, Some(email)) = (invite, input.email.as_deref()) {
+        input.user_id = Some(link_user(&mut tx, ctx.account.id, None, email, &input.name).await?);
     }
-    let id = member::insert(&mut tx, ctx.account.id, &input).await?;
+    let id = member::insert(&mut tx, ctx.account.id, &input).await.map_err(repeated_email)?;
     member::set_vehicles(&mut tx, ctx.account.id, id, &vehicles).await?;
     tx.commit().await?;
-    let mut msg = format!("Agregamos a {}.", input.name);
-    if let (true, Some(uid), Some(email)) = (invite, input.user_id, input.email.as_deref()) {
-        msg = if send_access(&state, &ctx, uid, &input.name).await? {
-            format!("Agregamos a {} y enviamos el acceso a {email}.", input.name)
-        } else {
-            format!("Agregamos a {}, pero no se pudo enviar el correo. Intenta de nuevo con «Enviar acceso».", input.name)
-        };
-    }
-    Ok(done(jar, &msg, "/members").into_response())
+    let invitation = match input.user_id {
+        Some(user_id) => send_access(&state, &ctx, user_id, &input.name).await?,
+        None => Invitation::None,
+    };
+    Ok(Json(Saved { invitation }))
 }
 
 pub async fn update(
     State(state): State<AppState>,
-    ctx: Ctx,
-    jar: CookieJar,
+    ctx: Result<Ctx, AppError>,
     Path(id): Path<Uuid>,
-    Form(pairs): Pairs,
-) -> AppResult<Response> {
+    form: Result<Json<Form>, JsonRejection>,
+) -> Result<Json<Saved>, ApiError> {
+    let ctx = ctx?;
     ctx.require(Module::Members, Action::Edit)?;
-    let v = FormValues::new(pairs);
     let mut tx = ctx.tx(&state.db).await?;
     let existing = member::get(&mut tx, ctx.account.id, id).await?;
     require_manageable(&mut tx, &ctx, &existing).await?;
-    let profiles = grantable_profiles(&mut tx, &ctx).await?;
-    let Parsed { mut input, mut vehicles, invite, mut errors } = parse(&ctx, &v, &profiles);
-    // Las asignaciones a vehículos que este usuario no ve se conservan.
-    for vid in member::vehicle_ids(&mut tx, id).await? {
-        if !ctx.vehicles.iter().any(|x| x.id == vid) {
-            vehicles.push(vid);
-        }
-    }
-    // Si cambia el correo de una invitación pendiente, esa invitación ya no vale:
-    // el usuario anterior pertenece al correo anterior.
-    input.user_id = existing.user_id.filter(|_| existing.has_login || input.email == existing.email);
+    let Parsed { mut input, profile, mut vehicles, invite } = parse(&mut tx, &ctx, body(form)?).await?;
     if existing.is_owner {
         // El dueño siempre es administrador y está activo.
         input.profile_id = existing.profile_id;
         input.active = true;
+    } else if !ctx.can_grant(&profile) {
+        return Err(AppError::Forbidden.into());
     }
     if id == ctx.member.id && !input.active {
-        errors.add("active", "No puedes desactivarte a ti mismo.");
+        return Err(AppError::BadRequest("no puedes desactivarte a ti mismo".into()).into());
     }
-    let send = invite && !existing.has_login;
-    if errors.is_empty() && send && input.user_id.is_none() {
-        let email = input.email.clone().unwrap_or_default();
-        match link_user(&mut tx, ctx.account.id, Some(id), &email, &input.name).await? {
-            Ok(uid) => input.user_id = Some(uid),
-            Err(msg) => errors.add("email", msg),
-        }
+    // Las asignaciones a vehículos que este usuario no ve se conservan.
+    vehicles.extend(member::vehicle_ids(&mut tx, id).await?.into_iter().filter(|v| !sees(&ctx, *v)));
+    // Si cambia el correo de una invitación pendiente, esa invitación ya no vale:
+    // el usuario anterior pertenece al correo anterior.
+    input.user_id = existing.user_id.filter(|_| existing.has_login || input.email == existing.email);
+    let invite = invite && !existing.has_login;
+    if let (true, None, Some(email)) = (invite, input.user_id, input.email.as_deref()) {
+        input.user_id = Some(link_user(&mut tx, ctx.account.id, Some(id), email, &input.name).await?);
     }
-    if errors.any() {
-        tx.rollback().await?;
-        return form_page(&state, ctx, Some(&existing), v, errors).await;
-    }
-    member::update(&mut tx, ctx.account.id, id, &input).await?;
+    member::update(&mut tx, ctx.account.id, id, &input).await.map_err(repeated_email)?;
     member::set_vehicles(&mut tx, ctx.account.id, id, &vehicles).await?;
     tx.commit().await?;
-    let mut msg = "Usuario actualizado.".to_string();
-    if send {
-        if let (Some(uid), Some(email)) = (input.user_id, input.email.as_deref()) {
-            msg = if send_access(&state, &ctx, uid, &input.name).await? {
-                format!("Usuario actualizado. Enviamos el acceso a {email}.")
-            } else {
-                "Usuario actualizado, pero no se pudo enviar el correo.".into()
-            };
-        }
-    }
-    Ok(done(jar, &msg, "/members").into_response())
+    let invitation = match input.user_id {
+        Some(user_id) if invite => send_access(&state, &ctx, user_id, &input.name).await?,
+        _ => Invitation::None,
+    };
+    Ok(Json(Saved { invitation }))
 }
 
-pub async fn invite(State(state): State<AppState>, ctx: Ctx, jar: CookieJar, Path(id): Path<Uuid>) -> AppResult<Response> {
+pub async fn invite(
+    State(state): State<AppState>,
+    ctx: Result<Ctx, AppError>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<Saved>, ApiError> {
+    let ctx = ctx?;
     ctx.require(Module::Members, Action::Edit)?;
     let mut tx = ctx.tx(&state.db).await?;
     let m = member::get(&mut tx, ctx.account.id, id).await?;
     require_manageable(&mut tx, &ctx, &m).await?;
     if m.has_login {
-        return Err(AppError::BadRequest("este usuario ya tiene acceso".into()));
+        return Err(AppError::BadRequest("este usuario ya tiene acceso".into()).into());
     }
-    let email = m.email.clone().ok_or_else(|| AppError::BadRequest("este usuario no tiene correo".into()))?;
-    let uid = match link_user(&mut tx, ctx.account.id, Some(id), &email, &m.name).await? {
-        Ok(uid) => uid,
-        Err(msg) => return Err(AppError::BadRequest(msg.trim_end_matches('.').to_lowercase())),
-    };
-    sqlx::query("UPDATE members SET user_id = $2 WHERE id = $1").bind(id).bind(uid).execute(&mut *tx).await?;
+    if !m.active {
+        return Err(AppError::BadRequest("primero activa a este usuario".into()).into());
+    }
+    let email = m.email.as_deref().ok_or_else(|| AppError::BadRequest("este usuario no tiene correo".into()))?;
+    let user_id = link_user(&mut tx, ctx.account.id, Some(id), email, &m.name).await?;
+    sqlx::query("UPDATE members SET user_id = $2 WHERE id = $1").bind(id).bind(user_id).execute(&mut *tx).await?;
     tx.commit().await?;
-    let msg = if send_access(&state, &ctx, uid, &m.name).await? {
-        format!("Enviamos el acceso a {email}.")
-    } else {
-        "No se pudo enviar el correo. Intenta de nuevo en unos minutos.".into()
-    };
-    Ok(done(jar, &msg, "/members").into_response())
+    Ok(Json(Saved { invitation: send_access(&state, &ctx, user_id, &m.name).await? }))
 }
 
-pub async fn delete(State(state): State<AppState>, ctx: Ctx, jar: CookieJar, Path(id): Path<Uuid>) -> AppResult<Response> {
+pub async fn delete(
+    State(state): State<AppState>,
+    ctx: Result<Ctx, AppError>,
+    Path(id): Path<Uuid>,
+) -> Result<axum::http::StatusCode, ApiError> {
+    let ctx = ctx?;
     ctx.require(Module::Members, Action::Delete)?;
     if id == ctx.member.id {
-        return Err(AppError::BadRequest("no puedes borrarte a ti mismo".into()));
+        return Err(AppError::BadRequest("no puedes borrarte a ti mismo".into()).into());
     }
     let mut tx = ctx.tx(&state.db).await?;
     let m = member::get(&mut tx, ctx.account.id, id).await?;
     if m.is_owner {
-        return Err(AppError::BadRequest("el dueño de la cuenta no se puede borrar".into()));
+        return Err(AppError::BadRequest("el dueño de la cuenta no se puede borrar".into()).into());
     }
     require_manageable(&mut tx, &ctx, &m).await?;
-    member::delete(&mut tx, ctx.account.id, id).await.map_err(|e| crate::error::in_use_error(e, "el usuario"))?;
+    member::delete(&mut tx, ctx.account.id, id).await.map_err(|e| match in_use_error(e, "") {
+        AppError::BadRequest(_) => AppError::BadRequest(
+            "no se puede borrar porque tiene contratos. Puedes desactivarlo para que no entre".into(),
+        ),
+        other => other,
+    })?;
     tx.commit().await?;
-    Ok(done(jar, &format!("Borramos a {}. Sus registros se conservan.", m.name), "/members").into_response())
+    Ok(axum::http::StatusCode::NO_CONTENT)
 }

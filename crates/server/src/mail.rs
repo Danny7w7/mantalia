@@ -44,6 +44,11 @@ impl Mailer {
         Ok(Self { transport, from: from.parse()? })
     }
 
+    /// Si hay con qué enviar. Sin SMTP, `send` solo escribe en el log.
+    pub fn configured(&self) -> bool {
+        self.transport.is_some()
+    }
+
     /// Envía un correo de texto y dice si salió. El contenido solo va al log cuando
     /// no hay SMTP (desarrollo): puede traer enlaces de acceso.
     pub async fn send(&self, to: &str, subject: &str, body: &str) -> bool {

@@ -28,6 +28,8 @@ interface FleetStore {
   /** Sube archivos a un registro, también a uno que se acaba de guardar. */
   attach: (entryId: string, files: File[]) => void
   detach: (attachmentId: string) => void
+  /** Vuelve a pedir los datos tras guardar algo que no pasa por `dispatch`. */
+  refresh: () => void
   reload: () => void
 }
 
@@ -116,6 +118,10 @@ export function FleetProvider({ children }: { children: ReactNode }) {
             setSaved((n) => n + 1)
           })
         }
+      },
+      refresh: () => {
+        setSaved((n) => n + 1)
+        sync.refresh()
       },
       // Se recarga la página entera porque la cuenta también pudo faltar.
       reload: () => window.location.reload(),

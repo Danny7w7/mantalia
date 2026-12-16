@@ -4,6 +4,7 @@ pub mod entries;
 pub mod history;
 pub mod members;
 pub mod moved;
+pub mod profiles;
 pub mod public;
 pub mod reports;
 pub mod settings;

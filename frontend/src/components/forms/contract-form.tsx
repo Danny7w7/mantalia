@@ -7,7 +7,6 @@ import {
   contractErrors,
   newContractDraft,
 } from '@/components/forms/contract-fields'
-import { newDriver } from '@/components/forms/driver-form'
 import { Field } from '@/components/forms/field'
 import { FormFooter } from '@/components/forms/form-footer'
 import { NumberInput } from '@/components/forms/number-input'
@@ -18,6 +17,7 @@ import { formatDate } from '@/lib/dates'
 import { summarizeFinance } from '@/lib/finance'
 import { formatMoney } from '@/lib/format'
 import { newId } from '@/lib/id'
+import { newDriver } from '@/lib/person'
 import { useFleet } from '@/store/fleet-store'
 import type { Contract, PaymentRecord } from '@/types/fleet'
 
