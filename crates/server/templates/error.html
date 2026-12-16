@@ -1,11 +1,11 @@
 {% extends "public_base.html" %}
 {% block title %}{{ title }}{% endblock %}
-{% block topnav %}<a href="/history">Ir al histórico</a>{% endblock %}
+{% block topnav %}<a href="/panel/">Ir al panel</a>{% endblock %}
 {% block content %}
 <section class="auth-card error-card">
   <p class="eyebrow">Error {{ status }}</p>
   <h1>{{ title }}</h1>
   <p>{{ message }}</p>
-  <p class="actions"><a class="btn" href="javascript:history.back()">Volver</a> <a class="btn primary" href="/history">Ir al histórico</a></p>
+  <p class="actions"><a class="btn" href="javascript:history.back()">Volver</a> <a class="btn primary" href="/panel/">Ir al panel</a></p>
 </section>
 {% endblock %}

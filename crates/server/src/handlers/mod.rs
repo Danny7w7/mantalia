@@ -16,6 +16,9 @@ use axum_extra::extract::CookieJar;
 use crate::auth;
 use crate::error::AppResult;
 
+/// Página principal: a donde se llega al entrar.
+pub const PANEL: &str = "/panel/";
+
 pub fn render<T: Template>(t: &T) -> AppResult<Html<String>> {
     Ok(Html(t.render()?))
 }

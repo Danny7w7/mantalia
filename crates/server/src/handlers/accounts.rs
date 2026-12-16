@@ -5,10 +5,9 @@ use axum::extract::{Path, State};
 use axum::http::HeaderMap;
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::Form;
-use axum_extra::extract::CookieJar;
 use uuid::Uuid;
 
-use super::{done, render};
+use super::{render, PANEL};
 use crate::auth::{Ctx, UserSession};
 use crate::db;
 use crate::error::{AppError, AppResult};
@@ -51,7 +50,6 @@ pub async fn new_page(State(state): State<AppState>, session: UserSession) -> Ap
 pub async fn create(
     State(state): State<AppState>,
     session: UserSession,
-    jar: CookieJar,
     Form(pairs): Pairs,
 ) -> AppResult<Response> {
     let v = FormValues::new(pairs);
@@ -78,7 +76,7 @@ pub async fn create(
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
-    Ok(done(jar, "Cuenta creada. Ahora agrega tu primer vehículo.", "/vehicles/new").into_response())
+    Ok(Redirect::to(PANEL).into_response())
 }
 
 #[derive(Template)]
@@ -97,19 +95,20 @@ pub async fn list(ctx: Ctx) -> AppResult<Response> {
 pub async fn switch(
     State(state): State<AppState>,
     session: UserSession,
-    jar: CookieJar,
     Path(id): Path<Uuid>,
 ) -> AppResult<Response> {
     let mut tx = db::scoped(&state.db, None, Some(session.user.id)).await?;
     let accounts = account::for_user(&mut tx, session.user.id).await?;
-    let target = accounts.iter().find(|a| a.id == id && a.active).ok_or(AppError::NotFound)?;
+    if !accounts.iter().any(|a| a.id == id && a.active) {
+        return Err(AppError::NotFound);
+    }
     sqlx::query("UPDATE sessions SET account_id = $2, vehicle_id = NULL WHERE token_hash = $1")
         .bind(&session.token_hash)
         .bind(id)
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
-    Ok(done(jar, &format!("Ahora estás en «{}».", target.name), "/history").into_response())
+    Ok(Redirect::to(PANEL).into_response())
 }
 
 /// Cambia el vehículo elegido arriba ("all" = todos los vehículos).

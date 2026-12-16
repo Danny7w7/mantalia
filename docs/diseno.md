@@ -63,6 +63,10 @@ migrations/
 
 ### Panel de operación
 
+Es la entrada principal: ahí se llega al iniciar sesión, registrarse, crear una cuenta o
+cambiar de cuenta. Las demás páginas se abren desde *Registros e informes* y cubren lo que
+el panel aún no hace.
+
 Usa los mismos datos que las páginas: lo que se registra en un lado se ve en el otro.
 
 | En el panel | En la base |

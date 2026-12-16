@@ -8,7 +8,7 @@ use axum_extra::extract::CookieJar;
 use chrono::{Duration, Utc};
 use uuid::Uuid;
 
-use super::render;
+use super::{render, PANEL};
 use crate::auth::{self, UserSession};
 use crate::db;
 use crate::error::{AppError, AppResult};
@@ -24,7 +24,7 @@ struct HomePage;
 
 pub async fn home(session: Option<UserSession>) -> AppResult<Response> {
     if session.is_some() {
-        return Ok(Redirect::to("/history").into_response());
+        return Ok(Redirect::to(PANEL).into_response());
     }
     Ok(render(&HomePage)?.into_response())
 }
@@ -44,7 +44,7 @@ fn next_page(v: &FormValues) -> &str {
     if local {
         next
     } else {
-        "/history"
+        PANEL
     }
 }
 
@@ -128,7 +128,7 @@ pub async fn register(State(state): State<AppState>, jar: CookieJar, Form(pairs)
     tx.commit().await?;
     let token = auth::create_session(&state.db, user_id, None).await?;
     let jar = jar.add(auth::session_cookie(token, state.config.secure_cookies()));
-    Ok((jar, Redirect::to("/history")).into_response())
+    Ok((jar, Redirect::to(PANEL)).into_response())
 }
 
 pub async fn logout(State(state): State<AppState>, jar: CookieJar) -> AppResult<Response> {
@@ -289,8 +289,7 @@ async fn set_password_with_token(
     tx.commit().await?;
     let session = auth::create_session(&state.db, user.id, None).await?;
     let jar = jar.add(auth::session_cookie(session, state.config.secure_cookies()));
-    let jar = auth::flash(jar, if purpose == "invitation" { "¡Bienvenido a Mantalia!" } else { "Contraseña actualizada." });
-    Ok((jar, Redirect::to("/history")).into_response())
+    Ok((jar, Redirect::to(PANEL)).into_response())
 }
 
 pub async fn reset(
