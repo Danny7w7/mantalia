@@ -32,6 +32,12 @@ pub fn spawn(state: AppState) {
 async fn cleanup(state: &AppState) -> anyhow::Result<()> {
     sqlx::query("DELETE FROM sessions WHERE expires_at < now()").execute(&state.db).await?;
     sqlx::query("DELETE FROM user_tokens WHERE expires_at < now() - interval '7 days'").execute(&state.db).await?;
+    let accounts: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM accounts").fetch_all(&state.db).await?;
+    for account_id in accounts {
+        let mut tx = db::scoped(&state.db, Some(account_id), None).await?;
+        crate::models::api_key::prune_idempotency(&mut tx).await?;
+        tx.commit().await?;
+    }
     Ok(())
 }
 

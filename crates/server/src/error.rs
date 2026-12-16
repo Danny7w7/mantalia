@@ -8,12 +8,16 @@ pub type AppResult<T> = Result<T, AppError>;
 pub enum AppError {
     #[error("no has iniciado sesión")]
     Unauthorized,
+    #[error("se requiere una clave API activa")]
+    UnauthorizedApi,
     #[error("primero crea una cuenta")]
     NoAccount,
     #[error("no tienes permiso para esta acción")]
     Forbidden,
     #[error("no encontramos lo que buscas")]
     NotFound,
+    #[error("{0}")]
+    Conflict(String),
     #[error("demasiados intentos. Espera un rato y vuelve a probar")]
     TooMany,
     #[error("{0}")]
@@ -56,9 +60,11 @@ impl IntoResponse for AppError {
     fn into_response(self) -> Response {
         let (status, title) = match &self {
             AppError::Unauthorized => return Redirect::to("/login").into_response(),
+            AppError::UnauthorizedApi => (StatusCode::UNAUTHORIZED, "Clave API inválida"),
             AppError::NoAccount => return Redirect::to("/accounts/new").into_response(),
             AppError::Forbidden => (StatusCode::FORBIDDEN, "Sin permiso"),
             AppError::NotFound => (StatusCode::NOT_FOUND, "No encontrado"),
+            AppError::Conflict(_) => (StatusCode::CONFLICT, "Conflicto"),
             AppError::BadRequest(_) => (StatusCode::BAD_REQUEST, "Revisa los datos"),
             AppError::TooMany => (StatusCode::TOO_MANY_REQUESTS, "Demasiados intentos"),
             AppError::Internal(e) => {

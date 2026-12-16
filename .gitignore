@@ -1,5 +1,9 @@
 /target
 .env
+.env.api
 .env.production
+.local/
+__pycache__/
+*.pyc
 *.log
 /uploads

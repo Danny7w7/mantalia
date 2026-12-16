@@ -4,6 +4,7 @@ import { toast } from 'sonner'
 import { FilterChips } from '@/components/fleet/filter-chips'
 import { AccountSettings, SAVED_KEY } from '@/components/settings/account-settings'
 import { Accounts } from '@/components/settings/accounts'
+import { ApiKeys } from '@/components/settings/api-keys'
 import { Changes } from '@/components/settings/changes'
 import { Checklists } from '@/components/settings/checklists'
 import { Files } from '@/components/settings/files'
@@ -20,6 +21,7 @@ const SECTIONS = [
     ? [
         { value: 'archivos', label: 'Archivos' },
         { value: 'cambios', label: 'Historial de cambios' },
+        { value: 'api', label: 'API' },
       ]
     : []),
   { value: 'cuentas', label: 'Mis cuentas' },
@@ -37,6 +39,8 @@ function Section({ tab, list }: { tab: string; list?: string }) {
       return <Files />
     case 'cambios':
       return <Changes />
+    case 'api':
+      return <ApiKeys />
     case 'cuentas':
       return <Accounts />
     default:

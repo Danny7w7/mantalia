@@ -1,4 +1,5 @@
 pub mod account;
+pub mod api_key;
 pub mod attachment;
 pub mod catalog;
 pub mod entry;

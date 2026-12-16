@@ -1,5 +1,6 @@
 pub mod accounts;
 pub mod api;
+pub mod api_keys;
 pub mod checklists;
 pub mod entries;
 pub mod history;
@@ -11,6 +12,7 @@ pub mod profiles;
 pub mod public;
 pub mod reports;
 pub mod settings;
+pub mod v1;
 
 use askama::Template;
 use axum::response::Html;

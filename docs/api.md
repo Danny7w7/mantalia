@@ -1,0 +1,156 @@
+# API de Mantalia (v1)
+
+La API v1 de Mantalia devuelve JSON y permite consultar y modificar toda la operación de una cuenta desde scripts locales, automatizaciones o agentes (Claude Code, Antigravity, etc.), respetando **Row Level Security**, el **perfil de permisos** del usuario asociado a la clave y el **historial de cambios (auditoría)**.
+
+## 1. Configuración y credenciales
+
+1. Entra a Mantalia con una cuenta administradora y abre **Configuración → API** (`/panel/configuracion/api`).
+2. Haz clic en **+ Nueva clave API**, asigna un nombre (por ejemplo `Claude Code local`), elige el usuario cuyos permisos heredará la clave y, si quieres, un vencimiento.
+3. Mantalia genera una clave con formato `mnt_<64 hex>` (32 bytes aleatorios) y guarda **únicamente su hash SHA-256**. La clave completa se muestra **una sola vez** al crearla.
+4. Guárdala localmente en `.local/api.env` (archivo ignorado por Git):
+
+```env
+MANTALIA_API_URL=https://mantalia.tudominio.com
+MANTALIA_API_TOKEN=mnt_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+```
+
+También puedes exportarla como variables de entorno en PowerShell:
+
+```powershell
+$secret = Read-Host 'Clave API de Mantalia' -AsSecureString
+$env:MANTALIA_API_TOKEN = [pscredential]::new('Mantalia', $secret).GetNetworkCredential().Password
+$env:MANTALIA_API_URL = 'https://mantalia.tudominio.com'
+```
+
+Envía siempre el encabezado:
+
+```http
+Authorization: Bearer mnt_...
+```
+
+> **Seguridad:** Las claves API no pueden crear ni borrar otras claves API, ni cambiar contraseñas ni eliminar la cuenta del usuario. Puedes desactivar o revocar cualquier clave al instante desde **Configuración → API**.
+
+## 2. Idempotencia y límites de uso
+
+- **Idempotencia (`Idempotency-Key`):** Todos los `POST` de `/api/v1/*` admiten el encabezado opcional `Idempotency-Key: <UUID>`.
+  - Primera petición aceptada: devuelve `201 Created` (o `200 OK` en `/api/v1/actions`) con `"repeated": false` y el encabezado `Location` cuando aplica.
+  - Reintento con la misma clave y el mismo cuerpo: devuelve `200 OK` con `"repeated": true` y el mismo resultado, sin duplicar el registro.
+  - Reutilizar la misma clave con otra ruta o cuerpo distinto: devuelve `409 Conflict`.
+- **Límites por minuto por clave:** `120` lecturas (`GET`/`HEAD`) y `60` escrituras (`POST`/`PUT`/`PATCH`/`DELETE`). Al superarlos responde `429 Too Many Requests` con `Retry-After: 60`.
+- **Caché:** Todas las respuestas de `/api/*` llevan `Cache-Control: no-store`.
+
+## 3. Verificación rápida
+
+```sh
+curl --fail-with-body --silent --show-error \
+  -H "Authorization: Bearer ${MANTALIA_API_TOKEN}" \
+  "${MANTALIA_API_URL}/api/v1/health"
+```
+
+Con el cliente local (`scripts/mantalia_api.py`):
+
+```powershell
+python -X utf8 scripts/mantalia_api.py check
+python -X utf8 scripts/mantalia_api.py resumen
+```
+
+## 4. Referencia de endpoints (`/api/v1/*`)
+
+### Estado y operación general
+
+| Método | Ruta | Descripción |
+| --- | --- | --- |
+| `GET` | `/api/v1/health` | Verifica la clave y devuelve cuenta, miembro, perfil, permisos y fecha local. |
+| `GET` | `/api/v1/summary` | Resumen compacto: conteos, vehículos activos, alertas (documentos y planes vencidos/próximos) y totales del mes. |
+| `GET` | `/api/v1/fleet` | Snapshot completo de la flota (vehículos, conductores, contratos, pagos, gastos, repostajes, mantenimiento, planes, documentos, lecturas, rutas, catálogos y adjuntos). |
+| `POST` | `/api/v1/actions` | Lote atómico (todo o nada) con cualquiera de las acciones de `POST /api/fleet/actions`, con `Idempotency-Key`. |
+
+### Vehículos
+
+| Método | Ruta | Descripción |
+| --- | --- | --- |
+| `GET` | `/api/v1/vehicles` | Lista vehículos. Filtros: `?active=true\|false\|all&q=texto`. |
+| `POST` | `/api/v1/vehicles` | Crea un vehículo (requiere `brand`, `model` y `plate` o `name`; `type` por defecto `car`, `fuelKinds` por defecto `["liquid"]`, `distanceUnit` por defecto la de la cuenta). |
+| `GET` | `/api/v1/vehicles/{id}` | Ficha del vehículo junto a sus contratos, documentos y planes. |
+| `PATCH` | `/api/v1/vehicles/{id}` | Actualización parcial de cualquier campo y/o `active: true\|false`. |
+| `DELETE` | `/api/v1/vehicles/{id}` | Elimina el vehículo y sus registros asociados. |
+
+### Conductores y contratos
+
+| Método | Ruta | Descripción |
+| --- | --- | --- |
+| `GET` | `/api/v1/drivers` | Lista conductores (`?q=texto`). |
+| `POST` | `/api/v1/drivers` | Crea conductor (`name`, opcionales `documentId`, `phone`, `licenseCategory`, `licenseExpiresOn`). |
+| `GET` | `/api/v1/drivers/{id}` | Detalle del conductor y sus contratos. |
+| `PATCH` | `/api/v1/drivers/{id}` | Edición parcial del conductor. |
+| `DELETE` | `/api/v1/drivers/{id}` | Elimina el miembro/conductor (si no tiene contratos). |
+| `GET` | `/api/v1/contracts` | Lista contratos (`?vehicleId=...&driverId=...&status=open\|closed\|all`). |
+| `POST` | `/api/v1/contracts` | Abre contrato (`vehicleId`, `driverId`, `kind`: `daily_rental\|rent_to_own\|lease`, `frequency`: `daily\|weekly\|biweekly\|monthly`, `startsOn`, `rates`, opcionales `endsOn`, `totalInstallments`, `exceptions`, `deposit`). |
+| `GET` | `/api/v1/contracts/{id}` | Detalle del contrato y sus pagos. |
+| `PATCH` | `/api/v1/contracts/{id}` | Actualiza `rates`/`exceptions` y/o cierra el contrato con `closeOn: "AAAA-MM-DD"`. |
+
+### Finanzas, combustible y operación
+
+| Método | Ruta | Descripción |
+| --- | --- | --- |
+| `GET` / `POST` | `/api/v1/payments` | Lista (`?vehicleId&contractId&from&to`) o registra un pago de contrato o ingreso general. |
+| `PATCH` / `DELETE` | `/api/v1/payments/{id}` | Corrige parcialmente o elimina un pago/ingreso. |
+| `GET` / `POST` | `/api/v1/expenses` | Lista (`?vehicleId&from&to`) o registra un gasto con 1..50 conceptos (`items: [{ name, amount }]`). |
+| `PATCH` / `DELETE` | `/api/v1/expenses/{id}` | Corrige parcialmente o elimina un gasto. |
+| `GET` / `POST` | `/api/v1/refuels` | Lista (`?vehicleId&from&to`) o registra un repostaje (`lines` calcula automáticamente el campo que falte entre `unitPrice`, `total` y `quantity`). |
+| `PATCH` / `DELETE` | `/api/v1/refuels/{id}` | Corrige parcialmente o elimina un repostaje. |
+| `GET` / `POST` | `/api/v1/maintenance` | Lista visitas/servicios o registra una visita al taller con uno o más servicios (`items`). |
+| `DELETE` | `/api/v1/maintenance/{entry_id}` | Elimina una visita de mantenimiento y recalcula recordatorios. |
+| `GET` / `POST` | `/api/v1/plans` | Lista o crea planes/recordatorios de mantenimiento o gasto. |
+| `PATCH` / `DELETE` | `/api/v1/plans/{id}` | Edita parcialmente o elimina un plan. |
+| `GET` / `POST` | `/api/v1/documents` | Lista (`?vehicleId&type=soat\|technical_inspection\|insurance\|operation_card`) o registra un documento vehicular (si `cost > 0`, crea también el gasto). |
+| `GET` / `POST` | `/api/v1/readings` | Lista o agrega lecturas sueltas de odómetro/horómetro. |
+| `DELETE` | `/api/v1/readings/{id}` | Elimina una lectura. |
+| `GET` / `POST` | `/api/v1/trips` | Lista o registra rutas recorridas (se suman al odómetro). |
+| `PATCH` / `DELETE` | `/api/v1/trips/{id}` | Corrige o elimina una ruta. |
+
+### Checklists, registros, adjuntos, listas y administración
+
+| Método | Ruta | Descripción |
+| --- | --- | --- |
+| `GET` / `POST` | `/api/v1/checklist-forms` | Lista o crea plantillas de checklist. |
+| `PUT` / `DELETE` | `/api/v1/checklist-forms/{id}` | Actualiza o borra una plantilla de checklist. |
+| `POST` | `/api/v1/checklists` | Registra un checklist diligenciado (`vehicleId`, `formId`, `answers`, etc.). |
+| `GET` / `DELETE` | `/api/v1/checklists/{id}` | Consulta o borra un checklist diligenciado. |
+| `GET` / `DELETE` | `/api/v1/entries/{id}` | Ver detalle o eliminar cualquier registro del histórico. |
+| `POST` | `/api/v1/entries/{id}/attachments` | Sube archivos adjuntos (`multipart/form-data`, campo `files`, hasta 25 MiB por solicitud, 10 MiB por archivo). |
+| `GET` / `DELETE` | `/api/v1/attachments/{id}` | Descarga o elimina un archivo adjunto. |
+| `GET` / `POST` | `/api/v1/lists/{kind}` | Lista (`?q=`) o agrega elementos de catálogo. Acepta slugs en inglés (`fuels`, `gas-stations`, `places`, `expense-types`, `service-types`, `income-types`, `reasons`, `payment-methods`) y alias en español (`combustibles`, `gasolineras`, `lugares`, `gastos`, `servicios`, `ingresos`, `motivos`, `pagos`). |
+| `PATCH` / `DELETE` | `/api/v1/lists/{kind}/{id}` | Edita parcialmente o elimina un elemento de catálogo. |
+| `GET` | `/api/v1/history` | Histórico paginado por mes (mismos filtros que el panel). |
+| `GET` | `/api/v1/reports/{tab}` | Informes (`general`, `refuels`, `expenses`, `services`, `income`, `routes`, `readings`, `checklists`, `reminders`). |
+| `GET` / `POST` | `/api/v1/members` | Lista o crea usuarios/miembros completos. |
+| `PUT` / `DELETE` | `/api/v1/members/{id}` | Actualiza o elimina un miembro. |
+| `GET` / `POST` | `/api/v1/profiles` | Lista o crea perfiles de permisos. |
+| `PUT` / `DELETE` | `/api/v1/profiles/{id}` | Actualiza o elimina un perfil personalizado. |
+| `GET` / `PATCH` | `/api/v1/settings` | Consulta o actualiza parcialmente la configuración de la cuenta (solo admin). |
+| `GET` | `/api/v1/files` | Uso de almacenamiento y lista de adjuntos (solo admin). |
+| `GET` | `/api/v1/changes` | Últimos 300 cambios de auditoría (solo admin). |
+
+## 5. Formato de errores
+
+Todas las respuestas de error de `/api/v1/*` siguen el formato:
+
+```json
+{
+  "error": {
+    "code": "bad_request",
+    "message": "La fecha no puede ser futura."
+  }
+}
+```
+
+| Estado | `code` | Significado |
+| --- | --- | --- |
+| `400` | `bad_request` | JSON, UUID, fecha, odómetro o campo inválido. |
+| `401` | `unauthorized` | Clave API ausente, inválida, desactivada o vencida (`WWW-Authenticate: Bearer`). |
+| `403` | `forbidden` | El perfil de la clave no tiene permiso para esa operación. |
+| `404` | `not_found` | El registro no existe o no pertenece a los vehículos accesibles de la clave. |
+| `409` | `conflict` | Clave `Idempotency-Key` reutilizada en otra operación o cuenta sin crear. |
+| `429` | `rate_limited` | Límite por minuto alcanzado. Respeta `Retry-After`. |
+| `500` | `internal_error` | Error inesperado del servidor. |

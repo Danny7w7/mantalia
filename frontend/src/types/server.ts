@@ -374,3 +374,38 @@ export interface AccountChange {
   what: string
   detail: string
 }
+
+export interface ApiKeyItem {
+  id: string
+  name: string
+  prefix: string
+  memberId: string
+  memberName: string
+  profileName: string
+  memberActive: boolean
+  active: boolean
+  expired: boolean
+  createdAt: string
+  lastUsedAt: string | null
+  expiresAt: string | null
+}
+
+export interface ApiKeyMemberOption {
+  id: string
+  name: string
+  profileName: string
+  isMe: boolean
+}
+
+export interface ApiKeysPage {
+  keys: ApiKeyItem[]
+  members: ApiKeyMemberOption[]
+  baseUrl: string
+}
+
+export interface CreatedApiKey {
+  id: string
+  name: string
+  prefix: string
+  token: string
+}

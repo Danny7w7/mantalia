@@ -27,21 +27,21 @@ use crate::AppState;
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Values {
-    name: String,
-    country: String,
-    currency: String,
-    time_zone: String,
-    volume_unit: String,
-    gas_unit: String,
-    consumption_unit: String,
-    average_display: String,
-    advance_distance: i32,
-    advance_days: i32,
-    date_format: String,
-    number_format: String,
-    currency_display: String,
-    show_money_decimals: bool,
-    three_decimal_volume: bool,
+    pub(crate) name: String,
+    pub(crate) country: String,
+    pub(crate) currency: String,
+    pub(crate) time_zone: String,
+    pub(crate) volume_unit: String,
+    pub(crate) gas_unit: String,
+    pub(crate) consumption_unit: String,
+    pub(crate) average_display: String,
+    pub(crate) advance_distance: i32,
+    pub(crate) advance_days: i32,
+    pub(crate) date_format: String,
+    pub(crate) number_format: String,
+    pub(crate) currency_display: String,
+    pub(crate) show_money_decimals: bool,
+    pub(crate) three_decimal_volume: bool,
 }
 
 #[derive(Serialize)]
@@ -124,7 +124,7 @@ pub async fn show(State(state): State<AppState>, ctx: Result<Ctx, AppError>) -> 
 
 impl Values {
     /// Lo que se puede guardar. El país se comprueba aparte, contra la base.
-    fn checked(self) -> AppResult<Settings> {
+    pub(crate) fn checked(self) -> AppResult<Settings> {
         fn bad(message: &str) -> AppError {
             AppError::BadRequest(message.into())
         }
@@ -328,6 +328,7 @@ pub async fn changes(State(state): State<AppState>, ctx: Result<Ctx, AppError>) 
                 "catalog_items" => "Elemento de lista",
                 "checklist_forms" => "Formulario",
                 "attachments" => "Archivo",
+                "api_keys" => "Clave API",
                 other => other,
             }
             .to_string();

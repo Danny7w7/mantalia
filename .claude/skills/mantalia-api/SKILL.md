@@ -1,0 +1,71 @@
+---
+name: mantalia-api
+description: Consultar y modificar datos reales de Mantalia (vehículos, conductores, contratos, pagos, gastos, repostajes, mantenimiento, planes, documentos, lecturas, rutas, listas y configuración) mediante la API v1 y el cliente local `scripts/mantalia_api.py` usando `.local/api.env`. Úsala cuando el usuario pida registrar, consultar, editar, exportar o auditar datos en Mantalia desde la terminal.
+---
+
+# Operación de Mantalia vía API v1
+
+Tu trabajo es consultar y modificar la flota de Mantalia a través de su API v1 usando el cliente oficial `scripts/mantalia_api.py` y la clave configurada en `.local/api.env` (o las variables de entorno `MANTALIA_API_URL` y `MANTALIA_API_TOKEN`).
+
+## Reglas obligatorias
+
+1. **Nunca imprimas ni leas en pantalla `.local/api.env` ni `MANTALIA_API_TOKEN`.** El script `scripts/mantalia_api.py` lo carga automáticamente.
+2. **Verifica primero la conexión y los IDs reales** antes de crear o modificar nada:
+   ```powershell
+   python -X utf8 scripts/mantalia_api.py check
+   python -X utf8 scripts/mantalia_api.py resumen
+   ```
+3. **Resuelve placas y nombres a sus UUIDs reales** consultando `resumen`, `vehiculos listar`, `conductores listar` o `listas listar <tipo>`. Nunca inventes UUIDs de entidades existentes.
+4. **Para cambios masivos o múltiples operaciones encadenadas**, arma un JSON en `.local/` (que Git ignora), ejecuta primero con `--dry-run` y confirma con el usuario antes de aplicarlo:
+   ```powershell
+   python -X utf8 scripts/mantalia_api.py acciones .local/cambios.json --dry-run
+   python -X utf8 scripts/mantalia_api.py acciones .local/cambios.json
+   ```
+5. **No borres registros (`borrar` / `DELETE`) ni cierres contratos** sin confirmación explícita del usuario.
+6. **Usa `Idempotency-Key`** (el script lo envía automáticamente en cada `POST`) para que cualquier reintento de red sea seguro y nunca duplique pagos, gastos o vehículos.
+7. **Si falla con `401`**, indica al usuario que cree o revise su clave en **Mantalia → Configuración → API** y la guarde en `.local/api.env`. Si falla con `403`, indica qué permiso le falta al perfil del usuario asociado a la clave.
+
+## Comandos más usados
+
+```powershell
+# Estado general, flota y alertas (documentos y mantenimientos vencidos/próximos)
+python -X utf8 scripts/mantalia_api.py resumen
+
+# Exportar snapshot completo a .local/fleet.json (ignorado por Git)
+python -X utf8 scripts/mantalia_api.py exportar .local/fleet.json
+
+# Vehículos
+python -X utf8 scripts/mantalia_api.py vehiculos listar --todos
+python -X utf8 scripts/mantalia_api.py vehiculos crear --placa ABC123 --marca Honda --modelo CB125F --tipo motorcycle --anio 2025 --odometro 1200
+python -X utf8 scripts/mantalia_api.py vehiculos editar <vehicle_id> --notas "Moto de alquiler"
+python -X utf8 scripts/mantalia_api.py vehiculos desactivar <vehicle_id>
+
+# Conductores y contratos
+python -X utf8 scripts/mantalia_api.py conductores crear --nombre "Carlos Pérez" --documento 10203040 --telefono 3001234567
+python -X utf8 scripts/mantalia_api.py contratos listar --estado open
+python -X utf8 scripts/mantalia_api.py contratos cerrar <contract_id> --fecha 2026-12-16
+
+# Pagos, gastos, mantenimiento, documentos y lecturas
+python -X utf8 scripts/mantalia_api.py pagos crear --vehiculo <id> --contrato <id> --monto 35000 --metodo cash --fecha 2026-12-16
+python -X utf8 scripts/mantalia_api.py gastos crear --vehiculo <id> --concepto "Peaje" --monto 12000 --fecha 2026-12-16
+python -X utf8 scripts/mantalia_api.py mantenimiento crear --vehiculo <id> --odometro 15200 --servicio oil_change --costo 45000 --taller "Taller Centro"
+python -X utf8 scripts/mantalia_api.py documentos crear --vehiculo <id> --tipo soat --vence 2027-12-16 --numero 998877 --entidad SURA --costo 280000
+python -X utf8 scripts/mantalia_api.py lecturas crear --vehiculo <id> --odometro 15800
+
+# Adjuntos (facturas, fotos, PDF)
+python -X utf8 scripts/mantalia_api.py adjunto subir <entry_id> .local/factura.pdf
+
+# Consultas de informes, histórico y auditoría
+python -X utf8 scripts/mantalia_api.py informe general
+python -X utf8 scripts/mantalia_api.py cambios
+
+# Escape hatch para cualquier endpoint /api/v1/*
+python -X utf8 scripts/mantalia_api.py raw GET /api/v1/lists/combustibles
+```
+
+## Reporte al usuario
+
+Después de cada operación de escritura, responde corto en español indicando:
+- Qué se creó o modificó (placa/nombre, monto/fecha y UUID devuelto por Mantalia).
+- Si se generó algún recordatorio actualizado o alerta relevante.
+- Si hubo un error de validación (ej. odómetro inconsistente con lecturas previas), muéstralo tal cual para que el usuario decida el valor correcto.

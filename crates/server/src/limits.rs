@@ -13,6 +13,7 @@ use axum::http::HeaderMap;
 
 use crate::error::{AppError, AppResult};
 
+const MINUTE: Duration = Duration::from_secs(60);
 const QUARTER: Duration = Duration::from_secs(15 * 60);
 const HOUR: Duration = Duration::from_secs(60 * 60);
 /// A partir de aquí se sacan los que ya vencieron.
@@ -101,6 +102,15 @@ impl Limits {
 
     pub fn password_ok(&self, user: uuid::Uuid) {
         self.give_back(&format!("password {user}"));
+    }
+
+    /// Tope por minuto para una clave API: 120 lecturas o 60 escrituras.
+    pub fn api(&self, key_id: uuid::Uuid, write: bool) -> AppResult<()> {
+        if write {
+            self.check(format!("api write {key_id}"), 60, MINUTE)
+        } else {
+            self.check(format!("api read {key_id}"), 120, MINUTE)
+        }
     }
 }
 
@@ -211,5 +221,20 @@ mod tests {
         assert_eq!(address(proxy, &HeaderMap::new()), None);
         assert_eq!(address(visitor, &forwarded(&["1.1.1.1"])), Some(visitor));
         assert_eq!(group("2001:db8:1:2:3:4:5:6".parse().unwrap()), "2001:db8:1:2::");
+    }
+
+    #[test]
+    fn api_key_limits_reads_and_writes_separately() {
+        let limits = Limits::default();
+        let key = uuid::Uuid::now_v7();
+        for _ in 0..60 {
+            assert!(limits.api(key, true).is_ok());
+        }
+        assert!(limits.api(key, true).is_err());
+        // Las lecturas llevan su propio cupo.
+        for _ in 0..120 {
+            assert!(limits.api(key, false).is_ok());
+        }
+        assert!(limits.api(key, false).is_err());
     }
 }

@@ -8,7 +8,7 @@ use std::collections::{HashMap, HashSet};
 
 use axum::extract::rejection::JsonRejection;
 use axum::extract::{Multipart, Path, State};
-use axum::http::StatusCode;
+use axum::http::{header, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use chrono::{DateTime, Datelike, NaiveDate, NaiveTime, Utc};
@@ -65,9 +65,11 @@ impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         let (status, goto) = match &self.0 {
             AppError::Unauthorized => (StatusCode::UNAUTHORIZED, Some("/login?next=/panel/")),
+            AppError::UnauthorizedApi => (StatusCode::UNAUTHORIZED, None),
             AppError::NoAccount => (StatusCode::CONFLICT, Some("/accounts/new")),
             AppError::Forbidden => (StatusCode::FORBIDDEN, None),
             AppError::NotFound => (StatusCode::NOT_FOUND, None),
+            AppError::Conflict(_) => (StatusCode::CONFLICT, None),
             AppError::BadRequest(_) => (StatusCode::BAD_REQUEST, None),
             AppError::TooMany => (StatusCode::TOO_MANY_REQUESTS, None),
             AppError::Internal(_) => (StatusCode::INTERNAL_SERVER_ERROR, None),
@@ -79,7 +81,13 @@ impl IntoResponse for ApiError {
             }
             other => sentence(&other.to_string()),
         };
-        (status, Json(ErrorBody { error, goto })).into_response()
+        let mut res = (status, Json(ErrorBody { error, goto })).into_response();
+        if matches!(self.0, AppError::UnauthorizedApi) {
+            res.headers_mut().insert(header::WWW_AUTHENTICATE, HeaderValue::from_static("Bearer realm=\"Mantalia\""));
+        } else if matches!(self.0, AppError::TooMany) {
+            res.headers_mut().insert(header::RETRY_AFTER, HeaderValue::from_static("60"));
+        }
+        res
     }
 }
 
@@ -206,7 +214,7 @@ pub async fn dismiss_onboarding(State(state): State<AppState>, ctx: Result<Ctx, 
 }
 
 /// Con la que empieza un vehículo nuevo: la que más usa la cuenta o, si no hay, la del país.
-async fn distance_unit(tx: &mut Tx, ctx: &Ctx) -> AppResult<DistanceUnit> {
+pub(crate) async fn distance_unit(tx: &mut Tx, ctx: &Ctx) -> AppResult<DistanceUnit> {
     let mut count: HashMap<&str, usize> = HashMap::new();
     for v in ctx.active_vehicles() {
         *count.entry(v.distance_unit.as_str()).or_default() += 1;
@@ -227,7 +235,7 @@ pub async fn load(State(state): State<AppState>, ctx: Result<Ctx, AppError>) -> 
 }
 
 /// Los registros de los vehículos activos que el perfil deja ver; lo demás llega vacío.
-async fn fleet_data(tx: &mut Tx, ctx: &Ctx) -> AppResult<FleetData> {
+pub(crate) async fn fleet_data(tx: &mut Tx, ctx: &Ctx) -> AppResult<FleetData> {
     let ids: Vec<Uuid> = ctx.active_vehicles().iter().map(|v| v.id).collect();
     let scope = Scope { account_id: ctx.account.id, vehicles: &ids, own: ctx.own_scope(), timezone: ctx.fmt.tz.name() };
     let sees = |m| ctx.can(m, Can::View);
@@ -485,9 +493,23 @@ pub async fn apply(
 ) -> Result<StatusCode, ApiError> {
     let ctx = ctx?;
     let actions = self::body(body)?;
+    apply_actions(&state, &ctx, actions).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Aplica un lote de acciones en una sola transacción y borra los adjuntos huérfanos.
+pub(crate) async fn apply_actions(state: &AppState, ctx: &Ctx, actions: Vec<Action>) -> AppResult<()> {
     let tx = ctx.tx(&state.db).await?;
+    let (tx, files) = apply_in_tx(ctx, tx, actions).await?;
+    tx.commit().await?;
+    remove_files(state, &files).await;
+    Ok(())
+}
+
+/// Aplica un lote de acciones dentro de una transacción ya abierta (útil para idempotencia atómica).
+pub(crate) async fn apply_in_tx(ctx: &Ctx, tx: Tx, actions: Vec<Action>) -> AppResult<(Tx, Vec<String>)> {
     let vehicles = ctx.active_vehicles().iter().map(|v| v.id).collect();
-    let mut change = Change { ctx: &ctx, tx, vehicles, files: vec![] };
+    let mut change = Change { ctx, tx, vehicles, files: vec![] };
     // Los servicios que llegan juntos y son de la misma visita van en un solo registro.
     let mut visit: Vec<MaintenanceLog> = vec![];
     let mut visit_details = None;
@@ -510,9 +532,7 @@ pub async fn apply(
     }
     change.visit_added(&visit, visit_details).await.map_err(repeated)?;
     let Change { tx, files, .. } = change;
-    tx.commit().await?;
-    remove_files(&state, &files).await;
-    Ok(StatusCode::NO_CONTENT)
+    Ok((tx, files))
 }
 
 /// Dos envíos iguales, o dos personas asignando el mismo vehículo a la vez.

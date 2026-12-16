@@ -18,7 +18,7 @@ use axum::extract::{DefaultBodyLimit, Request, State};
 use axum::http::{header, Method, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{any, get, post};
+use axum::routing::{any, delete, get, patch, post, put};
 use axum::Router;
 use sqlx::PgPool;
 use tower_http::compression::CompressionLayer;
@@ -120,7 +120,7 @@ fn router(state: AppState) -> Router {
         .route("/api/accounts", post(accounts::add))
         .route("/api/countries", get(accounts::countries))
         .route("/api/entries/{id}", get(entries::show).delete(entries::delete))
-        .route("/api/entries/{id}/attachments", post(api::upload).layer(uploads))
+        .route("/api/entries/{id}/attachments", post(api::upload).layer(uploads.clone()))
         .route("/api/attachments/{id}", axum::routing::delete(api::delete_attachment))
         .route("/api/members", get(members::list).post(members::create))
         .route("/api/members/{id}", axum::routing::put(members::update).delete(members::delete))
@@ -135,9 +135,56 @@ fn router(state: AppState) -> Router {
         .route("/api/lists/{kind}", get(lists::list).post(lists::create))
         .route("/api/lists/{kind}/{id}", axum::routing::put(lists::update).delete(lists::delete))
         .route("/api/checklist-forms", get(checklists::forms).post(checklists::create_form))
-        .route("/api/checklist-forms/{id}", axum::routing::put(checklists::update_form).delete(checklists::delete_form))
+        .route("/api/checklist-forms/{id}", put(checklists::update_form).delete(checklists::delete_form))
         .route("/api/checklists/new", get(checklists::fillable))
         .route("/api/checklists/{id}", get(checklists::show))
+        .route("/api/api-keys", get(api_keys::list).post(api_keys::create))
+        .route("/api/api-keys/{id}", put(api_keys::update).delete(api_keys::delete))
+        // API externa v1 (Bearer mnt_... + Idempotency-Key)
+        .route("/api/v1/health", get(v1::health))
+        .route("/api/v1/summary", get(v1::summary))
+        .route("/api/v1/fleet", get(v1::fleet))
+        .route("/api/v1/actions", post(v1::batch_actions))
+        .route("/api/v1/vehicles", get(v1::list_vehicles).post(v1::create_vehicle))
+        .route("/api/v1/vehicles/{id}", get(v1::get_vehicle).patch(v1::patch_vehicle).delete(v1::delete_vehicle))
+        .route("/api/v1/drivers", get(v1::list_drivers).post(v1::create_driver))
+        .route("/api/v1/drivers/{id}", get(v1::get_driver).patch(v1::patch_driver).delete(members::delete))
+        .route("/api/v1/contracts", get(v1::list_contracts).post(v1::create_contract))
+        .route("/api/v1/contracts/{id}", get(v1::get_contract).patch(v1::patch_contract))
+        .route("/api/v1/payments", get(v1::list_payments).post(v1::create_payment))
+        .route("/api/v1/payments/{id}", patch(v1::patch_payment).delete(v1::delete_payment))
+        .route("/api/v1/expenses", get(v1::list_expenses).post(v1::create_expense))
+        .route("/api/v1/expenses/{id}", patch(v1::patch_expense).delete(v1::delete_expense))
+        .route("/api/v1/refuels", get(v1::list_refuels).post(v1::create_refuel))
+        .route("/api/v1/refuels/{id}", patch(v1::patch_refuel).delete(v1::delete_refuel))
+        .route("/api/v1/maintenance", get(v1::list_maintenance).post(v1::create_maintenance))
+        .route("/api/v1/maintenance/{id}", delete(v1::delete_maintenance))
+        .route("/api/v1/plans", get(v1::list_plans).post(v1::create_plan))
+        .route("/api/v1/plans/{id}", patch(v1::patch_plan).delete(v1::delete_plan))
+        .route("/api/v1/documents", get(v1::list_documents).post(v1::create_document))
+        .route("/api/v1/readings", get(v1::list_readings).post(v1::create_reading))
+        .route("/api/v1/readings/{id}", delete(v1::delete_reading))
+        .route("/api/v1/trips", get(v1::list_trips).post(v1::create_trip))
+        .route("/api/v1/trips/{id}", patch(v1::patch_trip).delete(v1::delete_trip))
+        .route("/api/v1/checklist-forms", get(checklists::forms).post(checklists::create_form))
+        .route("/api/v1/checklist-forms/{id}", put(checklists::update_form).delete(checklists::delete_form))
+        .route("/api/v1/checklists", post(v1::create_checklist))
+        .route("/api/v1/checklists/{id}", get(checklists::show).delete(v1::delete_checklist))
+        .route("/api/v1/entries/{id}", get(entries::show).delete(entries::delete))
+        .route("/api/v1/entries/{id}/attachments", post(v1::upload_attachment).layer(uploads.clone()))
+        .route("/api/v1/attachments/{id}", get(entries::download).delete(v1::delete_attachment))
+        .route("/api/v1/lists/{kind}", get(v1::list_catalog).post(v1::create_catalog_item))
+        .route("/api/v1/lists/{kind}/{id}", patch(v1::patch_catalog_item).delete(v1::delete_catalog_item))
+        .route("/api/v1/history", get(history::page))
+        .route("/api/v1/reports/{tab}", get(reports::page))
+        .route("/api/v1/members", get(members::list).post(members::create))
+        .route("/api/v1/members/{id}", put(members::update).delete(members::delete))
+        .route("/api/v1/profiles", get(profiles::list).post(profiles::create))
+        .route("/api/v1/profiles/{id}", put(profiles::update).delete(profiles::delete))
+        .route("/api/v1/settings", get(settings::show).patch(v1::patch_settings))
+        .route("/api/v1/files", get(settings::files))
+        .route("/api/v1/changes", get(settings::changes))
+        .route("/api/v1/{*path}", any(v1::not_found))
         .route("/api/{*path}", any(api::not_found))
         .nest_service("/panel", panel)
         .nest_service("/static", ServeDir::new(static_dir))
@@ -166,9 +213,13 @@ async fn fallback() -> Response {
 /// scripts ajenos ni meter la página en un marco.
 const CSP: &str = "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
 
-/// Cabeceras de las páginas HTML.
+/// Cabeceras de las páginas HTML y respuestas JSON de la API.
 async fn html_headers(req: Request, next: Next) -> Response {
+    let is_api = req.uri().path().starts_with("/api/");
     let mut res = next.run(req).await;
+    if is_api {
+        res.headers_mut().entry(header::CACHE_CONTROL).or_insert(header::HeaderValue::from_static("no-store"));
+    }
     let is_html = res
         .headers()
         .get(header::CONTENT_TYPE)
@@ -183,9 +234,10 @@ async fn html_headers(req: Request, next: Next) -> Response {
     res
 }
 
-/// Protección CSRF: los formularios solo se aceptan desde el mismo sitio.
+/// Protección CSRF: los formularios con sesión solo se aceptan desde el mismo sitio.
+/// Las peticiones autenticadas con cabecera `Authorization: Bearer ...` no usan cookies.
 async fn same_origin(State(state): State<AppState>, req: Request, next: Next) -> Response {
-    if req.method() != Method::GET && req.method() != Method::HEAD {
+    if req.method() != Method::GET && req.method() != Method::HEAD && !req.headers().contains_key(header::AUTHORIZATION) {
         let host = req.headers().get(header::HOST).and_then(|h| h.to_str().ok()).unwrap_or("");
         let origin = req
             .headers()

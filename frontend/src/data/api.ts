@@ -5,6 +5,7 @@ import type { FleetData } from '@/types/fleet'
 import type {
   Checklist,
   ChecklistTemplateForm,
+  CreatedApiKey,
   Invitation,
   ListItemForm,
   MemberForm,
@@ -197,4 +198,21 @@ export async function uploadFiles(entryId: string, files: File[]): Promise<void>
 
 export async function deleteFile(id: string): Promise<void> {
   await request(`attachments/${id}`, { method: 'DELETE' })
+}
+
+export async function createApiKey(body: {
+  name: string
+  memberId?: string
+  expiresInDays?: number | null
+}): Promise<CreatedApiKey> {
+  const response = await send('POST', 'api-keys', body)
+  return (await response.json()) as CreatedApiKey
+}
+
+export async function updateApiKey(id: string, name: string, active: boolean): Promise<void> {
+  await send('PUT', `api-keys/${id}`, { name, active })
+}
+
+export async function deleteApiKey(id: string): Promise<void> {
+  await request(`api-keys/${id}`, { method: 'DELETE' })
 }

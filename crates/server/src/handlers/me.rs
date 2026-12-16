@@ -120,6 +120,7 @@ pub async fn change_password(
     form: Result<Json<NewPassword>, JsonRejection>,
 ) -> Result<StatusCode, ApiError> {
     let ctx = ctx?;
+    ctx.require_session()?;
     let form = body(form)?;
     check_password(&state, &ctx, &form.current)?;
     if form.password.chars().count() < 8 {
@@ -151,6 +152,7 @@ pub async fn delete(
     form: Result<Json<Confirmation>, JsonRejection>,
 ) -> Result<(CookieJar, StatusCode), ApiError> {
     let ctx = ctx?;
+    ctx.require_session()?;
     check_password(&state, &ctx, &body(form)?.password)?;
     let owned: Vec<Uuid> = ctx.accounts.iter().filter(|a| a.is_owner).map(|a| a.id).collect();
     for id in owned {

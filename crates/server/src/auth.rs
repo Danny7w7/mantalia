@@ -6,6 +6,7 @@ use argon2::password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, Salt
 use argon2::Argon2;
 use axum::extract::FromRequestParts;
 use axum::http::request::Parts;
+use axum::http::{header, HeaderMap, Method};
 use axum_extra::extract::cookie::{Cookie, CookieJar, SameSite};
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
@@ -20,6 +21,7 @@ use crate::db::{self, Tx};
 use crate::error::{AppError, AppResult};
 use crate::fmt::Fmt;
 use crate::models::account::{self, AccountRow, UserAccount};
+use crate::models::api_key;
 use crate::models::member::{self, MemberRow, ProfileRow};
 use crate::models::user::{self, UserRow};
 use crate::models::vehicle::{self, VehicleBrief};
@@ -135,6 +137,34 @@ impl axum::extract::OptionalFromRequestParts<AppState> for UserSession {
     }
 }
 
+/// Cómo se autenticó la petición: sesión de navegador o clave Bearer de la API.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AuthKind {
+    Session,
+    ApiKey(Uuid),
+}
+
+/// Extrae el token Bearer si la petición trae cabecera `Authorization`.
+pub fn parse_bearer(headers: &HeaderMap) -> Option<Result<&str, ()>> {
+    let raw = headers.get(header::AUTHORIZATION)?;
+    let value = match raw.to_str() {
+        Ok(v) => v.trim(),
+        Err(_) => return Some(Err(())),
+    };
+    let Some((scheme, token)) = value.split_once(' ') else {
+        return Some(Err(()));
+    };
+    if !scheme.eq_ignore_ascii_case("bearer") {
+        return Some(Err(()));
+    }
+    let token = token.trim();
+    if api_key::valid_token_format(token) {
+        Some(Ok(token))
+    } else {
+        Some(Err(()))
+    }
+}
+
 /// Contexto completo de una petición dentro de una cuenta.
 #[derive(Debug, Clone)]
 pub struct Ctx {
@@ -146,12 +176,17 @@ pub struct Ctx {
     pub profile: ProfileRow,
     pub vehicles: Vec<VehicleBrief>,
     pub fmt: Fmt,
+    pub auth: AuthKind,
 }
 
 impl FromRequestParts<AppState> for Ctx {
     type Rejection = AppError;
 
     async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Self::Rejection> {
+        if let Some(bearer) = parse_bearer(&parts.headers) {
+            let token = bearer.map_err(|_| AppError::UnauthorizedApi)?;
+            return ctx_from_api_key(token, &parts.method, state).await;
+        }
         let session = UserSession::from_request_parts(parts, state).await?;
 
         let mut tx = db::scoped(&state.db, None, Some(session.user.id)).await?;
@@ -189,11 +224,71 @@ impl FromRequestParts<AppState> for Ctx {
             profile,
             vehicles,
             fmt,
+            auth: AuthKind::Session,
         })
     }
 }
 
+async fn ctx_from_api_key(token: &str, method: &Method, state: &AppState) -> AppResult<Ctx> {
+    let hash = api_key::hash_token(token);
+    let key = api_key::resolve_by_hash(&state.db, &hash).await?.ok_or(AppError::UnauthorizedApi)?;
+    let is_write = !matches!(*method, Method::GET | Method::HEAD);
+    state.limits.api(key.id, is_write)?;
+
+    let mut tx = db::scoped(&state.db, None, Some(key.user_id)).await?;
+    let user = user::by_id(&mut tx, key.user_id).await.map_err(|_| AppError::UnauthorizedApi)?;
+    let accounts = account::for_user(&mut tx, key.user_id).await?;
+    tx.commit().await?;
+
+    let mut tx = db::scoped(&state.db, Some(key.account_id), Some(key.user_id)).await?;
+    let account = account::get(&mut tx, key.account_id).await.map_err(|_| AppError::UnauthorizedApi)?;
+    let member = match member::get(&mut tx, key.account_id, key.member_id).await {
+        Ok(m) if m.active && m.has_login && m.user_id == Some(key.user_id) => m,
+        _ => return Err(AppError::UnauthorizedApi),
+    };
+    let profile = member::profile(&mut tx, member.profile_id).await?;
+    let only_assigned = profile.vehicle_scope() == VehicleScope::Assigned;
+    let vehicles = vehicle::accessible(&mut tx, member.id, only_assigned).await?;
+    if key.last_used_at.is_none_or(|t| Utc::now() - t > Duration::seconds(60)) {
+        let _ = api_key::touch_last_used(&mut tx, key.id).await;
+    }
+    tx.commit().await?;
+
+    let fmt = Fmt::from_account(&account);
+    Ok(Ctx {
+        user,
+        token_hash: hash,
+        account,
+        accounts,
+        member,
+        profile,
+        vehicles,
+        fmt,
+        auth: AuthKind::ApiKey(key.id),
+    })
+}
+
 impl Ctx {
+    pub fn is_api_key(&self) -> bool {
+        matches!(self.auth, AuthKind::ApiKey(_))
+    }
+
+    pub fn api_key_id(&self) -> Option<Uuid> {
+        match self.auth {
+            AuthKind::ApiKey(id) => Some(id),
+            AuthKind::Session => None,
+        }
+    }
+
+    /// Operación reservada a la sesión de navegador (no permitida con clave API).
+    pub fn require_session(&self) -> AppResult<()> {
+        if self.is_api_key() {
+            Err(AppError::Forbidden)
+        } else {
+            Ok(())
+        }
+    }
+
     pub fn can(&self, module: Module, action: Action) -> bool {
         self.profile.permissions.0.can(module, action)
     }
@@ -249,5 +344,30 @@ impl Ctx {
 
     pub async fn tx(&self, db: &PgPool) -> sqlx::Result<Tx> {
         db::scoped(db, Some(self.account.id), Some(self.user.id)).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::http::HeaderValue;
+
+    #[test]
+    fn parses_valid_and_invalid_bearer_headers() {
+        let mut headers = HeaderMap::new();
+        assert!(parse_bearer(&headers).is_none());
+
+        let (token, _, _) = api_key::generate_token();
+        headers.insert(header::AUTHORIZATION, HeaderValue::from_str(&format!("Bearer {token}")).unwrap());
+        assert_eq!(parse_bearer(&headers), Some(Ok(token.as_str())));
+
+        headers.insert(header::AUTHORIZATION, HeaderValue::from_str(&format!("bearer {token}")).unwrap());
+        assert_eq!(parse_bearer(&headers), Some(Ok(token.as_str())));
+
+        headers.insert(header::AUTHORIZATION, HeaderValue::from_static("Basic abc123"));
+        assert_eq!(parse_bearer(&headers), Some(Err(())));
+
+        headers.insert(header::AUTHORIZATION, HeaderValue::from_static("Bearer invalid-token"));
+        assert_eq!(parse_bearer(&headers), Some(Err(())));
     }
 }

@@ -1,0 +1,147 @@
+import io
+import json
+import tempfile
+import unittest
+import urllib.error
+from pathlib import Path
+from unittest import mock
+
+import mantalia_api
+
+
+class FakeResponse:
+    def __init__(self, status: int, body: bytes):
+        self.status = status
+        self._body = body
+
+    def read(self) -> bytes:
+        return self._body
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+
+class MantaliaApiCliTests(unittest.TestCase):
+    def test_load_local_env_parses_comments_and_quotes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            env_file = Path(tmp) / "api.env"
+            env_file.write_text(
+                '# Comentario\nMANTALIA_API_URL="https://mantalia.example.com/"\n'
+                "MANTALIA_API_TOKEN='mnt_" + "a" * 64 + "'\n",
+                encoding="utf-8",
+            )
+            parsed = mantalia_api.load_local_env((env_file,))
+            self.assertEqual(parsed["MANTALIA_API_URL"], "https://mantalia.example.com/")
+            self.assertEqual(parsed["MANTALIA_API_TOKEN"], "mnt_" + "a" * 64)
+
+    def test_api_request_sends_bearer_and_idempotency_key_on_post(self):
+        captured = {}
+
+        def fake_urlopen(req, timeout=60):
+            captured["url"] = req.full_url
+            captured["method"] = req.get_method()
+            captured["headers"] = {k.lower(): v for k, v in req.header_items()}
+            captured["body"] = json.loads(req.data.decode("utf-8"))
+            return FakeResponse(201, b'{"id":"123","repeated":false}')
+
+        with mock.patch("urllib.request.urlopen", side_effect=fake_urlopen):
+            status, body = mantalia_api.api_request(
+                "https://mantalia.example.com",
+                "mnt_" + "b" * 64,
+                "POST",
+                "/api/v1/readings",
+                payload={"vehicleId": "abc", "odometer": 1500},
+                idempotency_key="018f0000-0000-7000-8000-000000000001",
+            )
+
+        self.assertEqual(status, 201)
+        self.assertEqual(body["id"], "123")
+        self.assertEqual(captured["url"], "https://mantalia.example.com/api/v1/readings")
+        self.assertEqual(captured["headers"]["authorization"], "Bearer mnt_" + "b" * 64)
+        self.assertEqual(captured["headers"]["idempotency-key"], "018f0000-0000-7000-8000-000000000001")
+        self.assertEqual(captured["body"]["odometer"], 1500)
+
+    def test_api_request_retries_on_429(self):
+        attempts = {"n": 0}
+
+        def fake_urlopen(req, timeout=60):
+            attempts["n"] += 1
+            if attempts["n"] == 1:
+                raise urllib.error.HTTPError(
+                    req.full_url,
+                    429,
+                    "Too Many Requests",
+                    {"Retry-After": "1"},
+                    io.BytesIO(b'{"error":{"code":"rate_limited","message":"Espera"}}'),
+                )
+            return FakeResponse(200, b'{"ok":true}')
+
+        with mock.patch("urllib.request.urlopen", side_effect=fake_urlopen), mock.patch("time.sleep") as slept:
+            status, body = mantalia_api.api_request(
+                "https://mantalia.example.com",
+                "mnt_" + "c" * 64,
+                "GET",
+                "/api/v1/health",
+            )
+
+        self.assertEqual(status, 200)
+        self.assertTrue(body["ok"])
+        self.assertEqual(attempts["n"], 2)
+        slept.assert_called_once_with(1)
+
+    def test_validate_actions_list_and_dry_run(self):
+        self.assertTrue(mantalia_api.validate_actions_list([]))
+        self.assertTrue(mantalia_api.validate_actions_list([{"no_type": 1}]))
+        self.assertEqual(mantalia_api.validate_actions_list([{"type": "reading/added"}]), [])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            batch = Path(tmp) / "batch.json"
+            batch.write_text('[{"type":"reading/added","reading":{}}]', encoding="utf-8")
+            buf = io.StringIO()
+            with mock.patch("sys.stdout", buf):
+                mantalia_api.main(["acciones", str(batch), "--dry-run"])
+            self.assertIn("[dry-run] 1 acciones listas", buf.getvalue())
+            self.assertIn("reading/added", buf.getvalue())
+
+    def test_build_multipart_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            sample = Path(tmp) / "factura.pdf"
+            sample.write_bytes(b"%PDF-1.4 sample")
+            body, content_type = mantalia_api.build_multipart_file("files", sample)
+            self.assertTrue(content_type.startswith("multipart/form-data; boundary="))
+            self.assertIn(b'name="files"; filename="factura.pdf"', body)
+            self.assertIn(b"%PDF-1.4 sample", body)
+
+    def test_format_summary_text(self):
+        text = mantalia_api.format_summary_text(
+            {
+                "account": "Flota Demo",
+                "today": "2026-12-16",
+                "currency": "COP",
+                "counts": {"activeVehicles": 1, "inactiveVehicles": 0, "drivers": 1, "openContracts": 1},
+                "month": {"year": 2026, "month": 12, "paymentsTotal": 350000, "expensesTotal": 50000, "refuelsTotal": 0, "maintenanceTotal": 45000},
+                "vehicles": [
+                    {
+                        "id": "v1",
+                        "plate": "ABC123",
+                        "brand": "Honda",
+                        "model": "CB125F",
+                        "status": "active",
+                        "odometer": 12500,
+                        "distanceUnit": "km",
+                        "driverName": "Carlos",
+                    }
+                ],
+                "alerts": {"documents": [], "maintenance": []},
+            }
+        )
+        self.assertIn("Flota Demo", text)
+        self.assertIn("ABC123", text)
+        self.assertIn("Sin alertas", text)
+
+
+if __name__ == "__main__":
+    unittest.main()
