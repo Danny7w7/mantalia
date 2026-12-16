@@ -7,11 +7,16 @@ import type { FleetData } from '@/types/fleet'
 
 /**
  * El formulario que pide la dirección: `?new=expense&vehicle=…` o
- * `?edit=expense&id=…`. Así enlazan las páginas del servidor.
+ * `?edit=expense&id=…`, o el detalle de un registro con `?open=…`. Aquí llevan las
+ * direcciones de las páginas que había antes.
  */
 export function linkedModal(params: URLSearchParams, data: FleetData): ModalState | null {
   const vehicleId = data.vehicles.find((v) => v.id === params.get('vehicle'))?.id
+  const entryId = params.get('open')
+  if (entryId) return { kind: 'entry', entryId }
   switch (params.get('new')) {
+    case 'account':
+      return { kind: 'account' }
     case 'expense':
       return { kind: 'expense', vehicleId }
     case 'refuel':
@@ -90,7 +95,7 @@ export function useLinkedModal() {
   const { openModal } = useUi()
   const [params, setParams] = useSearchParams()
   useEffect(() => {
-    if (status !== 'ready' || !(params.has('new') || params.has('edit'))) return
+    if (status !== 'ready' || !['new', 'edit', 'open'].some((name) => params.has(name))) return
     const modal = linkedModal(params, data)
     if (modal) openModal(modal)
     else toast.error('No se encontró el registro')

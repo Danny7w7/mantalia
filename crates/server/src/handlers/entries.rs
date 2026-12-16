@@ -1,68 +1,26 @@
-//! Páginas de los registros: ver y borrar cualquiera, abrir los formularios del panel.
+//! Un registro de cualquier tipo: verlo, borrarlo y sus archivos.
 
-use askama::Template;
-use axum::extract::{Multipart, Path, Query, State};
-use axum::http::header;
-use axum::response::{IntoResponse, Redirect, Response};
-use axum_extra::extract::CookieJar;
+use axum::extract::{Multipart, Path, State};
+use axum::http::{header, StatusCode};
+use axum::response::{IntoResponse, Response};
+use axum::Json;
 use chrono::{DateTime, NaiveDateTime, Utc};
 use mantalia_core::checklist;
 use mantalia_core::odometer::{self, OdometerProblem};
 use mantalia_core::permissions::Action;
 use mantalia_core::units::DistanceUnit;
+use serde::Serialize;
 use uuid::Uuid;
 
-use super::{done, render, PANEL};
+use super::api::ApiError;
 use crate::auth::Ctx;
 use crate::error::{AppError, AppResult};
 use crate::fmt::Fmt;
-use crate::forms::{self, FormErrors, FormValues, Upload};
+use crate::forms::{self, FormErrors, Upload};
 use crate::models::attachment::{self, AttachmentRow};
 use crate::models::entry::{self, Entry, EntryKind};
-use crate::models::vehicle::VehicleBrief;
 use crate::views::{self, InsightView};
 use crate::{stats, AppState};
-
-// ---------------------------------------------------------------------------
-// Elegir el tipo de registro
-// ---------------------------------------------------------------------------
-
-pub struct KindTile {
-    pub kind: &'static str,
-    pub label: &'static str,
-    pub hint: &'static str,
-}
-
-#[derive(Template)]
-#[template(path = "entries/choose.html")]
-struct ChoosePage {
-    ctx: Ctx,
-    nav: &'static str,
-    kinds: Vec<KindTile>,
-}
-
-pub async fn choose_kind(ctx: Ctx) -> AppResult<Response> {
-    let kinds: Vec<KindTile> = EntryKind::ALL
-        .into_iter()
-        .filter(|k| ctx.can(k.module(), Action::Create))
-        .map(|k| KindTile { kind: k.as_str(), label: k.label(), hint: k.hint() })
-        .collect();
-    if kinds.is_empty() {
-        return Err(AppError::Forbidden);
-    }
-    Ok(render(&ChoosePage { ctx, nav: "history", kinds })?.into_response())
-}
-
-// ---------------------------------------------------------------------------
-// Formulario
-// ---------------------------------------------------------------------------
-
-pub struct FileView {
-    pub id: String,
-    pub name: String,
-    pub size: String,
-    pub is_image: bool,
-}
 
 pub const CARGO_TYPES: [(&str, &str); 12] = [
     ("general", "Carga general"),
@@ -101,24 +59,6 @@ pub fn cargo_unit_label(code: &str) -> &str {
     CARGO_UNITS.iter().find(|(c, _)| *c == code).map(|(_, l)| *l).unwrap_or(code)
 }
 
-fn vehicle_from(ctx: &Ctx, value: &str) -> Option<VehicleBrief> {
-    Uuid::parse_str(value).ok().and_then(|id| ctx.vehicles.iter().find(|v| v.id == id).cloned())
-}
-
-/// Abre en el panel el formulario de ese tipo de registro.
-pub async fn new_page(
-    ctx: Ctx,
-    Path(kind): Path<String>,
-    Query(q): Query<Vec<(String, String)>>,
-) -> AppResult<Response> {
-    let kind = EntryKind::parse(&kind).ok_or(AppError::NotFound)?;
-    ctx.require(kind.module(), Action::Create)?;
-    let q = FormValues::new(q);
-    let vehicle = vehicle_from(&ctx, q.get("vehicle")).filter(|v| v.active).or_else(|| ctx.current.clone());
-    let vehicle = vehicle.filter(|v| v.active).map(|v| format!("&vehicle={}", v.id)).unwrap_or_default();
-    Ok(Redirect::to(&format!("{PANEL}?new={}{vehicle}", kind.as_str())).into_response())
-}
-
 fn check_visible(ctx: &Ctx, e: &Entry) -> AppResult<()> {
     ctx.vehicle(e.row.vehicle_id)?;
     if let Some(own) = ctx.own_scope() {
@@ -127,22 +67,6 @@ fn check_visible(ctx: &Ctx, e: &Entry) -> AppResult<()> {
         }
     }
     Ok(())
-}
-
-pub async fn edit_page(State(state): State<AppState>, ctx: Ctx, Path(id): Path<Uuid>) -> AppResult<Response> {
-    let mut tx = ctx.tx(&state.db).await?;
-    let e = entry::get(&mut tx, id).await?;
-    tx.commit().await?;
-    check_visible(&ctx, &e)?;
-    ctx.require(e.kind().module(), Action::Edit)?;
-    // El panel solo trabaja con los vehículos activos.
-    if !ctx.vehicle(e.row.vehicle_id)?.active {
-        return Err(AppError::BadRequest("el vehículo está inactivo. Actívalo para corregir este registro".into()));
-    }
-    if e.kind() == EntryKind::Route && !e.is_plain_route() {
-        return Err(AppError::BadRequest("esta ruta tiene trayecto, carga o valor: se puede ver o borrar, pero ya no se corrige".into()));
-    }
-    Ok(Redirect::to(&format!("{PANEL}?edit={}&id={id}", e.kind().as_str())).into_response())
 }
 
 fn naive_to_local(fmt: &Fmt, t: NaiveDateTime) -> String {
@@ -256,84 +180,88 @@ pub async fn remove_files(state: &AppState, keys: &[String]) {
     }
 }
 
-pub async fn delete(State(state): State<AppState>, ctx: Ctx, Path(id): Path<Uuid>) -> AppResult<Response> {
-    let mut tx = ctx.tx(&state.db).await?;
-    let e = entry::get(&mut tx, id).await?;
-    check_visible(&ctx, &e)?;
-    ctx.require(e.kind().module(), Action::Delete)?;
-    let keys = attachment::storage_keys_for_entry(&mut tx, id).await?;
-    entry::delete(&mut tx, id).await?;
-    tx.commit().await?;
-    remove_files(&state, &keys).await;
-    Ok(Redirect::to(&format!("{PANEL}historico?done=deleted")).into_response())
-}
-
 // ---------------------------------------------------------------------------
 // Detalle
 // ---------------------------------------------------------------------------
 
+#[derive(Serialize)]
 pub struct Detail {
-    pub label: String,
-    pub value: String,
+    label: String,
+    value: String,
 }
 
 fn d(label: &str, value: impl Into<String>) -> Detail {
     Detail { label: label.to_string(), value: value.into() }
 }
 
+#[derive(Serialize)]
+pub struct Section {
+    /// Vacío en los datos generales.
+    title: String,
+    rows: Vec<Detail>,
+}
+
+#[derive(Serialize)]
 pub struct AnswerView {
-    pub question: String,
-    pub answer: String,
-    pub changed: bool,
+    question: String,
+    answer: String,
+    /// Distinta de la del checklist anterior.
+    changed: bool,
 }
 
-pub struct InstallmentView {
-    pub number: i32,
-    pub date: String,
-    pub amount: String,
-    pub past: bool,
+#[derive(Serialize)]
+pub struct FileView {
+    id: Uuid,
+    name: String,
 }
 
-#[derive(Template)]
-#[template(path = "entries/show.html")]
-struct ShowPage {
-    ctx: Ctx,
-    nav: &'static str,
-    id: String,
+/// Un registro de cualquier tipo, con los formatos de la cuenta.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EntryView {
+    id: Uuid,
     kind: &'static str,
-    kind_label: &'static str,
     title: String,
     amount: String,
     amount_class: &'static str,
-    when: String,
-    vehicle: String,
-    details: Vec<Detail>,
-    items: Vec<Detail>,
-    lines: Vec<Vec<Detail>>,
-    stops: Vec<Detail>,
-    installments: Vec<InstallmentView>,
+    sections: Vec<Section>,
     answers: Vec<AnswerView>,
-    files: Vec<FileView>,
     insight: Option<InsightView>,
-    notes: String,
+    note: String,
+    files: Vec<FileView>,
+    /// Por qué no se puede corregir, aunque el perfil lo permita.
+    locked: &'static str,
     can_edit: bool,
-    /// El panel tiene con qué corregirlo.
-    can_fix: bool,
     can_delete: bool,
+    can_attach: bool,
 }
 
-pub async fn show(State(state): State<AppState>, ctx: Ctx, Path(id): Path<Uuid>) -> AppResult<Response> {
+/// Quien registra sin permiso de editar también adjunta el recibo de lo que registró.
+fn can_attach(ctx: &Ctx, e: &Entry) -> bool {
+    let module = e.kind().module();
+    ctx.can(module, Action::Edit) || (e.row.created_by == Some(ctx.member.id) && ctx.can(module, Action::Create))
+}
+
+pub async fn show(
+    State(state): State<AppState>,
+    ctx: Result<Ctx, AppError>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<EntryView>, ApiError> {
+    Ok(Json(view(&state, &ctx?, id).await?))
+}
+
+async fn view(state: &AppState, ctx: &Ctx, id: Uuid) -> AppResult<EntryView> {
     let mut tx = ctx.tx(&state.db).await?;
     let e = entry::get(&mut tx, id).await?;
-    check_visible(&ctx, &e)?;
+    check_visible(ctx, &e)?;
     let kind = e.kind();
     ctx.require(kind.module(), Action::View)?;
-    let veh = ctx.vehicle(e.row.vehicle_id)?.clone();
+    let veh = ctx.vehicle(e.row.vehicle_id)?;
     let unit = veh.unit();
     let fmt = &ctx.fmt;
     let r = &e.row;
 
-    let mut details = Vec::new();
+    let mut details = vec![d("Vehículo", veh.display()), d("Fecha", fmt.datetime(&r.occurred_at))];
     if let Some(o) = r.odometer {
         details.push(d(if kind == EntryKind::Route { "Odómetro inicial" } else { unit.meter_name() }, format!("{} {}", fmt.odo(&o), unit.label())));
     }
@@ -353,7 +281,7 @@ pub async fn show(State(state): State<AppState>, ctx: Ctx, Path(id): Path<Uuid>)
             .await?;
             let refs: Vec<&Entry> = refuels.iter().collect();
             let cycles = stats::cycles_for_vehicle(&refs, unit, fmt);
-            insight = views::refuel_insights(&ctx, &cycles, unit).remove(&e.row.id);
+            insight = views::refuel_insights(ctx, &cycles, unit).remove(&e.row.id);
         }
         EntryKind::Expense | EntryKind::Service => {
             if let Some(p) = &r.place_name {
@@ -426,8 +354,8 @@ pub async fn show(State(state): State<AppState>, ctx: Ctx, Path(id): Path<Uuid>)
         details.push(d("Descuento", fmt.money(&r.discount)));
     }
 
-    let items = e.items.iter().map(|i| d(&i.type_name, fmt.money(&i.amount))).collect();
-    let lines = e
+    let items: Vec<Detail> = e.items.iter().map(|i| d(&i.type_name, fmt.money(&i.amount))).collect();
+    let lines: Vec<Vec<Detail>> = e
         .lines
         .iter()
         .map(|l| {
@@ -448,7 +376,7 @@ pub async fn show(State(state): State<AppState>, ctx: Ctx, Path(id): Path<Uuid>)
             out
         })
         .collect();
-    let stops = e
+    let stops: Vec<Detail> = e
         .stops
         .iter()
         .map(|s| {
@@ -458,11 +386,10 @@ pub async fn show(State(state): State<AppState>, ctx: Ctx, Path(id): Path<Uuid>)
             )
         })
         .collect();
-    let today = fmt.today();
-    let installments = e
+    let installments: Vec<Detail> = e
         .installments
         .iter()
-        .map(|i| InstallmentView { number: i.number, date: fmt.date(&i.due_date), amount: fmt.money(&i.amount), past: i.due_date <= today })
+        .map(|i| d(&format!("{}. {}", i.number, fmt.date(&i.due_date)), fmt.money(&i.amount)))
         .collect();
 
     let mut answers = Vec::new();
@@ -483,7 +410,7 @@ pub async fn show(State(state): State<AppState>, ctx: Ctx, Path(id): Path<Uuid>)
     let files: Vec<FileView> = attachment::for_entry(&mut tx, id)
         .await?
         .into_iter()
-        .map(|a: AttachmentRow| FileView { id: a.id.to_string(), size: fmt.bytes(&a.size_bytes), is_image: a.is_image(), name: a.file_name })
+        .map(|a: AttachmentRow| FileView { id: a.id, name: a.file_name })
         .collect();
     tx.commit().await?;
 
@@ -494,47 +421,64 @@ pub async fn show(State(state): State<AppState>, ctx: Ctx, Path(id): Path<Uuid>)
         EntryKind::Reading | EntryKind::Checklist | EntryKind::Route => (String::new(), ""),
         _ => (fmt.money(&r.amount), "neg"),
     };
-    let page = ShowPage {
-        nav: "history",
-        id: id.to_string(),
+    let mut sections = vec![Section { title: String::new(), rows: details }];
+    let mut add = |title: &str, rows: Vec<Detail>| {
+        if !rows.is_empty() {
+            sections.push(Section { title: title.into(), rows });
+        }
+    };
+    for (i, line) in lines.into_iter().enumerate() {
+        add(if i == 0 { "Combustible" } else { "Segundo tanque" }, line);
+    }
+    add("Detalle", items);
+    add("Paradas", stops);
+    add("Cuotas", installments);
+    let locked = if !veh.active {
+        "El vehículo está inactivo. Actívalo para corregir este registro."
+    } else if kind == EntryKind::Route && !e.is_plain_route() {
+        "Las rutas con trayecto, carga o valor ya no se corrigen."
+    } else {
+        ""
+    };
+    Ok(EntryView {
+        id,
         kind: kind.as_str(),
-        kind_label: kind.label(),
         title: e.headline(),
         amount,
         amount_class,
-        when: fmt.datetime(&r.occurred_at),
-        vehicle: veh.display(),
-        details,
-        items,
-        lines,
-        stops,
-        installments,
+        sections,
         answers,
-        files,
         insight,
-        notes: r.notes.clone().unwrap_or_default(),
+        note: r.notes.clone().unwrap_or_default(),
+        files,
+        locked,
         can_edit: ctx.can(kind.module(), Action::Edit),
-        can_fix: kind != EntryKind::Route || e.is_plain_route(),
         can_delete: ctx.can(kind.module(), Action::Delete),
-        ctx,
-    };
-    Ok(render(&page)?.into_response())
+        can_attach: can_attach(ctx, &e),
+    })
+}
+
+/// Borra un registro de cualquier vehículo, también de uno inactivo.
+pub async fn delete(
+    State(state): State<AppState>,
+    ctx: Result<Ctx, AppError>,
+    Path(id): Path<Uuid>,
+) -> Result<StatusCode, ApiError> {
+    let ctx = ctx?;
+    let mut tx = ctx.tx(&state.db).await.map_err(AppError::from)?;
+    let e = entry::get(&mut tx, id).await.map_err(AppError::from)?;
+    check_visible(&ctx, &e)?;
+    ctx.require(e.kind().module(), Action::Delete)?;
+    let keys = attachment::storage_keys_for_entry(&mut tx, id).await.map_err(AppError::from)?;
+    entry::delete(&mut tx, id).await.map_err(AppError::from)?;
+    tx.commit().await.map_err(AppError::from)?;
+    remove_files(&state, &keys).await;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 // ---------------------------------------------------------------------------
 // Adjuntos
 // ---------------------------------------------------------------------------
-
-pub async fn upload(
-    State(state): State<AppState>,
-    ctx: Ctx,
-    jar: CookieJar,
-    Path(id): Path<Uuid>,
-    mp: Multipart,
-) -> AppResult<Response> {
-    add_files(&state, &ctx, id, mp).await?;
-    Ok(done(jar, "Archivos agregados.", &format!("/entries/{id}")).into_response())
-}
 
 /// Agrega a un registro los archivos de un formulario.
 pub async fn add_files(state: &AppState, ctx: &Ctx, id: Uuid, mp: Multipart) -> AppResult<()> {
@@ -542,10 +486,8 @@ pub async fn add_files(state: &AppState, ctx: &Ctx, id: Uuid, mp: Multipart) -> 
     let mut tx = ctx.tx(&state.db).await?;
     let e = entry::get(&mut tx, id).await?;
     check_visible(ctx, &e)?;
-    // Quien registra sin permiso de editar también adjunta el recibo de lo que registró.
-    let mine = e.row.created_by == Some(ctx.member.id) && ctx.can(e.kind().module(), Action::Create);
-    if !mine {
-        ctx.require(e.kind().module(), Action::Edit)?;
+    if !can_attach(ctx, &e) {
+        return Err(AppError::Forbidden);
     }
     let mut errors = FormErrors::default();
     check_uploads(&uploads, &mut errors);
@@ -593,16 +535,6 @@ pub async fn download(State(state): State<AppState>, ctx: Ctx, Path(id): Path<Uu
         bytes,
     )
         .into_response())
-}
-
-pub async fn delete_attachment(
-    State(state): State<AppState>,
-    ctx: Ctx,
-    jar: CookieJar,
-    Path(id): Path<Uuid>,
-) -> AppResult<Response> {
-    let entry_id = remove_file(&state, &ctx, id).await?;
-    Ok(done(jar, "Archivo borrado.", &format!("/entries/{entry_id}")).into_response())
 }
 
 /// Borra un adjunto y devuelve el registro al que pertenecía.

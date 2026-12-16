@@ -1,7 +1,7 @@
 {% extends "public_base.html" %}
 {% block title %}Entrar{% endblock %}
 {% block content %}
-<section class="auth-card">
+<section class="card">
   <h1>Entrar a Mantalia</h1>
   {% for g in errors.general %}<div class="alert error">{{ g }}</div>{% endfor %}
   {% if let Some(n) = notice %}<div class="alert">{{ n }}</div>{% endif %}
@@ -15,6 +15,6 @@
     </label>
     <button type="submit" class="btn primary block">Entrar</button>
   </form>
-  <p class="muted center"><a href="/forgot-password">Olvidé mi contraseña</a> · <a href="/register">Crear cuenta</a></p>
+  <p class="muted center links"><a href="/forgot-password">Olvidé mi contraseña</a> · <a href="/register">Crear cuenta</a></p>
 </section>
 {% endblock %}

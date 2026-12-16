@@ -3,6 +3,7 @@ import { buildSeed } from '@/data/seed'
 import { historyModal } from '@/lib/history'
 
 const data = buildSeed('2026-05-20')
+const entry = { kind: 'entry', entryId: 'x' }
 
 describe('abrir un registro del histórico', () => {
   it('abre el detalle que tiene el panel', () => {
@@ -41,13 +42,13 @@ describe('abrir un registro del histórico', () => {
       kind: 'checklist-detail',
       checklistId: 'x',
     })
-    expect(historyModal({ ...item, vehicleId: 'inactivo' }, data)).toBeNull()
+    expect(historyModal({ ...item, vehicleId: 'inactivo' }, data)).toEqual(entry)
   })
 
-  it('deja a su página lo que el panel no tiene', () => {
+  it('abre el detalle general de lo que no viene con la flota', () => {
     const item = { id: 'x', vehicleId: 'y' }
-    expect(historyModal({ ...item, kind: 'route' }, data)).toBeNull()
-    expect(historyModal({ ...item, kind: 'expense' }, data)).toBeNull()
-    expect(historyModal({ ...item, kind: 'service' }, data)).toBeNull()
+    expect(historyModal({ ...item, kind: 'route' }, data)).toEqual(entry)
+    expect(historyModal({ ...item, kind: 'expense' }, data)).toEqual(entry)
+    expect(historyModal({ ...item, kind: 'service' }, data)).toEqual(entry)
   })
 })

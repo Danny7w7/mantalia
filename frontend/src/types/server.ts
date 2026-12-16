@@ -41,6 +41,31 @@ export interface HistoryItem {
   attachments: number
 }
 
+interface EntryRow {
+  label: string
+  value: string
+}
+
+/** Un registro de cualquier tipo, también de un vehículo inactivo. */
+export interface EntryView {
+  id: string
+  kind: EntryKind
+  title: string
+  amount: string
+  amountClass: HistoryItem['amountClass']
+  /** Los datos generales van primero y sin título. */
+  sections: { title: string; rows: EntryRow[] }[]
+  answers: { question: string; answer: string; changed: boolean }[]
+  insight: RefuelInsight | null
+  note: string
+  files: { id: string; name: string }[]
+  /** Por qué no se puede corregir. */
+  locked: string
+  canEdit: boolean
+  canDelete: boolean
+  canAttach: boolean
+}
+
 export interface HistoryMonth {
   title: string
   cost: string

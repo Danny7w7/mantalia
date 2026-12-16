@@ -3,19 +3,21 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#0B0F14">
+<meta name="color-scheme" content="dark">
 <title>{% block title %}Mantalia{% endblock %} · Mantalia</title>
 <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="/static/app.css">
+<link rel="stylesheet" href="/static/public.css">
 </head>
-<body class="public">
-<header class="public-top">
-  <a class="brand" href="/"><span class="brand-mark" aria-hidden="true"></span>Mantalia</a>
-  <nav>{% block topnav %}<a href="/login">Entrar</a><a class="btn primary small" href="/register">Crear cuenta</a>{% endblock %}</nav>
+<body>
+<header class="top">
+  <a class="brand" href="/"><img src="/static/favicon.svg" alt="" width="32" height="32">Mantalia</a>
+  <nav>{% block topnav %}<a href="/login">Entrar</a><a class="btn" href="/register">Crear cuenta</a>{% endblock %}</nav>
 </header>
-<main class="public-main">
+<main>
 {% block content %}{% endblock %}
 </main>
-<footer class="public-foot">Mantalia · Control de flotas y vehículos</footer>
-<script src="/static/app.js" defer></script>
+<footer>Mantalia · Control de flotas y vehículos</footer>
+<script src="/static/public.js" defer></script>
 </body>
 </html>

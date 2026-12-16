@@ -12,11 +12,23 @@ interface FilesFieldProps {
   /** Los que se suben al guardar. */
   pending?: File[]
   onAdd: (files: File[]) => void
+  /** Los guardados, si no vienen con la flota. */
+  stored?: { id: string; name: string }[]
+  canAdd?: boolean
+  canRemove?: boolean
   onDiscard?: (file: File) => void
 }
 
 /** Fotos y recibos de un registro: los que ya tiene y los que se van a subir. */
-export function FilesField({ entryIds, pending = [], onAdd, onDiscard }: FilesFieldProps) {
+export function FilesField({
+  entryIds,
+  pending = [],
+  onAdd,
+  onDiscard,
+  stored: given,
+  canAdd = true,
+  canRemove = true,
+}: FilesFieldProps) {
   const { data, detach } = useFleet()
   const input = useRef<HTMLInputElement>(null)
   const camera = useRef<HTMLInputElement>(null)
@@ -26,7 +38,8 @@ export function FilesField({ entryIds, pending = [], onAdd, onDiscard }: FilesFi
     // Para poder elegir otra vez el mismo archivo.
     event.target.value = ''
   }
-  const stored = data.attachments.filter((file) => entryIds.includes(file.entryId))
+  const stored = given ?? data.attachments.filter((file) => entryIds.includes(file.entryId))
+  if (!canAdd && stored.length === 0) return null
   return (
     <div className="space-y-2">
       <p className="text-xs font-medium text-ink-secondary">Fotos y archivos (opcional)</p>
@@ -42,16 +55,18 @@ export function FilesField({ entryIds, pending = [], onAdd, onDiscard }: FilesFi
               >
                 {file.name}
               </a>
-              <Button
-                variant="ghost"
-                size="icon"
-                aria-label={`Borrar ${file.name}`}
-                onClick={() => {
-                  if (window.confirm(`¿Borrar «${file.name}»?`)) detach(file.id)
-                }}
-              >
-                <X />
-              </Button>
+              {canRemove && (
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  aria-label={`Borrar ${file.name}`}
+                  onClick={() => {
+                    if (window.confirm(`¿Borrar «${file.name}»?`)) detach(file.id)
+                  }}
+                >
+                  <X />
+                </Button>
+              )}
             </li>
           ))}
           {pending.map((file, i) => (
@@ -70,27 +85,29 @@ export function FilesField({ entryIds, pending = [], onAdd, onDiscard }: FilesFi
         </ul>
       )}
       <input ref={input} type="file" multiple hidden accept={ACCEPT} onChange={pick} />
-      <div className="flex flex-wrap gap-2">
-        {touch && (
-          <>
-            {/* Pedir JPEG hace que el iPhone convierta sus fotos. */}
-            <input
-              ref={camera}
-              type="file"
-              hidden
-              accept="image/jpeg"
-              capture="environment"
-              onChange={pick}
-            />
-            <Button size="touch" onClick={() => camera.current?.click()}>
-              <Camera /> Tomar foto
-            </Button>
-          </>
-        )}
-        <Button size={touch ? 'touch' : 'sm'} onClick={() => input.current?.click()}>
-          <Paperclip /> Agregar archivo
-        </Button>
-      </div>
+      {canAdd && (
+        <div className="flex flex-wrap gap-2">
+          {touch && (
+            <>
+              {/* Pedir JPEG hace que el iPhone convierta sus fotos. */}
+              <input
+                ref={camera}
+                type="file"
+                hidden
+                accept="image/jpeg"
+                capture="environment"
+                onChange={pick}
+              />
+              <Button size="touch" onClick={() => camera.current?.click()}>
+                <Camera /> Tomar foto
+              </Button>
+            </>
+          )}
+          <Button size={touch ? 'touch' : 'sm'} onClick={() => input.current?.click()}>
+            <Paperclip /> Agregar archivo
+          </Button>
+        </div>
+      )}
     </div>
   )
 }

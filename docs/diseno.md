@@ -29,7 +29,7 @@ país.
 ## 3. Arquitectura
 
 ```
-Navegador ── HTML + un poco de JavaScript ──► mantalia-server (Axum + Askama)
+Navegador ── panel (React) y páginas HTML ──► mantalia-server (Axum + Askama)
                                                 │         │
                                     mantalia-core        SQLx
                                 (reglas y cálculos)        │
@@ -40,7 +40,7 @@ Navegador ── HTML + un poco de JavaScript ──► mantalia-server (Axum + 
 |---|---|
 | Servidor web | Axum + Tokio |
 | Panel de operación | React + TypeScript en `frontend/`; el servidor lo publica en `/panel/` y le responde en `/api/` |
-| Páginas | Plantillas Askama (se compilan con Rust) y JavaScript sin librerías |
+| Páginas sin sesión | Plantillas Askama (se compilan con Rust) |
 | Base de datos | PostgreSQL 16 + SQLx. Las migraciones van dentro del binario y se aplican al arrancar |
 | Sesiones | Cookie; en la base solo se guarda el hash |
 | Contraseñas | Argon2 |
@@ -57,17 +57,19 @@ crates/server/src/
   stats.rs          distancias y consumos a partir de los registros
   jobs.rs           tareas programadas
 crates/server/templates/   HTML
-crates/server/static/      CSS, JS, gráficas
+crates/server/static/      estilos, letra e icono de esas páginas
 migrations/
 ```
 
 ### Panel de operación
 
 Es la entrada principal: ahí se llega al iniciar sesión, registrarse, crear una cuenta o
-cambiar de cuenta. Las demás páginas se abren desde *Otros registros*, al pie del menú,
-y cubren lo que el panel aún no hace.
+cambiar de cuenta. Es una app de React que habla con el servidor por `/api/…`.
 
-Usa los mismos datos que las páginas: lo que se registra en un lado se ve en el otro.
+El servidor solo dibuja las páginas sin sesión (inicio, entrar, registro, contraseña e
+invitación), la de crear la primera cuenta y la de error. Usan los colores y la letra del
+panel. Las direcciones de las páginas que había antes llevan a lo mismo en el panel
+(`handlers/moved.rs`).
 
 | En el panel | En la base |
 |---|---|
@@ -83,12 +85,11 @@ Usa los mismos datos que las páginas: lo que se registra en un lado se ve en el
 | Checklist | Registro de checklist, con sus respuestas y las preguntas que tenía el formulario |
 | Fotos y archivos | `attachments` del registro |
 
-Los gastos, repostajes, servicios, ingresos, checklists y lecturas se crean y corrigen solo en el panel
-(`EntryKind::in_panel`). Al corregir el pago de un contrato no cambian ni el contrato ni el
+Al corregir el pago de un contrato no cambian ni el contrato ni el
 conductor. Una visita importada puede reunir varios registros de servicio: al corregirla,
-cada uno conserva su descuento, sus cuotas y su método de pago. Sus direcciones viejas, `/entries/new/{tipo}` y
-`/entries/{id}/edit`, abren el formulario del panel con `?new=…` o `?edit=…`. Para corregir uno de un vehículo
-inactivo hay que activarlo.
+cada uno conserva su descuento, sus cuotas y su método de pago.
+Una dirección abre un formulario con `?new=…` o `?edit=…`, y el detalle de un registro con
+`?open=…`. Para corregir uno de un vehículo inactivo hay que activarlo.
 
 Los formularios de los checklists van por `/api/checklist-forms` y cada checklist se pide
 a `/api/checklists/{id}`. Cualquiera con permiso para crear checklists los llena, aunque no
@@ -100,8 +101,8 @@ El histórico y los informes los calcula el servidor (`GET /api/history` y
 `GET /api/reports/{informe}`, que con `format=csv` se bajan como archivo) y el panel los
 dibuja. Incluyen a los vehículos inactivos. Sus filtros van en la dirección con los mismos
 nombres de antes, así que los enlaces viejos a `/history` y `/reports` siguen sirviendo.
-Los registros de vehículos inactivos y las rutas viejas se abren en su página,
-`/entries/{id}`.
+Lo que no viene con la flota, como los registros de vehículos inactivos y las rutas viejas,
+se pide a `GET /api/entries/{id}`: se ve con sus archivos y se puede borrar.
 
 Una ruta es solo lo que recorrió el vehículo: el servidor la suma a lo que marcaba ese día
 y comprueba que no pase de la lectura siguiente. Las que se registraron antes con trayecto,

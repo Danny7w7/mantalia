@@ -13,10 +13,8 @@ pub mod reports;
 pub mod settings;
 
 use askama::Template;
-use axum::response::{Html, Redirect};
-use axum_extra::extract::CookieJar;
+use axum::response::Html;
 
-use crate::auth;
 use crate::error::AppResult;
 
 /// Página principal: a donde se llega al entrar.
@@ -24,9 +22,4 @@ pub const PANEL: &str = "/panel/";
 
 pub fn render<T: Template>(t: &T) -> AppResult<Html<String>> {
     Ok(Html(t.render()?))
-}
-
-/// Redirige y deja un mensaje para la siguiente página.
-pub fn done(jar: CookieJar, message: &str, to: &str) -> (CookieJar, Redirect) {
-    (auth::flash(jar, message), Redirect::to(to))
 }

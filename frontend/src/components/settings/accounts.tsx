@@ -4,18 +4,17 @@ import { StatusPill } from '@/components/fleet/status-pill'
 import { Button } from '@/components/ui/button'
 import { switchAccount } from '@/data/api'
 import { account } from '@/lib/account'
+import { useUi } from '@/store/ui-store'
 
 export function Accounts() {
+  const { openModal } = useUi()
   return (
     <Panel
       title="Mis cuentas"
       description="Cada una tiene sus propios vehículos, usuarios y registros."
       actions={
-        <Button asChild>
-          {/* La misma página con la que empieza un usuario nuevo. */}
-          <a href="/accounts/new">
-            <Plus /> Nueva cuenta
-          </a>
+        <Button onClick={() => openModal({ kind: 'account' })}>
+          <Plus /> Nueva cuenta
         </Button>
       }
     >

@@ -116,6 +116,15 @@ export async function deleteChecklist(checklistId: string): Promise<void> {
   await send('POST', 'fleet/actions', [{ type: 'checklist/removed', checklistId }])
 }
 
+export async function deleteEntry(id: string): Promise<void> {
+  await request(`entries/${id}`, { method: 'DELETE' })
+}
+
+/** Crea otra cuenta y deja la sesión en ella. */
+export async function createAccount(name: string, country: string): Promise<void> {
+  await send('POST', 'accounts', { name, country })
+}
+
 export async function saveSettings(values: SettingsValues): Promise<void> {
   await send('PUT', 'settings', values)
 }

@@ -50,10 +50,14 @@ pub async fn get(c: &mut PgConnection, id: Uuid) -> sqlx::Result<AccountRow> {
         .await
 }
 
+/// Los códigos que quedan fuera son de países que ya no existen (la RDA, la URSS…) y
+/// saldrían repetidos, con dólares.
 pub async fn countries(c: &mut PgConnection) -> sqlx::Result<Vec<Country>> {
     sqlx::query_as::<_, Country>(
         "SELECT code::text, name, currency_code::text, timezone, distance_unit, volume_unit, consumption_unit, date_format
-         FROM countries ORDER BY name",
+         FROM countries
+         WHERE code NOT IN ('AN', 'BU', 'CS', 'DD', 'DY', 'FX', 'HV', 'NH', 'RH', 'SU', 'TP', 'UK', 'VD', 'YD', 'YU', 'ZR')
+         ORDER BY name",
     )
     .fetch_all(c)
     .await

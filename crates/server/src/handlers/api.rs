@@ -1510,12 +1510,6 @@ impl Change<'_> {
         self.files.extend(attachment::storage_keys_for_vehicle(&mut self.tx, id).await?);
         vehicle::delete(&mut self.tx, id).await?;
         self.vehicles.remove(&id);
-        if self.ctx.is_current(&id) {
-            sqlx::query("UPDATE sessions SET vehicle_id = NULL WHERE token_hash = $1")
-                .bind(&self.ctx.token_hash)
-                .execute(&mut *self.tx)
-                .await?;
-        }
         Ok(())
     }
 

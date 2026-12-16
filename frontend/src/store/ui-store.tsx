@@ -25,6 +25,10 @@ export type ModalState =
   | { kind: 'reading'; vehicleId?: string }
   /** Con `tripId` se corrige una que ya existe. */
   | { kind: 'trip'; vehicleId?: string; tripId?: string }
+  /** Detalle de cualquier registro: también los que el panel no trae con la flota. */
+  | { kind: 'entry'; entryId: string }
+  /** Crear otra cuenta. */
+  | { kind: 'account' }
   /** Con `vehicleId` se edita uno que ya existe, activo o no. */
   | { kind: 'vehicle'; vehicleId?: string }
   /** La ficha de una persona. `access` la abre con la parte de acceso a la vista. */

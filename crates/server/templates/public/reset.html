@@ -1,7 +1,7 @@
 {% extends "public_base.html" %}
 {% block title %}{% if invitation %}Aceptar invitación{% else %}Nueva contraseña{% endif %}{% endblock %}
 {% block content %}
-<section class="auth-card">
+<section class="card">
   {% if !valid %}
   <h1>Enlace vencido</h1>
   <p>Este enlace ya se usó o venció. {% if invitation %}Pide a quien te invitó que te envíe el acceso otra vez.{% else %}<a href="/forgot-password">Pide uno nuevo</a>.{% endif %}</p>

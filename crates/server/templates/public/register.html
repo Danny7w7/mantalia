@@ -1,7 +1,7 @@
 {% extends "public_base.html" %}
 {% block title %}Crear cuenta{% endblock %}
 {% block content %}
-<section class="auth-card">
+<section class="card">
   <h1>Crea tu cuenta</h1>
   <p class="muted">Es gratis. Después eliges el país y agregas tus vehículos.</p>
   <form method="post" action="/register" class="stack">
@@ -23,6 +23,6 @@
     </label>
     <button type="submit" class="btn primary block">Crear cuenta</button>
   </form>
-  <p class="muted center">¿Ya tienes cuenta? <a href="/login">Entrar</a></p>
+  <p class="muted center links">¿Ya tienes cuenta? <a href="/login">Entrar</a></p>
 </section>
 {% endblock %}

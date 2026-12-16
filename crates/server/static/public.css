@@ -1,0 +1,80 @@
+/* Páginas sin sesión: inicio, entrar, registro, contraseña y errores.
+   Los colores y la letra son los del panel (frontend/src/index.css). */
+@font-face {
+  font-family: "Inter";
+  src: url("inter.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+:root {
+  color-scheme: dark;
+  --canvas: #0b0f14;
+  --surface: #131922;
+  --elevated: #1a222e;
+  --line: #232d3b;
+  --line-strong: #384659;
+  --brand: #c6f432;
+  --brand-hover: #b4e31e;
+  --cyan: #22d3ee;
+  --ink: #f1f5f9;
+  --ink-secondary: #8a99ad;
+  --danger: #f43f5e;
+}
+
+* { box-sizing: border-box; }
+body { margin: 0; min-height: 100dvh; display: flex; flex-direction: column; background: var(--canvas); color: var(--ink); font: 400 .9375rem/1.55 Inter, system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
+h1 { margin: 0 0 .5rem; font-size: 1.375rem; font-weight: 600; line-height: 1.25; letter-spacing: -.01em; text-wrap: balance; }
+p { margin: 0 0 1rem; }
+a { color: var(--cyan); text-underline-offset: 4px; text-decoration: none; }
+a:hover { text-decoration: underline; }
+:focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
+.muted { color: var(--ink-secondary); }
+.center { text-align: center; }
+
+.top { display: flex; align-items: center; justify-content: space-between; gap: 1rem; min-height: 64px; padding: 0 1.25rem; border-bottom: 1px solid var(--line); }
+.top nav { display: flex; align-items: center; gap: 1.25rem; }
+.brand { display: flex; align-items: center; gap: .75rem; color: var(--ink); font-weight: 600; }
+.brand:hover { text-decoration: none; }
+main { flex: 1; width: 100%; max-width: 1080px; margin: 0 auto; padding: 2.5rem 1.25rem; }
+footer { padding: 1.25rem; text-align: center; font-size: .8125rem; color: var(--ink-secondary); }
+
+.btn { display: inline-flex; align-items: center; justify-content: center; min-height: 40px; padding: 0 1rem; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--ink); font: inherit; font-weight: 500; cursor: pointer; white-space: nowrap; }
+.btn:hover { background: var(--elevated); text-decoration: none; }
+.btn.primary { border-color: transparent; background: var(--brand); color: var(--canvas); font-weight: 600; }
+.btn.primary:hover { background: var(--brand-hover); }
+.btn.big { min-height: 48px; padding: 0 1.25rem; }
+.btn.block { width: 100%; min-height: 44px; }
+.link { padding: .5rem 0; border: 0; background: none; color: var(--ink-secondary); font: inherit; cursor: pointer; }
+.link:hover { color: var(--ink); }
+
+.card { max-width: 420px; margin: 0 auto; padding: 1.75rem; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+.card > :last-child { margin-bottom: 0; }
+.stack { display: grid; gap: 1rem; margin: 1.25rem 0; }
+.links { font-size: .875rem; }
+
+.field { display: grid; gap: .375rem; font-size: .8125rem; font-weight: 500; color: var(--ink-secondary); }
+/* 16 px: con menos, el iPhone acerca la página al escribir. */
+.field input, .field select { width: 100%; min-height: 44px; padding: 0 .75rem; border: 1px solid var(--line); border-radius: 8px; background: var(--canvas); color: var(--ink); font: 400 1rem Inter, system-ui, sans-serif; }
+.field input:hover, .field select:hover { border-color: var(--line-strong); }
+.field input.invalid, .field select.invalid { border-color: var(--danger); }
+.field-error { margin: 0; color: var(--danger); font-weight: 400; }
+.alert { margin: 1rem 0; padding: .75rem 1rem; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--elevated); }
+.alert.error { border-color: var(--danger); }
+
+.hero { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 3rem; align-items: center; padding: 2rem 0; }
+.hero h1 { font-size: 2.5rem; line-height: 1.12; letter-spacing: -.02em; margin-bottom: 1rem; }
+.tag { margin-bottom: .75rem; color: var(--brand); font-weight: 500; }
+.lead { font-size: 1.0625rem; color: var(--ink-secondary); max-width: 36rem; }
+.actions { display: flex; flex-wrap: wrap; gap: .75rem; margin: 1.5rem 0 0; }
+.feature-list { margin: 0; padding: 0; list-style: none; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+.feature-list li { display: grid; gap: .125rem; padding: 1rem 1.25rem; }
+.feature-list li + li { border-top: 1px solid var(--line); }
+.feature-list strong { font-weight: 600; }
+.feature-list span { color: var(--ink-secondary); font-size: .875rem; }
+
+@media (max-width: 800px) {
+  main { padding: 1.5rem 1rem; }
+  .hero { grid-template-columns: minmax(0, 1fr); gap: 2rem; padding: .5rem 0; }
+  .hero h1 { font-size: 1.875rem; }
+}

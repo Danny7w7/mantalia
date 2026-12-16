@@ -78,17 +78,12 @@ fn router(state: AppState) -> Router {
         .route("/accounts", get(moved::accounts))
         .route("/accounts/new", get(accounts::new_page).post(accounts::create))
         .route("/accounts/{id}/switch", post(accounts::switch))
-        .route("/select-vehicle", post(accounts::select_vehicle))
-        // Registros
-        .route("/entries/new", get(entries::choose_kind))
-        .route("/entries/new/{kind}", get(entries::new_page))
-        .route("/entries/{id}", get(entries::show))
-        .route("/entries/{id}/edit", get(entries::edit_page))
-        .route("/entries/{id}/delete", post(entries::delete))
-        .route("/entries/{id}/attachments", post(entries::upload).layer(uploads))
         .route("/attachments/{id}", get(entries::download))
-        .route("/attachments/{id}/delete", post(entries::delete_attachment))
         // Lo que ahora va en el panel
+        .route("/entries/new", get(moved::home))
+        .route("/entries/new/{kind}", get(moved::new_entry))
+        .route("/entries/{id}", get(moved::entry))
+        .route("/entries/{id}/edit", get(moved::entry))
         .route("/history", get(moved::history))
         .route("/reports", get(moved::reports))
         .route("/reports/{tab}", get(moved::report))
@@ -120,6 +115,9 @@ fn router(state: AppState) -> Router {
         .route("/api/reports/{tab}", get(reports::page))
         .route("/api/fleet", get(api::load))
         .route("/api/fleet/actions", post(api::apply))
+        .route("/api/accounts", post(accounts::add))
+        .route("/api/countries", get(accounts::countries))
+        .route("/api/entries/{id}", get(entries::show).delete(entries::delete))
         .route("/api/entries/{id}/attachments", post(api::upload).layer(uploads))
         .route("/api/attachments/{id}", axum::routing::delete(api::delete_attachment))
         .route("/api/members", get(members::list).post(members::create))
@@ -166,15 +164,8 @@ async fn fallback() -> Response {
 /// scripts ajenos ni meter la página en un marco.
 const CSP: &str = "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
 
-/// Cabeceras de las páginas HTML. Además, el mensaje de un solo uso se borra
-/// cuando una página ya lo mostró.
+/// Cabeceras de las páginas HTML.
 async fn html_headers(req: Request, next: Next) -> Response {
-    let had_flash = req
-        .headers()
-        .get_all(header::COOKIE)
-        .iter()
-        .filter_map(|h| h.to_str().ok())
-        .any(|c| c.contains(auth::FLASH_COOKIE));
     let mut res = next.run(req).await;
     let is_html = res
         .headers()
@@ -186,19 +177,6 @@ async fn html_headers(req: Request, next: Next) -> Response {
         res.headers_mut().insert(header::CONTENT_SECURITY_POLICY, header::HeaderValue::from_static(CSP));
         // Tras publicar una versión nueva, el navegador no debe abrir la página anterior.
         res.headers_mut().entry(header::CACHE_CONTROL).or_insert(header::HeaderValue::from_static("no-cache"));
-    }
-    if had_flash && is_html && !res.status().is_redirection() {
-        let already = res
-            .headers()
-            .get_all(header::SET_COOKIE)
-            .iter()
-            .filter_map(|h| h.to_str().ok())
-            .any(|c| c.starts_with(auth::FLASH_COOKIE));
-        if !already {
-            if let Ok(v) = header::HeaderValue::from_str(&format!("{}=; Path=/; Max-Age=0; SameSite=Lax", auth::FLASH_COOKIE)) {
-                res.headers_mut().append(header::SET_COOKIE, v);
-            }
-        }
     }
     res
 }

@@ -1,3 +1,5 @@
+import { EntryDetail } from '@/components/fleet/entry-detail'
+import { AccountForm } from '@/components/forms/account-form'
 import { ChecklistDetail } from '@/components/fleet/checklist-detail'
 import { SegmentedControl } from '@/components/fleet/segmented-control'
 import { PaymentDetail } from '@/components/fleet/payment-detail'
@@ -193,6 +195,26 @@ function ModalBody({ modal }: { modal: ModalState }) {
             description="Lo que recorrió el vehículo se suma a su odómetro."
           />
           <TripForm vehicleId={modal.vehicleId} tripId={modal.tripId} onDone={closeModal} />
+        </>
+      )
+    case 'entry':
+      return (
+        <>
+          <DialogHeader
+            title="Detalle del registro"
+            description="Lo que se anotó, con sus archivos."
+          />
+          <EntryDetail entryId={modal.entryId} onDone={closeModal} />
+        </>
+      )
+    case 'account':
+      return (
+        <>
+          <DialogHeader
+            title="Nueva cuenta"
+            description="Separa vehículos, usuarios y registros. Sirve para otra empresa."
+          />
+          <AccountForm />
         </>
       )
     case 'vehicle':

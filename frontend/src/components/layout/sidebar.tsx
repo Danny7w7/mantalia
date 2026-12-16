@@ -1,4 +1,4 @@
-import { ChevronsUpDown, ClipboardList, LogOut, PanelLeftClose, PanelLeftOpen } from 'lucide-react'
+import { ChevronsUpDown, LogOut, PanelLeftClose, PanelLeftOpen } from 'lucide-react'
 import { useNavigate, NavLink } from 'react-router'
 import { NAVIGATION } from '@/components/layout/navigation'
 import {
@@ -81,20 +81,9 @@ function Brand({ collapsed, onNavigate }: { collapsed: boolean; onNavigate?: () 
 const footerItem =
   'flex h-10 w-full items-center gap-3 rounded-lg px-3 text-sm text-ink-secondary transition-colors hover:bg-elevated hover:text-ink'
 
-function ServerLinks({ collapsed }: { collapsed: boolean }) {
+function SignOut({ collapsed }: { collapsed: boolean }) {
   return (
-    <div className="space-y-1 border-t border-line p-3">
-      {/* Es una página del servidor, no una ruta de esta app. */}
-      <Tooltip label="Otros registros" side="right" enabled={collapsed}>
-        <a
-          href="/entries/new"
-          aria-label={collapsed ? 'Otros registros' : undefined}
-          className={footerItem}
-        >
-          <ClipboardList className="size-5 shrink-0" aria-hidden="true" />
-          {!collapsed && <span className="truncate">Otros registros</span>}
-        </a>
-      </Tooltip>
+    <div className="border-t border-line p-3">
       <form method="post" action="/logout">
         <Tooltip label="Cerrar sesión" side="right" enabled={collapsed}>
           <button
@@ -146,7 +135,7 @@ export function SidebarNav({ collapsed = false, onNavigate }: SidebarNavProps) {
           </Tooltip>
         ))}
       </nav>
-      {!OFFLINE && <ServerLinks collapsed={collapsed} />}
+      {!OFFLINE && <SignOut collapsed={collapsed} />}
     </>
   )
 }

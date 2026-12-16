@@ -134,17 +134,6 @@ pub struct MemberRow {
     pub has_login: bool,
 }
 
-pub fn initials(name: &str) -> String {
-    let mut parts = name.split_whitespace().filter_map(|w| w.chars().next());
-    let a = parts.next();
-    let b = parts.next();
-    match (a, b) {
-        (Some(a), Some(b)) => format!("{a}{b}").to_uppercase(),
-        (Some(a), None) => a.to_uppercase().to_string(),
-        _ => "?".into(),
-    }
-}
-
 const MEMBER_SELECT: &str = "SELECT m.id, m.user_id, m.profile_id, m.is_owner, m.name, m.document_id, m.email,
         m.phone, m.license_number, m.license_category, m.license_expires_on, m.active,
         (u.password_hash IS NOT NULL) AS has_login

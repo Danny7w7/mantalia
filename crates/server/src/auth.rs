@@ -26,7 +26,6 @@ use crate::models::vehicle::{self, VehicleBrief};
 use crate::AppState;
 
 pub const SESSION_COOKIE: &str = "mantalia_session";
-pub const FLASH_COOKIE: &str = "mantalia_flash";
 const SESSION_DAYS: i64 = 30;
 
 pub fn hash_password(password: &str) -> anyhow::Result<String> {
@@ -86,53 +85,12 @@ pub fn removal_cookie() -> Cookie<'static> {
     Cookie::build((SESSION_COOKIE, "")).path("/").max_age(time_days(0)).build()
 }
 
-/// Mensaje que se muestra una vez en la siguiente página.
-pub fn flash(jar: CookieJar, message: &str) -> CookieJar {
-    jar.add(
-        Cookie::build((FLASH_COOKIE, urlencode(message)))
-            .path("/")
-            .same_site(SameSite::Lax)
-            .max_age(time_days(1))
-            .build(),
-    )
-}
-
-fn urlencode(s: &str) -> String {
-    let mut out = String::new();
-    for b in s.as_bytes() {
-        match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => out.push(*b as char),
-            _ => out.push_str(&format!("%{b:02X}")),
-        }
-    }
-    out
-}
-
-fn urldecode(s: &str) -> String {
-    let bytes = s.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%' && i + 2 < bytes.len() {
-            if let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16) {
-                out.push(v);
-                i += 3;
-                continue;
-            }
-        }
-        out.push(bytes[i]);
-        i += 1;
-    }
-    String::from_utf8_lossy(&out).into_owned()
-}
-
 /// Sesión iniciada, con o sin cuenta elegida.
 #[derive(Debug, Clone)]
 pub struct UserSession {
     pub user: UserRow,
     pub token_hash: Vec<u8>,
     pub account_id: Option<Uuid>,
-    pub vehicle_id: Option<Uuid>,
 }
 
 impl FromRequestParts<AppState> for UserSession {
@@ -145,15 +103,15 @@ impl FromRequestParts<AppState> for UserSession {
         let jar = CookieJar::from_headers(&parts.headers);
         let token = jar.get(SESSION_COOKIE).map(|c| c.value().to_string()).ok_or(AppError::Unauthorized)?;
         let hash = hash_token(&token);
-        let row = sqlx::query_as::<_, (Uuid, Option<Uuid>, Option<Uuid>, chrono::DateTime<Utc>)>(
-            "SELECT user_id, account_id, vehicle_id, expires_at FROM sessions WHERE token_hash = $1 AND expires_at > now()",
+        let row = sqlx::query_as::<_, (Uuid, Option<Uuid>, chrono::DateTime<Utc>)>(
+            "SELECT user_id, account_id, expires_at FROM sessions WHERE token_hash = $1 AND expires_at > now()",
         )
         .bind(&hash)
         .fetch_optional(&state.db)
         .await?
         .ok_or(AppError::Unauthorized)?;
         // Renueva la sesión cuando le quedan menos de 15 días.
-        if row.3 - Utc::now() < Duration::days(15) {
+        if row.2 - Utc::now() < Duration::days(15) {
             sqlx::query("UPDATE sessions SET expires_at = $2 WHERE token_hash = $1")
                 .bind(&hash)
                 .bind(Utc::now() + Duration::days(SESSION_DAYS))
@@ -163,7 +121,7 @@ impl FromRequestParts<AppState> for UserSession {
         let mut tx = db::scoped(&state.db, None, Some(row.0)).await?;
         let user = user::by_id(&mut tx, row.0).await?;
         tx.commit().await?;
-        let s = UserSession { user, token_hash: hash, account_id: row.1, vehicle_id: row.2 };
+        let s = UserSession { user, token_hash: hash, account_id: row.1 };
         parts.extensions.insert(s.clone());
         Ok(s)
     }
@@ -187,10 +145,7 @@ pub struct Ctx {
     pub member: MemberRow,
     pub profile: ProfileRow,
     pub vehicles: Vec<VehicleBrief>,
-    /// Vehículo elegido arriba; None = todos los vehículos.
-    pub current: Option<VehicleBrief>,
     pub fmt: Fmt,
-    pub flash: Option<String>,
 }
 
 impl FromRequestParts<AppState> for Ctx {
@@ -198,8 +153,6 @@ impl FromRequestParts<AppState> for Ctx {
 
     async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Self::Rejection> {
         let session = UserSession::from_request_parts(parts, state).await?;
-        let jar = CookieJar::from_headers(&parts.headers);
-        let flash = jar.get(FLASH_COOKIE).map(|c| urldecode(c.value())).filter(|s| !s.is_empty());
 
         let mut tx = db::scoped(&state.db, None, Some(session.user.id)).await?;
         let accounts = account::for_user(&mut tx, session.user.id).await?;
@@ -208,7 +161,7 @@ impl FromRequestParts<AppState> for Ctx {
             Some(id) => id,
             None => {
                 let first = active.first().ok_or(AppError::NoAccount)?.id;
-                sqlx::query("UPDATE sessions SET account_id = $2, vehicle_id = NULL WHERE token_hash = $1")
+                sqlx::query("UPDATE sessions SET account_id = $2 WHERE token_hash = $1")
                     .bind(&session.token_hash)
                     .bind(first)
                     .execute(&mut *tx)
@@ -226,11 +179,6 @@ impl FromRequestParts<AppState> for Ctx {
         let vehicles = vehicle::accessible(&mut tx, member.id, only_assigned).await?;
         tx.commit().await?;
 
-        let current = match session.vehicle_id {
-            Some(id) if id.is_nil() => None,
-            Some(id) => vehicles.iter().find(|v| v.id == id).cloned().or_else(|| default_vehicle(&vehicles)),
-            None => default_vehicle(&vehicles),
-        };
         let fmt = Fmt::from_account(&account);
         Ok(Ctx {
             user: session.user,
@@ -240,32 +188,14 @@ impl FromRequestParts<AppState> for Ctx {
             member,
             profile,
             vehicles,
-            current,
             fmt,
-            flash,
         })
     }
-}
-
-fn default_vehicle(vehicles: &[VehicleBrief]) -> Option<VehicleBrief> {
-    vehicles.iter().find(|v| v.active).or(vehicles.first()).cloned()
 }
 
 impl Ctx {
     pub fn can(&self, module: Module, action: Action) -> bool {
         self.profile.permissions.0.can(module, action)
-    }
-
-    /// Para las plantillas: `ctx.can_str("vehicles", "view")`.
-    pub fn can_str(&self, module: &str, action: &str) -> bool {
-        let action = match action {
-            "view" => Action::View,
-            "create" => Action::Create,
-            "edit" => Action::Edit,
-            "delete" => Action::Delete,
-            _ => return false,
-        };
-        Module::parse(module).map(|m| self.can(m, action)).unwrap_or(false)
     }
 
     pub fn require(&self, module: Module, action: Action) -> AppResult<()> {
@@ -315,35 +245,6 @@ impl Ctx {
 
     pub fn active_vehicles(&self) -> Vec<&VehicleBrief> {
         self.vehicles.iter().filter(|v| v.active).collect()
-    }
-
-    pub fn is_current(&self, id: &Uuid) -> bool {
-        self.current.as_ref().map(|v| v.id == *id).unwrap_or(false)
-    }
-
-    pub fn current_label(&self) -> String {
-        self.current.as_ref().map(|v| v.display()).unwrap_or_else(|| "Todos los vehículos".into())
-    }
-
-    /// Tipos de registro que el usuario puede crear (para el menú "Registrar").
-    pub fn creatable_kinds(&self) -> Vec<(&'static str, &'static str)> {
-        crate::models::entry::EntryKind::ALL
-            .into_iter()
-            .filter(|k| self.can(k.module(), Action::Create))
-            .map(|k| (k.as_str(), k.label()))
-            .collect()
-    }
-
-    pub fn initials(&self) -> String {
-        member::initials(&self.member.name)
-    }
-
-    pub fn has_many_accounts(&self) -> bool {
-        self.accounts.len() > 1
-    }
-
-    pub fn is_fleet(&self) -> bool {
-        self.vehicles.len() > 1
     }
 
     pub async fn tx(&self, db: &PgPool) -> sqlx::Result<Tx> {

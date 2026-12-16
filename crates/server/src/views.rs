@@ -160,7 +160,7 @@ pub fn history_groups(
         if let Some(p) = &e.row.place_name {
             subtitle_parts.push(p.clone());
         }
-        if ctx.is_fleet() || e.row.member_id != Some(ctx.member.id) {
+        if ctx.vehicles.len() > 1 || e.row.member_id != Some(ctx.member.id) {
             if let Some(m) = &e.row.member_name {
                 subtitle_parts.push(m.clone());
             }

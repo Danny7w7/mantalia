@@ -43,14 +43,16 @@ export function PaymentDetail({ paymentId }: { paymentId: string }) {
         />
         {payment.note && <p className="text-sm text-ink">{payment.note}</p>}
         <FilesField entryIds={[paymentId]} onAdd={(files) => attach(paymentId, files)} />
-        {/* Un flete se corrige en su ruta. */}
+        {/* Un flete es de una ruta vieja: ya no se corrige. */}
         {payment.freight && (
-          <a
-            href={`/entries/${paymentId}`}
-            className="inline-flex min-h-8 items-center text-xs text-cyan underline-offset-4 hover:underline"
+          <Button
+            variant="ghost"
+            size="sm"
+            className="-ml-3 text-cyan hover:text-cyan"
+            onClick={() => openModal({ kind: 'entry', entryId: paymentId })}
           >
             Ver la ruta
-          </a>
+          </Button>
         )}
       </div>
       {!payment.freight && (

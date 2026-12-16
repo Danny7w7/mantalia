@@ -1,19 +1,25 @@
-//! Cuentas (espacios de trabajo): crear, cambiar y elegir vehículo.
+//! Cuentas (espacios de trabajo): crear y cambiar de una a otra.
 
 use askama::Template;
+use axum::extract::rejection::JsonRejection;
 use axum::extract::{Path, State};
-use axum::http::HeaderMap;
+use axum::http::StatusCode;
 use axum::response::{IntoResponse, Redirect, Response};
-use axum::Form;
+use axum::{Form, Json};
+use serde::Deserialize;
 use uuid::Uuid;
 
+use super::api::{body, required, ApiError};
 use super::{render, PANEL};
-use crate::auth::{Ctx, UserSession};
-use crate::db;
+use crate::auth::UserSession;
+use crate::db::{self, Tx};
 use crate::error::{AppError, AppResult};
 use crate::forms::{FormErrors, FormValues};
 use crate::models::account::{self, Country};
+use crate::views::Opt;
 use crate::AppState;
+
+const MAX_NAME: usize = 120;
 
 type Pairs = Form<Vec<(String, String)>>;
 
@@ -21,62 +27,96 @@ type Pairs = Form<Vec<(String, String)>>;
 #[template(path = "accounts/new.html")]
 struct NewAccountPage {
     user_name: String,
-    first: bool,
     countries: Vec<Country>,
     v: FormValues,
     errors: FormErrors,
 }
 
-pub async fn new_page(State(state): State<AppState>, session: UserSession) -> AppResult<Response> {
-    let mut tx = db::scoped(&state.db, None, Some(session.user.id)).await?;
-    let countries = account::countries(&mut tx).await?;
-    let accounts = account::for_user(&mut tx, session.user.id).await?;
-    tx.commit().await?;
-    let mut v = FormValues::default();
-    v.set("country", "CO");
-    if accounts.is_empty() {
-        v.set("name", format!("Vehículos de {}", session.user.name.split_whitespace().next().unwrap_or("")));
-    }
-    Ok(render(&NewAccountPage {
-        user_name: session.user.name,
-        first: accounts.is_empty(),
-        countries,
-        v,
-        errors: FormErrors::default(),
-    })?
-    .into_response())
+async fn page(tx: &mut Tx, session: UserSession, v: FormValues, errors: FormErrors) -> AppResult<Response> {
+    let countries = account::countries(tx).await?;
+    Ok(render(&NewAccountPage { user_name: session.user.name, countries, v, errors })?.into_response())
 }
 
-pub async fn create(
-    State(state): State<AppState>,
-    session: UserSession,
-    Form(pairs): Pairs,
-) -> AppResult<Response> {
+/// La primera cuenta de un usuario. Sin ella, el panel no tiene qué mostrar.
+pub async fn new_page(State(state): State<AppState>, session: UserSession) -> AppResult<Response> {
+    let mut tx = db::scoped(&state.db, None, Some(session.user.id)).await?;
+    if account::for_user(&mut tx, session.user.id).await?.iter().any(|a| a.active) {
+        return Ok(Redirect::to(&format!("{PANEL}configuracion/cuentas?new=account")).into_response());
+    }
+    let mut v = FormValues::default();
+    v.set("country", "CO");
+    v.set("name", format!("Vehículos de {}", session.user.name.split_whitespace().next().unwrap_or("")));
+    page(&mut tx, session, v, FormErrors::default()).await
+}
+
+pub async fn create(State(state): State<AppState>, session: UserSession, Form(pairs): Pairs) -> AppResult<Response> {
     let v = FormValues::new(pairs);
     let mut tx = db::scoped(&state.db, None, Some(session.user.id)).await?;
     let mut errors = FormErrors::default();
-    let name = v.get("name").trim().to_string();
+    let name = v.get("name").trim();
     if name.is_empty() {
         errors.add("name", "Escribe un nombre para la cuenta.");
+    } else if name.chars().count() > MAX_NAME {
+        errors.add("name", "El nombre es demasiado largo.");
     }
-    let country = account::country(&mut tx, v.get("country")).await?;
-    if country.is_none() {
+    let Some(country) = account::country(&mut tx, v.get("country")).await? else {
         errors.add("country", "Elige un país.");
-    }
+        return page(&mut tx, session, v, errors).await;
+    };
     if errors.any() {
-        let countries = account::countries(&mut tx).await?;
-        let first = account::for_user(&mut tx, session.user.id).await?.is_empty();
-        return Ok(render(&NewAccountPage { user_name: session.user.name, first, countries, v, errors })?.into_response());
+        return page(&mut tx, session, v, errors).await;
     }
-    let country = country.expect("validado arriba");
-    let id = account::create(&mut tx, session.user.id, &session.user.name, &session.user.email, &name, &country).await?;
-    sqlx::query("UPDATE sessions SET account_id = $2, vehicle_id = NULL WHERE token_hash = $1")
-        .bind(&session.token_hash)
-        .bind(id)
-        .execute(&mut *tx)
-        .await?;
+    open(&mut tx, &session, name, &country).await?;
     tx.commit().await?;
     Ok(Redirect::to(PANEL).into_response())
+}
+
+/// Crea la cuenta y pasa la sesión a ella.
+async fn open(tx: &mut Tx, session: &UserSession, name: &str, country: &Country) -> AppResult<()> {
+    let user = &session.user;
+    let id = account::create(tx, user.id, &user.name, &user.email, name, country).await?;
+    enter(tx, session, id).await
+}
+
+async fn enter(tx: &mut Tx, session: &UserSession, id: Uuid) -> AppResult<()> {
+    sqlx::query("UPDATE sessions SET account_id = $2 WHERE token_hash = $1")
+        .bind(&session.token_hash)
+        .bind(id)
+        .execute(&mut **tx)
+        .await?;
+    Ok(())
+}
+
+pub async fn countries(
+    State(state): State<AppState>,
+    session: Result<UserSession, AppError>,
+) -> Result<Json<Vec<Opt>>, ApiError> {
+    let mut tx = db::scoped(&state.db, None, Some(session?.user.id)).await.map_err(AppError::from)?;
+    let countries = account::countries(&mut tx).await.map_err(AppError::from)?;
+    Ok(Json(countries.into_iter().map(|c| Opt::new(c.code, format!("{} · {}", c.name, c.currency_code))).collect()))
+}
+
+#[derive(Deserialize)]
+pub struct NewAccount {
+    name: String,
+    country: String,
+}
+
+/// Otra cuenta, desde el panel.
+pub async fn add(
+    State(state): State<AppState>,
+    session: Result<UserSession, AppError>,
+    sent: Result<Json<NewAccount>, JsonRejection>,
+) -> Result<StatusCode, ApiError> {
+    let session = session?;
+    let form = body(sent)?;
+    let name = required(&form.name, MAX_NAME, "el nombre")?;
+    let mut tx = db::scoped(&state.db, None, Some(session.user.id)).await.map_err(AppError::from)?;
+    let country = account::country(&mut tx, &form.country).await.map_err(AppError::from)?;
+    let country = country.ok_or_else(|| AppError::BadRequest("elige un país".into()))?;
+    open(&mut tx, &session, &name, &country).await?;
+    tx.commit().await.map_err(AppError::from)?;
+    Ok(StatusCode::CREATED)
 }
 
 pub async fn switch(
@@ -89,46 +129,7 @@ pub async fn switch(
     if !accounts.iter().any(|a| a.id == id && a.active) {
         return Err(AppError::NotFound);
     }
-    sqlx::query("UPDATE sessions SET account_id = $2, vehicle_id = NULL WHERE token_hash = $1")
-        .bind(&session.token_hash)
-        .bind(id)
-        .execute(&mut *tx)
-        .await?;
+    enter(&mut tx, &session, id).await?;
     tx.commit().await?;
     Ok(Redirect::to(PANEL).into_response())
-}
-
-/// Cambia el vehículo elegido arriba ("all" = todos los vehículos).
-pub async fn select_vehicle(
-    State(state): State<AppState>,
-    ctx: Ctx,
-    headers: HeaderMap,
-    Form(pairs): Pairs,
-) -> AppResult<Response> {
-    let v = FormValues::new(pairs);
-    let choice = v.get("vehicle");
-    let vehicle_id = if choice == "all" {
-        Uuid::nil()
-    } else {
-        let id = crate::forms::parse_uuid(choice)?;
-        ctx.vehicle(id)?;
-        id
-    };
-    sqlx::query("UPDATE sessions SET vehicle_id = $2 WHERE token_hash = $1")
-        .bind(&ctx.token_hash)
-        .bind(vehicle_id)
-        .execute(&state.db)
-        .await?;
-    let back = v
-        .text("next")
-        .filter(|n| n.starts_with('/') && !n.starts_with("//"))
-        .or_else(|| {
-            headers
-                .get("referer")
-                .and_then(|h| h.to_str().ok())
-                .and_then(|r| r.split_once("://").map(|(_, rest)| rest))
-                .and_then(|rest| rest.find('/').map(|i| rest[i..].to_string()))
-        })
-        .unwrap_or_else(|| PANEL.into());
-    Ok(Redirect::to(&back).into_response())
 }

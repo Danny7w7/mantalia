@@ -8,6 +8,7 @@ use uuid::Uuid;
 
 use super::PANEL;
 use crate::models::catalog::CatalogKind;
+use crate::models::entry::EntryKind;
 
 #[derive(Deserialize)]
 pub struct ForVehicle {
@@ -32,6 +33,21 @@ pub async fn report(Path(tab): Path<String>, RawQuery(q): RawQuery) -> Redirect 
     // Solo letras: lo demás no es un informe y podría cambiar la dirección.
     let tab: String = tab.chars().filter(char::is_ascii_lowercase).collect();
     with_query(&format!("informes/{tab}"), q)
+}
+
+pub async fn home() -> Redirect {
+    Redirect::to(PANEL)
+}
+
+pub async fn new_entry(Path(kind): Path<String>, Query(q): Query<ForVehicle>) -> Redirect {
+    let Some(kind) = EntryKind::parse(&kind) else { return Redirect::to(PANEL) };
+    let vehicle = q.vehicle.map(|id| format!("&vehicle={id}")).unwrap_or_default();
+    Redirect::to(&format!("{PANEL}?new={}{vehicle}", kind.as_str()))
+}
+
+/// El detalle: desde ahí se corrige, si se puede.
+pub async fn entry(Path(id): Path<Uuid>) -> Redirect {
+    Redirect::to(&format!("{PANEL}historico?open={id}"))
 }
 
 pub async fn vehicles() -> Redirect {

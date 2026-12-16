@@ -12,9 +12,9 @@ import {
 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router'
-import { toast } from 'sonner'
 import { EmptyState } from '@/components/fleet/empty-state'
 import { FilterChips } from '@/components/fleet/filter-chips'
+import { Insight, TREND } from '@/components/fleet/insight'
 import { LoadError } from '@/components/fleet/load-error'
 import { Panel } from '@/components/fleet/panel'
 import { PageSkeleton } from '@/components/layout/page-skeleton'
@@ -26,13 +26,7 @@ import { historyModal } from '@/lib/history'
 import { cn } from '@/lib/utils'
 import { useFleet } from '@/store/fleet-store'
 import { useUi } from '@/store/ui-store'
-import type {
-  EntryKind,
-  HistoryItem,
-  HistoryMonth,
-  HistoryPage,
-  RefuelInsight,
-} from '@/types/server'
+import type { EntryKind, HistoryItem, HistoryMonth, HistoryPage } from '@/types/server'
 
 const PAGE = 150
 
@@ -46,33 +40,7 @@ const KIND_ICON: Record<EntryKind, LucideIcon> = {
   reading: Gauge,
 }
 
-const TREND = { good: 'text-active', bad: 'text-warning', neutral: 'text-ink-secondary' }
-
-/** Lo que avisan las páginas del servidor al volver de guardar o borrar. */
-const DONE: Record<string, string> = {
-  saved: 'Registro guardado',
-  deleted: 'Registro borrado',
-}
-
 const join = (...parts: string[]) => parts.filter(Boolean).join(' · ')
-
-function Insight({ insight }: { insight: RefuelInsight }) {
-  return (
-    <p className="mt-1 text-xs text-ink-secondary">
-      <span className="text-ink">{insight.distance}</span> en {insight.days}
-      {insight.consumption && (
-        <>
-          {' · '}
-          <span className="text-ink">{insight.consumption}</span>
-        </>
-      )}
-      {' · '}
-      <span className="text-ink">{insight.costPerDistance}</span> {insight.perLabel.toLowerCase()}
-      {' · '}
-      <span className={TREND[insight.trendClass]}>{insight.trendText}</span>
-    </p>
-  )
-}
 
 function Row({ item }: { item: HistoryItem }) {
   const { data } = useFleet()
@@ -124,15 +92,9 @@ function Row({ item }: { item: HistoryItem }) {
   )
   return (
     <li>
-      {modal ? (
-        <button type="button" className={className} onClick={() => openModal(modal)}>
-          {content}
-        </button>
-      ) : (
-        <a href={`/entries/${item.id}`} className={className}>
-          {content}
-        </a>
-      )}
+      <button type="button" className={className} onClick={() => openModal(modal)}>
+        {content}
+      </button>
     </li>
   )
 }
@@ -189,18 +151,14 @@ export function Historico() {
   const kind = params.get('kind') ?? ''
   const vehicle = params.get('vehicle') ?? ''
 
-  // `?q=` viene de los enlaces viejos y `?done=`, de guardar en una página del servidor.
+  // `?q=` viene de los enlaces viejos.
   useEffect(() => {
     const q = params.get('q')
-    const done = params.get('done')
-    if (q === null && done === null) return
+    if (q === null) return
     if (q) setQuery(q)
-    const message = done && DONE[done]
-    if (message) toast.success(message, { id: 'done' })
     setParams(
       (current) => {
         current.delete('q')
-        current.delete('done')
         return current
       },
       { replace: true },

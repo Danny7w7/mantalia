@@ -64,17 +64,6 @@ impl EntryKind {
             Self::Checklist => "Checklists",
         }
     }
-    pub fn hint(self) -> &'static str {
-        match self {
-            Self::Refuel => "Combustible o carga eléctrica",
-            Self::Expense => "Seguros, impuestos, peajes, multas…",
-            Self::Service => "Mantenimiento y reparaciones",
-            Self::Income => "Alquiler, fletes, aplicaciones…",
-            Self::Reading => "Solo el odómetro de hoy",
-            Self::Route => "Trayecto, reembolso o flete",
-            Self::Checklist => "Inspección del vehículo",
-        }
-    }
     pub fn module(self) -> Module {
         match self {
             Self::Refuel => Module::Refuel,
