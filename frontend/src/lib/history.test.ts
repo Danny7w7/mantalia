@@ -19,6 +19,15 @@ describe('abrir un registro del histórico', () => {
     ).toEqual({ kind: 'visit', vehicleId: log.vehicleId, visitId: log.id })
   })
 
+  it('abre un checklist si su vehículo está activo', () => {
+    const item = { id: 'x', kind: 'checklist' as const }
+    expect(historyModal({ ...item, vehicleId: 'veh-1' }, data)).toEqual({
+      kind: 'checklist-detail',
+      checklistId: 'x',
+    })
+    expect(historyModal({ ...item, vehicleId: 'inactivo' }, data)).toBeNull()
+  })
+
   it('deja a su página lo que el panel no tiene', () => {
     const item = { id: 'x', vehicleId: 'y' }
     expect(historyModal({ ...item, kind: 'route' }, data)).toBeNull()

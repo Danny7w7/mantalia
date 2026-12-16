@@ -1,6 +1,7 @@
-import { Paperclip, X } from 'lucide-react'
-import { useRef } from 'react'
+import { Camera, Paperclip, X } from 'lucide-react'
+import { useRef, type ChangeEvent } from 'react'
 import { Button } from '@/components/ui/button'
+import { hasMouse } from '@/lib/device'
 import { useFleet } from '@/store/fleet-store'
 
 const ACCEPT = 'image/jpeg,image/png,image/webp,image/gif,application/pdf,text/plain,text/csv'
@@ -18,6 +19,13 @@ interface FilesFieldProps {
 export function FilesField({ entryIds, pending = [], onAdd, onDiscard }: FilesFieldProps) {
   const { data, detach } = useFleet()
   const input = useRef<HTMLInputElement>(null)
+  const camera = useRef<HTMLInputElement>(null)
+  const touch = !hasMouse()
+  const pick = (event: ChangeEvent<HTMLInputElement>) => {
+    onAdd([...(event.target.files ?? [])])
+    // Para poder elegir otra vez el mismo archivo.
+    event.target.value = ''
+  }
   const stored = data.attachments.filter((file) => entryIds.includes(file.entryId))
   return (
     <div className="space-y-2">
@@ -61,21 +69,28 @@ export function FilesField({ entryIds, pending = [], onAdd, onDiscard }: FilesFi
           ))}
         </ul>
       )}
-      <input
-        ref={input}
-        type="file"
-        multiple
-        hidden
-        accept={ACCEPT}
-        onChange={(event) => {
-          onAdd([...(event.target.files ?? [])])
-          // Para poder elegir otra vez el mismo archivo.
-          event.target.value = ''
-        }}
-      />
-      <Button size="sm" onClick={() => input.current?.click()}>
-        <Paperclip /> Agregar archivo
-      </Button>
+      <input ref={input} type="file" multiple hidden accept={ACCEPT} onChange={pick} />
+      <div className="flex flex-wrap gap-2">
+        {touch && (
+          <>
+            {/* Pedir JPEG hace que el iPhone convierta sus fotos. */}
+            <input
+              ref={camera}
+              type="file"
+              hidden
+              accept="image/jpeg"
+              capture="environment"
+              onChange={pick}
+            />
+            <Button size="touch" onClick={() => camera.current?.click()}>
+              <Camera /> Tomar foto
+            </Button>
+          </>
+        )}
+        <Button size={touch ? 'touch' : 'sm'} onClick={() => input.current?.click()}>
+          <Paperclip /> Agregar archivo
+        </Button>
+      </div>
     </div>
   )
 }

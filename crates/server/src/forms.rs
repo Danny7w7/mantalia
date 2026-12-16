@@ -57,10 +57,6 @@ impl FormValues {
         self.get(key) == value
     }
 
-    /// Para <select> y casillas con varios valores.
-    pub fn contains(&self, key: &str, value: &str) -> bool {
-        self.pairs.iter().any(|(k, v)| k == key && v == value)
-    }
 
     pub fn text(&self, key: &str) -> Option<String> {
         crate::models::opt(self.get(key))

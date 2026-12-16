@@ -257,6 +257,71 @@ export interface ListPage {
   canDelete: boolean
 }
 
+export type QuestionKind = 'radio' | 'checkbox' | 'select' | 'text' | 'textarea'
+
+/** Una pregunta de un checklist. */
+export interface Question {
+  id: string
+  label: string
+  kind: QuestionKind
+  required: boolean
+  /** Solo si se responde eligiendo. */
+  options: string[]
+}
+
+/** Respuestas por pregunta: varias solo en las casillas. */
+export type Answers = Record<string, string[]>
+
+export interface ChecklistTemplateForm {
+  title: string
+  description: string
+  questions: Question[]
+  active: boolean
+}
+
+/** El formulario con el que se llenan los checklists. */
+export interface ChecklistTemplate extends ChecklistTemplateForm {
+  id: string
+  /** Cuántos se han llenado con él. */
+  uses: number
+}
+
+export interface ChecklistTemplatesPage {
+  kinds: { value: QuestionKind; label: string }[]
+  forms: ChecklistTemplate[]
+  canCreate: boolean
+  canEdit: boolean
+  canDelete: boolean
+}
+
+/** Un checklist lleno. */
+export interface Checklist {
+  id: string
+  vehicleId: string
+  /** `null` si el formulario ya no existe. */
+  formId: string | null
+  doneOn: ISODate
+  /** `HH:MM`. */
+  time: string | null
+  odometer: number | null
+  driverId: string | null
+  note: string | null
+  answers: Answers
+}
+
+export interface ChecklistPage {
+  checklist: Checklist
+  title: string
+  vehicle: string
+  driver: string
+  /** Las que tenía el formulario al llenarlo. */
+  questions: Question[]
+  /** Las que tienen una respuesta distinta a la del checklist anterior. */
+  changed: string[]
+  canEdit: boolean
+  canDelete: boolean
+}
+
 export interface StoredFile {
   id: string
   entryId: string

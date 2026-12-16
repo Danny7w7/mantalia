@@ -3,6 +3,8 @@ import { todayISO } from '@/lib/dates'
 import type { FleetAction } from '@/store/fleet-reducer'
 import type { FleetData } from '@/types/fleet'
 import type {
+  Checklist,
+  ChecklistTemplateForm,
   Invitation,
   ListItemForm,
   MemberForm,
@@ -90,6 +92,30 @@ export async function deleteListItem(list: string, id: string): Promise<void> {
   await request(`lists/${list}/${id}`, { method: 'DELETE' })
 }
 
+export async function saveChecklistForm(
+  id: string | undefined,
+  form: ChecklistTemplateForm,
+): Promise<void> {
+  if (id) await send('PUT', `checklist-forms/${id}`, form)
+  else await send('POST', 'checklist-forms', form)
+}
+
+export async function deleteChecklistForm(id: string): Promise<void> {
+  await request(`checklist-forms/${id}`, { method: 'DELETE' })
+}
+
+/**
+ * No pasa por la cola: el formulario espera la respuesta, para no perder lo que se
+ * respondió si falla la señal.
+ */
+export async function saveChecklist(checklist: Checklist): Promise<void> {
+  await send('POST', 'fleet/actions', [{ type: 'checklist/saved', checklist }])
+}
+
+export async function deleteChecklist(checklistId: string): Promise<void> {
+  await send('POST', 'fleet/actions', [{ type: 'checklist/removed', checklistId }])
+}
+
 export async function saveSettings(values: SettingsValues): Promise<void> {
   await send('PUT', 'settings', values)
 }
@@ -151,10 +177,13 @@ export async function saveActions(actions: FleetAction[]): Promise<void> {
   })
 }
 
+/** De a uno: varias fotos juntas pasarían el tamaño que admite un envío. */
 export async function uploadFiles(entryId: string, files: File[]): Promise<void> {
-  const body = new FormData()
-  for (const file of files) body.append('files', file)
-  await request(`entries/${entryId}/attachments`, { method: 'POST', body })
+  for (const file of files) {
+    const body = new FormData()
+    body.append('files', file)
+    await request(`entries/${entryId}/attachments`, { method: 'POST', body })
+  }
 }
 
 export async function deleteFile(id: string): Promise<void> {

@@ -84,7 +84,7 @@ impl EntryKind {
     }
     /// Se crea y se corrige en el panel; las páginas solo lo muestran.
     pub fn in_panel(self) -> bool {
-        !matches!(self, Self::Route | Self::Checklist)
+        self != Self::Route
     }
     pub fn module(self) -> Module {
         match self {

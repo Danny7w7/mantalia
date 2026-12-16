@@ -65,7 +65,7 @@ migrations/
 
 Es la entrada principal: ahí se llega al iniciar sesión, registrarse, crear una cuenta o
 cambiar de cuenta. Las demás páginas se abren desde *Otros registros*, al pie del menú,
-y desde *Configuración → Checklists*, y cubren lo que el panel aún no hace.
+y cubren lo que el panel aún no hace.
 
 Usa los mismos datos que las páginas: lo que se registra en un lado se ve en el otro.
 
@@ -80,20 +80,27 @@ Usa los mismos datos que las páginas: lo que se registra en un lado se ve en el
 | Gasto | Registro de gasto, con un `entry_items` por concepto |
 | Repostaje | Registro de repostaje, con un `refuel_lines` por tanque; el consumo lo calcula el servidor |
 | Lectura de odómetro | Registro de lectura |
-| Fotos y archivos | `attachments` del gasto, repostaje, servicio o pago |
+| Checklist | Registro de checklist, con sus respuestas y las preguntas que tenía el formulario |
+| Fotos y archivos | `attachments` del registro |
 
-Los gastos, repostajes, servicios, ingresos y lecturas se crean y corrigen solo en el panel
+Los gastos, repostajes, servicios, ingresos, checklists y lecturas se crean y corrigen solo en el panel
 (`EntryKind::in_panel`). Al corregir el pago de un contrato no cambian ni el contrato ni el
 conductor. Una visita importada puede reunir varios registros de servicio: al corregirla,
 cada uno conserva su descuento, sus cuotas y su método de pago. Sus direcciones viejas, `/entries/new/{tipo}` y
 `/entries/{id}/edit`, abren el formulario del panel con `?new=…` o `?edit=…`. Para corregir uno de un vehículo
 inactivo hay que activarlo.
 
+Los formularios de los checklists van por `/api/checklist-forms` y cada checklist se pide
+a `/api/checklists/{id}`. Cualquiera con permiso para crear checklists los llena, aunque no
+pueda ver los formularios en *Configuración*. Al guardar, el formulario espera la respuesta
+del servidor en vez de usar la cola: sin señal, las respuestas siguen en la pantalla para
+reintentar. Una respuesta mala solo queda registrada, sin alertas.
+
 El histórico y los informes los calcula el servidor (`GET /api/history` y
 `GET /api/reports/{informe}`, que con `format=csv` se bajan como archivo) y el panel los
 dibuja. Incluyen a los vehículos inactivos. Sus filtros van en la dirección con los mismos
 nombres de antes, así que los enlaces viejos a `/history` y `/reports` siguen sirviendo.
-Las rutas, los checklists y los registros de vehículos inactivos se abren en su página,
+Las rutas y los registros de vehículos inactivos se abren en su página,
 `/entries/{id}`.
 
 Cada persona tiene una sola ficha, que se abre desde *Conductores* (la operación) o desde

@@ -71,6 +71,29 @@ pub fn missing_required(questions: &[Question], answers: &Answers) -> Vec<String
         .collect()
 }
 
+/// Solo lo que se respondió, sin espacios sobrantes ni preguntas que no están.
+pub fn clean(questions: &[Question], answers: &Answers) -> Answers {
+    questions
+        .iter()
+        .filter_map(|q| {
+            let values: Vec<String> =
+                answers.get(&q.id)?.iter().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
+            (!values.is_empty()).then(|| (q.id.clone(), values))
+        })
+        .collect()
+}
+
+/// Si las respuestas son de estas preguntas. No lo son cuando el formulario cambió
+/// mientras alguien lo llenaba.
+pub fn fits(questions: &[Question], answers: &Answers) -> bool {
+    answers.iter().all(|(id, values)| {
+        questions.iter().find(|q| q.id == *id).is_some_and(|q| {
+            (q.kind == FieldKind::Checkbox || values.len() <= 1)
+                && (!q.kind.has_options() || values.iter().all(|v| q.options.contains(v)))
+        })
+    })
+}
+
 /// Ids de las preguntas cuya respuesta cambió frente a la inspección anterior.
 pub fn changed(questions: &[Question], previous: &Answers, current: &Answers) -> Vec<String> {
     questions
@@ -143,6 +166,19 @@ pub fn sample_form() -> (String, String, Vec<Question>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keeps_only_answers_of_the_form() {
+        let (_, _, qs) = sample_form();
+        let answer = |id: &str, v: &[&str]| Answers::from([(id.to_string(), v.iter().map(|s| s.to_string()).collect())]);
+        assert!(fits(&qs, &answer("q1", &["Sí"])));
+        assert!(fits(&qs, &answer("q4", &["Luces bajas", "Luces altas"])));
+        assert!(!fits(&qs, &answer("q1", &["Sí", "No"])));
+        assert!(!fits(&qs, &answer("q1", &["Tal vez"])));
+        assert!(!fits(&qs, &answer("otra", &["Sí"])));
+        assert_eq!(clean(&qs, &answer("q5", &["  rayón "])), answer("q5", &["rayón"]));
+        assert!(clean(&qs, &answer("q5", &["  "])).is_empty());
+    }
 
     #[test]
     fn detects_missing_and_changes() {

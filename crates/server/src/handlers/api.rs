@@ -12,6 +12,7 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use chrono::{DateTime, Datelike, NaiveDate, NaiveTime, Utc};
+use mantalia_core::checklist;
 use mantalia_core::installments::Period;
 use mantalia_core::odometer;
 use mantalia_core::format::currency_symbol;
@@ -30,12 +31,12 @@ use crate::error::{sentence, AppError, AppResult};
 use crate::models::catalog::{self, CatalogKind, NewItem};
 use crate::models::entry::{Entry, EntryInput, EntryKind, LineInput, Target};
 use crate::models::fleet::{
-    self, Contract, ContractKind, CostDetails, Document, Driver, Expense, FleetData, Frequency, Fuel, Installments,
+    self, Checklist, Contract, ContractKind, CostDetails, Document, Driver, Expense, FleetData, Frequency, Fuel, Installments,
     MaintenanceLog, MaintenancePlan, Payment, Period as Every, PlanTarget, Rate, RateException, Reading, Refuel, Scope, ServiceRef,
     ServiceType, Vehicle, VehicleDetails, Visit, VisitDetails,
 };
 use crate::models::vehicle::{CustomField, VehicleInput, VehicleRow, OWNERSHIP, VEHICLE_TYPES};
-use crate::models::{account, attachment, entry, member, opt, reminder, vehicle};
+use crate::models::{account, attachment, entry, form, member, opt, reminder, vehicle};
 use crate::views::Opt;
 use crate::{stats, views, AppState};
 
@@ -126,6 +127,8 @@ pub struct Account {
     can_edit_members: bool,
     can_delete_members: bool,
     can_see_profiles: bool,
+    can_fill_checklists: bool,
+    /// Los formularios, no los que ya se llenaron.
     can_see_checklists: bool,
     is_admin: bool,
     /// Las listas que puede abrir.
@@ -171,6 +174,7 @@ pub async fn show_account(State(state): State<AppState>, ctx: Result<Ctx, AppErr
         can_edit_members: ctx.can(Module::Members, Can::Edit),
         can_delete_members: ctx.can(Module::Members, Can::Delete),
         can_see_profiles: ctx.can(Module::Profiles, Can::View),
+        can_fill_checklists: ctx.can(Module::Checklist, Can::Create),
         can_see_checklists: ctx.can(Module::Forms, Can::View),
         is_admin: ctx.is_admin(),
         lists: CatalogKind::ALL
@@ -249,8 +253,7 @@ async fn fleet_data(tx: &mut Tx, ctx: &Ctx) -> AppResult<FleetData> {
     if sees(Module::Reading) {
         data.readings = fleet::readings(tx, &scope).await?;
     }
-    let with_files: Vec<&str> =
-        [EntryKind::Expense, EntryKind::Refuel, EntryKind::Service, EntryKind::Income, EntryKind::Route]
+    let with_files: Vec<&str> = EntryKind::ALL
         .into_iter()
         .filter(|k| sees(k.module()))
         .map(EntryKind::as_str)
@@ -374,7 +377,7 @@ async fn refuels(tx: &mut Tx, ctx: &Ctx, vehicles: &[Uuid]) -> AppResult<Vec<Ref
 }
 
 /// Con alcance propio, solo los registros del miembro o creados por él.
-fn visible(ctx: &Ctx, e: &Entry) -> bool {
+pub fn visible(ctx: &Ctx, e: &Entry) -> bool {
     let own = ctx.own_scope();
     own.is_none() || e.row.member_id == own || e.row.created_by == own
 }
@@ -460,6 +463,10 @@ pub enum Action {
     ReadingAdded { reading: Reading },
     #[serde(rename = "reading/removed")]
     ReadingRemoved { reading_id: Uuid },
+    #[serde(rename = "checklist/saved")]
+    ChecklistSaved { checklist: Checklist },
+    #[serde(rename = "checklist/removed")]
+    ChecklistRemoved { checklist_id: Uuid },
 }
 
 pub async fn apply(
@@ -565,6 +572,8 @@ impl Change<'_> {
             Action::RefuelRemoved { refuel_id } => self.entry_removed(refuel_id, EntryKind::Refuel).await,
             Action::ReadingAdded { reading } => self.reading_added(reading).await,
             Action::ReadingRemoved { reading_id } => self.entry_removed(reading_id, EntryKind::Reading).await,
+            Action::ChecklistSaved { checklist } => self.checklist_saved(checklist).await,
+            Action::ChecklistRemoved { checklist_id } => self.entry_removed(checklist_id, EntryKind::Checklist).await,
         }
     }
 
@@ -1019,6 +1028,45 @@ impl Change<'_> {
             ..Default::default()
         })
         .await
+    }
+
+    /// Al corregirlo se conservan las preguntas que tenía, aunque el formulario haya cambiado.
+    async fn checklist_saved(&mut self, x: Checklist) -> AppResult<()> {
+        let current = self.editing(x.id, x.vehicle_id, EntryKind::Checklist).await?;
+        let details = CostDetails { time: x.time, driver_id: x.driver_id, ..Default::default() };
+        let mut input = self.draft(current.as_ref(), x.vehicle_id, EntryKind::Checklist, x.done_on, &details).await?;
+        let questions = match &current {
+            Some(e) => {
+                input.form_id = e.row.form_id;
+                e.row.form_snapshot.as_ref().map(|s| s.0.clone()).unwrap_or_default()
+            }
+            None => {
+                let forms = form::list(&mut self.tx, true).await?;
+                let Some(form) = forms.into_iter().find(|f| Some(f.id) == x.form_id) else {
+                    return bad("este formulario ya no está disponible");
+                };
+                input.form_id = Some(form.id);
+                if !checklist::fits(&form.questions.0, &x.answers) {
+                    return bad("el formulario cambió mientras lo llenabas. Ciérralo y ábrelo otra vez");
+                }
+                form.questions.0
+            }
+        };
+        let answers = checklist::clean(&questions, &x.answers);
+        if answers.values().flatten().any(|v| v.chars().count() > 2000) {
+            return bad("una respuesta es demasiado larga");
+        }
+        if let Some(label) = checklist::missing_required(&questions, &answers).first() {
+            return bad(format!("falta responder «{label}»"));
+        }
+        input.form_snapshot = Some(questions);
+        input.answers = Some(answers);
+        input.odometer = x.odometer.map(distance).transpose()?;
+        if let Some(value) = x.odometer {
+            self.check_odometer(x.vehicle_id, x.done_on, value, &[x.id]).await?;
+        }
+        input.notes = optional(x.note.as_deref(), 2000, "la nota")?;
+        self.store(x.id, current.as_ref(), &input).await
     }
 
     /// Un elemento opcional de una lista, por su nombre; vacío es ninguno.
@@ -1765,6 +1813,9 @@ mod tests {
             "baselineOn":"2026-12-16","note":null}},
           {"type":"vehicle/activated","vehicleId":"018f0000-0000-7000-8000-000000000002","active":false},
           {"type":"reading/removed","readingId":"018f0000-0000-7000-8000-000000000007"},
+          {"type":"checklist/saved","checklist":{"id":"018f0000-0000-7000-8000-00000000000b",
+            "vehicleId":"018f0000-0000-7000-8000-000000000002","formId":"018f0000-0000-7000-8000-00000000000c",
+            "doneOn":"2026-12-16","time":null,"odometer":null,"driverId":null,"note":null,"answers":{"q1":["Sí"]}}},
           {"type":"contracts/updated","contracts":[{"id":"018f0000-0000-7000-8000-000000000003",
             "vehicleId":"018f0000-0000-7000-8000-000000000002","driverId":"018f0000-0000-7000-8000-000000000004",
             "kind":"daily_rental","frequency":"daily","startsOn":"2026-12-01","closedOn":null,

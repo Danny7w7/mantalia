@@ -1,6 +1,9 @@
+import { ChecklistDetail } from '@/components/fleet/checklist-detail'
 import { SegmentedControl } from '@/components/fleet/segmented-control'
 import { PaymentDetail } from '@/components/fleet/payment-detail'
 import { VisitDetail } from '@/components/fleet/visit-detail'
+import { ChecklistBuilder } from '@/components/forms/checklist-builder'
+import { ChecklistForm } from '@/components/forms/checklist-form'
 import { CloseContractForm } from '@/components/forms/close-contract-form'
 import { ContractForm } from '@/components/forms/contract-form'
 import { DayRateForm } from '@/components/forms/day-rate-form'
@@ -227,6 +230,44 @@ function ModalBody({ modal }: { modal: ModalState }) {
             description={account.lists.find((l) => l.value === modal.list)?.label ?? ''}
           />
           <ListItemForm list={modal.list} itemId={modal.itemId} onDone={closeModal} />
+        </>
+      )
+    case 'checklist':
+      return (
+        <>
+          <DialogHeader
+            title={modal.checklistId ? 'Editar checklist' : 'Llenar checklist'}
+            description={
+              modal.checklistId
+                ? 'Corrige las respuestas o los datos de la inspección.'
+                : 'Responde cómo está el vehículo y agrega fotos si hace falta.'
+            }
+          />
+          <ChecklistForm
+            vehicleId={modal.vehicleId}
+            checklistId={modal.checklistId}
+            onDone={closeModal}
+          />
+        </>
+      )
+    case 'checklist-detail':
+      return (
+        <>
+          <DialogHeader
+            title="Detalle del checklist"
+            description="Lo que se respondió y qué cambió desde el anterior."
+          />
+          <ChecklistDetail checklistId={modal.checklistId} />
+        </>
+      )
+    case 'checklist-form':
+      return (
+        <>
+          <DialogHeader
+            title={modal.formId ? 'Formulario de checklist' : 'Nuevo formulario de checklist'}
+            description="Las preguntas que se responden en cada inspección."
+          />
+          <ChecklistBuilder formId={modal.formId} onDone={closeModal} />
         </>
       )
     case 'contract':

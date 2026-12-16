@@ -36,6 +36,8 @@ export interface Account {
   canEditMembers: boolean
   canDeleteMembers: boolean
   canSeeProfiles: boolean
+  canFillChecklists: boolean
+  /** Los formularios, no los que ya se llenaron. */
   canSeeChecklists: boolean
   isAdmin: boolean
   /** Las listas que el perfil deja abrir. */
@@ -72,6 +74,7 @@ export const account: Account = {
   canEditMembers: true,
   canDeleteMembers: true,
   canSeeProfiles: true,
+  canFillChecklists: true,
   canSeeChecklists: true,
   isAdmin: true,
   lists: [],

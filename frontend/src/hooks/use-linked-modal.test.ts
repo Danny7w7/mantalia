@@ -34,6 +34,12 @@ describe('enlaces que abren un formulario', () => {
     expect(open(`edit=income&id=${payment.id}`)).toMatchObject({ incomeId: payment.id })
   })
 
+  it('abre un checklist y su formulario', () => {
+    expect(open('new=checklist&vehicle=veh-1')).toEqual({ kind: 'checklist', vehicleId: 'veh-1' })
+    expect(open('edit=checklist&id=x')).toEqual({ kind: 'checklist', checklistId: 'x' })
+    expect(open('edit=checklist-form&id=x')).toEqual({ kind: 'checklist-form', formId: 'x' })
+  })
+
   it('no abre un registro que no existe ni un tipo desconocido', () => {
     expect(open('edit=expense&id=otro')).toBeNull()
     expect(open('new=otro')).toBeNull()

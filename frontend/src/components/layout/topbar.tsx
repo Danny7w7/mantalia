@@ -3,6 +3,7 @@ import {
   CalendarClock,
   CalendarCog,
   Car,
+  ClipboardCheck,
   FileText,
   Fuel,
   Gauge,
@@ -24,6 +25,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
+import { account } from '@/lib/account'
 import { plural } from '@/lib/format'
 import { useFleet } from '@/store/fleet-store'
 import { useUi } from '@/store/ui-store'
@@ -58,6 +60,11 @@ function QuickAction({ disabled }: { disabled: boolean }) {
         <DropdownMenuItem onSelect={() => openModal({ kind: 'reading' })}>
           <Gauge /> Actualizar odómetro
         </DropdownMenuItem>
+        {account.canFillChecklists && (
+          <DropdownMenuItem onSelect={() => openModal({ kind: 'checklist' })}>
+            <ClipboardCheck /> Llenar checklist
+          </DropdownMenuItem>
+        )}
         <DropdownMenuItem onSelect={() => openModal({ kind: 'maintenance' })}>
           <Wrench /> Registrar mantenimiento
         </DropdownMenuItem>

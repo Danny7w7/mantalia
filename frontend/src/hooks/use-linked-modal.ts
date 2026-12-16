@@ -26,6 +26,10 @@ export function linkedModal(params: URLSearchParams, data: FleetData): ModalStat
       return { kind: 'plan', vehicleId }
     case 'vehicle':
       return { kind: 'vehicle' }
+    case 'checklist':
+      return { kind: 'checklist', vehicleId }
+    case 'checklist-form':
+      return { kind: 'checklist-form' }
     case 'person':
       return { kind: 'person', access: true }
     case 'profile':
@@ -39,6 +43,10 @@ export function linkedModal(params: URLSearchParams, data: FleetData): ModalStat
       return id ? { kind: 'person', personId: id, access: true } : null
     case 'profile':
       return id ? { kind: 'profile', profileId: id } : null
+    case 'checklist':
+      return id ? { kind: 'checklist', checklistId: id } : null
+    case 'checklist-form':
+      return id ? { kind: 'checklist-form', formId: id } : null
     case 'expense': {
       const found = find(data.expenses)
       return found ? { kind: 'expense', vehicleId: found.vehicleId, expenseId: found.id } : null

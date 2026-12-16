@@ -5,6 +5,7 @@
 use std::collections::{BTreeMap, HashSet};
 
 use chrono::{DateTime, Days, Months, NaiveDate, Utc};
+use mantalia_core::checklist::Answers;
 use mantalia_core::reminders::RepeatUnit;
 use mantalia_core::units::DistanceUnit;
 use rust_decimal::prelude::*;
@@ -613,6 +614,40 @@ pub struct Reading {
     pub vehicle_id: Uuid,
     pub read_on: NaiveDate,
     pub odometer: f64,
+}
+
+/// Un checklist lleno. No viene con la flota: se pide cada uno.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Checklist {
+    pub id: Uuid,
+    pub vehicle_id: Uuid,
+    /// `None` si el formulario ya no existe: el checklist guarda sus preguntas.
+    pub form_id: Option<Uuid>,
+    pub done_on: NaiveDate,
+    /// `HH:MM`. Sin ella se toma la hora actual o, en otro día, el mediodía.
+    pub time: Option<String>,
+    pub odometer: Option<f64>,
+    pub driver_id: Option<Uuid>,
+    pub note: Option<String>,
+    pub answers: Answers,
+}
+
+impl Checklist {
+    pub fn from_entry(e: &Entry, fmt: &Fmt) -> Self {
+        let r = &e.row;
+        Self {
+            id: r.id,
+            vehicle_id: r.vehicle_id,
+            form_id: r.form_id,
+            done_on: fmt.local_date(&r.occurred_at),
+            time: Some(fmt.input_time(&r.occurred_at)),
+            odometer: r.odometer.map(float),
+            driver_id: r.member_id,
+            note: r.notes.clone(),
+            answers: r.answers.as_ref().map(|a| a.0.clone()).unwrap_or_default(),
+        }
+    }
 }
 
 /// Un archivo adjunto. Se abre en `/attachments/{id}`.

@@ -30,6 +30,11 @@ export type ModalState =
   | { kind: 'profile'; profileId?: string }
   /** Un elemento de una lista de la cuenta. */
   | { kind: 'list-item'; list: string; itemId?: string }
+  /** Llenar un checklist. Con `checklistId` se corrige uno. */
+  | { kind: 'checklist'; vehicleId?: string; checklistId?: string }
+  | { kind: 'checklist-detail'; checklistId: string }
+  /** El formulario con sus preguntas. Con `formId` se edita uno. */
+  | { kind: 'checklist-form'; formId?: string }
   | { kind: 'contract'; vehicleId?: string }
   | { kind: 'contract-close'; vehicleId: string }
   | { kind: 'rate'; vehicleId: string }

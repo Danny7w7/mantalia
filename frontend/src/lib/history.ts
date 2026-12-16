@@ -5,7 +5,7 @@ import type { HistoryItem } from '@/types/server'
 
 /**
  * Con qué se abre un registro del histórico. `null` si el panel no lo tiene: las
- * rutas, los checklists y lo de vehículos inactivos se ven en su página.
+ * rutas y lo de vehículos inactivos se ven en su página.
  */
 export function historyModal(
   { id, kind, vehicleId }: Pick<HistoryItem, 'id' | 'kind' | 'vehicleId'>,
@@ -25,6 +25,10 @@ export function historyModal(
       const logs = data.maintenanceLogs.filter((log) => log.vehicleId === vehicleId)
       const visit = serviceVisits(logs).find((v) => v.items.some((log) => log.entryId === id))
       return visit ? { kind: 'visit', vehicleId, visitId: visit.id } : null
+    }
+    case 'checklist': {
+      const active = data.vehicles.some((vehicle) => vehicle.id === vehicleId)
+      return active ? { kind: 'checklist-detail', checklistId: id } : null
     }
     default:
       return null

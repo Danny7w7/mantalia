@@ -1,4 +1,4 @@
-//! Páginas de los registros: ver y borrar cualquiera, crear y editar rutas y checklists.
+//! Páginas de los registros: ver y borrar cualquiera, crear y editar rutas.
 
 use std::collections::HashMap;
 
@@ -8,7 +8,7 @@ use axum::http::header;
 use axum::response::{IntoResponse, Redirect, Response};
 use axum_extra::extract::CookieJar;
 use chrono::{DateTime, NaiveDateTime, Utc};
-use mantalia_core::checklist::{self, Answers, Question};
+use mantalia_core::checklist;
 use mantalia_core::installments::Period;
 use mantalia_core::odometer::{self, OdometerProblem};
 use mantalia_core::permissions::Action;
@@ -25,7 +25,7 @@ use crate::models::attachment::{self, AttachmentRow};
 use crate::models::catalog::{self, CatalogItem, CatalogKind};
 use crate::models::entry::{self, Entry, EntryInput, EntryKind, StopInput, Target};
 use crate::models::vehicle::{self, VehicleBrief};
-use crate::models::{form, member};
+use crate::models::member;
 use crate::views::{self, InsightView, Opt};
 use crate::{stats, AppState};
 
@@ -63,21 +63,6 @@ pub async fn choose_kind(ctx: Ctx) -> AppResult<Response> {
 // Formulario
 // ---------------------------------------------------------------------------
 
-pub struct ChoiceView {
-    pub value: String,
-    pub checked: bool,
-}
-
-pub struct QuestionView {
-    pub id: String,
-    pub label: String,
-    pub kind: &'static str,
-    pub required: bool,
-    pub options: Vec<ChoiceView>,
-    pub text: String,
-    pub error: bool,
-}
-
 pub struct RowPair {
     pub a: String,
     pub b: String,
@@ -110,9 +95,7 @@ struct FormPage {
     places: Vec<Opt>,
     reasons: Vec<Opt>,
     drivers: Vec<Opt>,
-    forms: Vec<Opt>,
     stops: Vec<RowPair>,
-    questions: Vec<QuestionView>,
     cargo_types: Vec<Opt>,
     cargo_units: Vec<Opt>,
     periods: Vec<Opt>,
@@ -163,16 +146,14 @@ struct Lookups {
     by_id: HashMap<Uuid, CatalogItem>,
     items: Vec<CatalogItem>,
     drivers: Vec<member::DriverOption>,
-    forms: Vec<form::FormRow>,
 }
 
 impl Lookups {
     async fn load(c: &mut sqlx::PgConnection, ctx: &Ctx) -> AppResult<Self> {
         let items = catalog::all(&mut *c).await?;
         let drivers = member::drivers(&mut *c, ctx.account.id).await?;
-        let forms = form::list(&mut *c, false).await?;
         let by_id = items.iter().map(|i| (i.id, i.clone())).collect();
-        Ok(Self { by_id, items, drivers, forms })
+        Ok(Self { by_id, items, drivers })
     }
 
     /// Opciones activas de un tipo, más la elegida aunque esté inactiva.
@@ -228,32 +209,7 @@ async fn form_page(
             });
         }
     }
-    // Preguntas del checklist: las guardadas al editar o las del formulario elegido.
-    let mut questions_src: Vec<Question> = Vec::new();
-    if kind == EntryKind::Checklist {
-        if let Some(snap) = editing.and_then(|e| e.row.form_snapshot.as_ref()) {
-            questions_src = snap.0.clone();
-        } else if let Some(f) = Uuid::parse_str(v.get("form")).ok().and_then(|id| lk.forms.iter().find(|f| f.id == id)) {
-            questions_src = f.questions.0.clone();
-        }
-    }
     tx.commit().await?;
-
-    let questions = questions_src
-        .iter()
-        .map(|q| {
-            let key = format!("q_{}", q.id);
-            QuestionView {
-                id: q.id.clone(),
-                label: q.label.clone(),
-                kind: q.kind.as_str(),
-                required: q.required,
-                options: q.options.iter().map(|o| ChoiceView { value: o.clone(), checked: v.contains(&key, o) }).collect(),
-                text: v.get(&key).to_string(),
-                error: errors.has(&key),
-            }
-        })
-        .collect();
 
     let mut vehicles: Vec<Opt> = ctx
         .vehicles
@@ -273,13 +229,6 @@ async fn form_page(
         .collect();
 
     let drivers: Vec<Opt> = lk.drivers.iter().map(|d| Opt::new(d.id.to_string(), d.name.clone())).collect();
-    let forms: Vec<Opt> = lk
-        .forms
-        .iter()
-        .filter(|f| f.active || v.is("form", &f.id.to_string()))
-        .map(|f| Opt::new(f.id.to_string(), f.title.clone()))
-        .collect();
-
     let action = match editing {
         Some(e) => format!("/entries/{}", e.row.id),
         None => format!("/entries/new/{}", kind.as_str()),
@@ -297,9 +246,7 @@ async fn form_page(
         places: lk.opts(CatalogKind::Place, v.get("place")),
         reasons: lk.opts(CatalogKind::Reason, v.get("reason")),
         drivers,
-        forms,
         stops,
-        questions,
         cargo_types: CARGO_TYPES.iter().map(|(c, l)| Opt::new(*c, *l)).collect(),
         cargo_units: CARGO_UNITS.iter().map(|(c, l)| Opt::new(*c, *l)).collect(),
         periods: Period::ALL.iter().map(|p| Opt::new(p.as_str(), p.label())).collect(),
@@ -342,21 +289,11 @@ pub async fn new_page(
     v.set("inst_first", now.format("%Y-%m-%d").to_string());
     v.set("inst_period", "monthly");
     v.set("inst_count", "2");
-    if q.has("form") {
-        v.set("form", q.get("form"));
-    }
     let mut tx = ctx.tx(&state.db).await?;
     match kind {
         EntryKind::Route => {
             if let Some(o) = vehicle::last_odometer(&mut tx, vehicle.id).await? {
                 v.set("odometer", o.normalize().to_string());
-            }
-        }
-        EntryKind::Checklist => {
-            if !v.has("form") {
-                if let Some(f) = form::list(&mut tx, true).await?.first() {
-                    v.set("form", f.id.to_string());
-                }
             }
         }
         _ => {}
@@ -379,7 +316,7 @@ fn values_from(fmt: &Fmt, e: &Entry) -> FormValues {
     if let Some(m) = r.member_id {
         v.set("member", m.to_string());
     }
-    for (key, id) in [("place", r.place_id), ("reason", r.reason_id), ("origin", r.origin_id), ("destination", r.destination_id), ("form", r.form_id)] {
+    for (key, id) in [("place", r.place_id), ("reason", r.reason_id), ("origin", r.origin_id), ("destination", r.destination_id)] {
         if let Some(id) = id {
             v.set(key, id.to_string());
         }
@@ -584,37 +521,10 @@ fn parse(ctx: &Ctx, kind: EntryKind, v: &FormValues, lk: &Lookups, vehicle: &Veh
                 input.installments = parse_installments(&mut r, input.ended_at.or(occurred_at), fmt);
             }
         }
-        EntryKind::Checklist => {
-            let fid = r.uuid("form");
-            let f = fid.and_then(|id| lk.forms.iter().find(|f| f.id == id));
-            match f {
-                None => r.errors.add("form", "Elige un formulario."),
-                Some(f) => {
-                    input.form_id = Some(f.id);
-                    input.form_snapshot = Some(f.questions.0.clone());
-                }
-            }
-        }
         // Los demás van en el panel: ver `EntryKind::in_panel`.
         _ => {}
     }
     Parsed { input, errors: r.finish() }
-}
-
-fn checklist_answers(questions: &[Question], v: &FormValues) -> Answers {
-    let mut a = Answers::new();
-    for q in questions {
-        let vals: Vec<String> = v
-            .all(&format!("q_{}", q.id))
-            .into_iter()
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty())
-            .collect();
-        if !vals.is_empty() {
-            a.insert(q.id.clone(), vals);
-        }
-    }
-    a
 }
 
 fn naive_to_local(fmt: &Fmt, t: NaiveDateTime) -> String {
@@ -749,30 +659,13 @@ async fn save_entry(
     let exclude = existing.as_ref().map(|e| e.row.id);
     let mut tx = ctx.tx(&state.db).await?;
     let lk = Lookups::load(&mut tx, &ctx).await?;
-    let Parsed { mut input, mut errors } = parse(&ctx, kind, &v, &lk, &vehicle);
+    let Parsed { input, mut errors } = parse(&ctx, kind, &v, &lk, &vehicle);
     check_uploads(&uploads, &mut errors);
     let mut warnings = Vec::new();
     let unit = vehicle.unit();
 
     if !vehicle.active && existing.as_ref().map(|e| e.row.vehicle_id != vehicle.id).unwrap_or(true) {
         errors.add("vehicle", "Este vehículo está inactivo. Actívalo para registrar.");
-    }
-
-    // Checklist: preguntas obligatorias y respuestas.
-    if kind == EntryKind::Checklist {
-        let questions = existing
-            .as_ref()
-            .filter(|e| e.row.form_id == input.form_id)
-            .and_then(|e| e.row.form_snapshot.as_ref().map(|s| s.0.clone()))
-            .or_else(|| input.form_snapshot.clone())
-            .unwrap_or_default();
-        let answers = checklist_answers(&questions, &v);
-        for qid in checklist::missing_required(&questions, &answers) {
-            errors.add(&format!("q_{qid}"), "Responde esta pregunta.");
-            errors.add("questions", "Responde las preguntas obligatorias.");
-        }
-        input.form_snapshot = Some(questions);
-        input.answers = Some(answers);
     }
 
     // Odómetro: coherente con las demás lecturas del vehículo.

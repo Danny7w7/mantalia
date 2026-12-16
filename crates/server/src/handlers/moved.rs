@@ -108,3 +108,15 @@ pub async fn changes() -> Redirect {
 pub async fn accounts() -> Redirect {
     Redirect::to(&format!("{PANEL}configuracion/cuentas"))
 }
+
+pub async fn forms() -> Redirect {
+    Redirect::to(&format!("{PANEL}configuracion/checklists"))
+}
+
+pub async fn new_form() -> Redirect {
+    Redirect::to(&format!("{PANEL}configuracion/checklists?new=checklist-form"))
+}
+
+pub async fn edit_form(Path(id): Path<Uuid>) -> Redirect {
+    Redirect::to(&format!("{PANEL}configuracion/checklists?edit=checklist-form&id={id}"))
+}
