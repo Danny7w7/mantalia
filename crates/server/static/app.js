@@ -288,20 +288,6 @@
     });
   }
 
-  // ---------- Filtros de informes ----------
-  const filters = $("[data-report-filters]");
-  if (filters) {
-    filters.addEventListener("change", (e) => {
-      if (e.target.matches("[data-pick]") && e.target.checked) {
-        $$("[data-scope]", filters).forEach((r) => (r.checked = false));
-      } else if (e.target.matches("[data-pick]")) {
-        if (!$$("[data-pick]", filters).some((c) => c.checked)) $('[data-scope][value=""]', filters).checked = true;
-      } else if (e.target.matches("[data-scope]")) {
-        $$("[data-pick]", filters).forEach((c) => (c.checked = false));
-      }
-    });
-  }
-
   // ---------- Constructor de formularios de checklist ----------
   $$("[data-form-builder]").forEach((form) => {
     const list = $("[data-builder-list]", form);

@@ -59,7 +59,7 @@ Configurar en `index.css` y mapear en `tailwind.config.ts`:
 ### 3.1 Estructura Macro (Desktop)
 * **Sidebar Izquierdo (Fijo, ancho `240px`, colapsable a `68px`):**
   * Fondo `#131922`, borde derecho `1px solid #232D3B`.
-  * Ítems de navegación: `Resumen`, `Vehículos`, `Recaudo y Pagos`, `Mantenimiento`, `Documentos`, `Conductores`.
+  * Ítems de navegación: `Resumen`, `Vehículos`, `Recaudo y Pagos`, `Mantenimiento`, `Documentos`, `Conductores`, `Histórico`, `Informes`.
   * **Restricción:** Prohibido incluir mapas, rutas o rastreo GPS.
 * **Topbar (Fijo, alto `64px`):**
   * Izquierda: Título de la vista actual + contador rápido de flota.

@@ -48,8 +48,15 @@ pub fn distance_in(points: &[Point], from: Option<NaiveDate>, to: Option<NaiveDa
     (max_in - base).max(0.0)
 }
 
-pub fn total_distance(points: &HashMap<Uuid, Vec<Point>>, from: Option<NaiveDate>, to: Option<NaiveDate>) -> f64 {
-    points.values().map(|p| distance_in(p, from, to)).sum()
+/// Lo que recorrieron juntos los vehículos que se miden en `unit`.
+pub fn distance_of_unit(
+    points: &HashMap<Uuid, Vec<Point>>,
+    unit: DistanceUnit,
+    unit_of: impl Fn(Uuid) -> DistanceUnit,
+    from: Option<NaiveDate>,
+    to: Option<NaiveDate>,
+) -> f64 {
+    points.iter().filter(|(id, _)| unit_of(**id) == unit).map(|(_, p)| distance_in(p, from, to)).sum()
 }
 
 #[derive(Debug, Clone, Default)]
@@ -192,5 +199,15 @@ mod tests {
         let feb = (NaiveDate::from_ymd_opt(2026, 2, 1), NaiveDate::from_ymd_opt(2026, 2, 28));
         assert_eq!(distance_in(&pts, feb.0, feb.1), 800.0);
         assert_eq!(distance_in(&pts, None, None), 900.0);
+    }
+
+    #[test]
+    fn cada_unidad_suma_aparte() {
+        let day = |d| NaiveDate::from_ymd_opt(2026, 12, d).unwrap();
+        let trip = |a, b| vec![Point { date: day(1), odometer: a }, Point { date: day(9), odometer: b }];
+        let tractor = Uuid::from_u128(3);
+        let points = HashMap::from([(Uuid::from_u128(1), trip(100.0, 600.0)), (Uuid::from_u128(2), trip(0.0, 300.0)), (tractor, trip(50.0, 80.5))]);
+        let of = |unit| distance_of_unit(&points, unit, |id| if id == tractor { DistanceUnit::H } else { DistanceUnit::Km }, None, None);
+        assert_eq!((of(DistanceUnit::Km), of(DistanceUnit::H), of(DistanceUnit::Mi)), (800.0, 30.5, 0.0));
     }
 }

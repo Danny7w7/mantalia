@@ -79,10 +79,7 @@ fn router(state: AppState) -> Router {
         .route("/accounts/new", get(accounts::new_page).post(accounts::create))
         .route("/accounts/{id}/switch", post(accounts::switch))
         .route("/select-vehicle", post(accounts::select_vehicle))
-        .route("/onboarding/dismiss", post(accounts::dismiss_onboarding))
-        // Histórico y registros
-        .route("/history", get(history::page))
-        .route("/history.csv", get(history::export_csv))
+        // Registros
         .route("/entries/new", get(entries::choose_kind))
         .route("/entries/new/{kind}", get(entries::new_page).post(entries::create).layer(uploads))
         .route("/entries/{id}", get(entries::show).post(entries::update).layer(uploads))
@@ -92,16 +89,16 @@ fn router(state: AppState) -> Router {
         .route("/attachments/{id}", get(entries::download))
         .route("/attachments/{id}/delete", post(entries::delete_attachment))
         .route("/catalog-quick-add", post(settings::quick_add))
-        // Informes
-        .route("/reports", get(reports::index))
-        .route("/reports/{tab}", get(reports::page))
-        // Vehículos y recordatorios: ahora van en el panel
-        .route("/vehicles", get(vehicles::list))
-        .route("/vehicles/new", get(vehicles::new_page))
-        .route("/vehicles/{id}/edit", get(vehicles::edit_page))
-        .route("/reminders", get(vehicles::reminders))
-        .route("/reminders/new", get(vehicles::new_reminder))
-        .route("/reminders/{id}/edit", get(vehicles::edit_reminder))
+        // Lo que ahora va en el panel
+        .route("/history", get(moved::history))
+        .route("/reports", get(moved::reports))
+        .route("/reports/{tab}", get(moved::report))
+        .route("/vehicles", get(moved::vehicles))
+        .route("/vehicles/new", get(moved::new_vehicle))
+        .route("/vehicles/{id}/edit", get(moved::edit_vehicle))
+        .route("/reminders", get(moved::reminders))
+        .route("/reminders/new", get(moved::new_reminder))
+        .route("/reminders/{id}/edit", get(moved::edit_reminder))
         // Usuarios
         .route("/members", get(members::list).post(members::create))
         .route("/members/new", get(members::new_page))
@@ -129,6 +126,9 @@ fn router(state: AppState) -> Router {
         .route("/settings/audit", get(settings::audit_page))
         // Panel de operación
         .route("/api/account", get(api::show_account))
+        .route("/api/onboarding/dismiss", post(api::dismiss_onboarding))
+        .route("/api/history", get(history::page))
+        .route("/api/reports/{tab}", get(reports::page))
         .route("/api/fleet", get(api::load))
         .route("/api/fleet/actions", post(api::apply))
         .route("/api/entries/{id}/attachments", post(api::upload).layer(uploads))

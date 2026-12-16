@@ -142,13 +142,6 @@ pub async fn select_vehicle(
                 .and_then(|r| r.split_once("://").map(|(_, rest)| rest))
                 .and_then(|rest| rest.find('/').map(|i| rest[i..].to_string()))
         })
-        .unwrap_or_else(|| "/history".into());
+        .unwrap_or_else(|| PANEL.into());
     Ok(Redirect::to(&back).into_response())
-}
-
-pub async fn dismiss_onboarding(State(state): State<AppState>, ctx: Ctx) -> AppResult<Response> {
-    let mut tx = ctx.tx(&state.db).await?;
-    account::dismiss_onboarding(&mut tx, ctx.account.id).await?;
-    tx.commit().await?;
-    Ok(Redirect::to("/history").into_response())
 }

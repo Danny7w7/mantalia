@@ -39,6 +39,11 @@ impl Fmt {
         }
     }
 
+    /// El panel escribe los montos con el símbolo: lo que se mezcla con él, también.
+    pub fn use_symbol(&mut self) {
+        self.money.display = CurrencyDisplay::SymbolBefore;
+    }
+
     pub fn currency(&self) -> &str {
         &self.money.currency
     }

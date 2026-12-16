@@ -317,14 +317,6 @@ impl Ctx {
         self.vehicles.iter().filter(|v| v.active).collect()
     }
 
-    /// Vehículos del filtro de arriba: el elegido o todos.
-    pub fn selected_ids(&self) -> Vec<Uuid> {
-        match &self.current {
-            Some(v) => vec![v.id],
-            None => self.vehicle_ids(),
-        }
-    }
-
     pub fn is_current(&self, id: &Uuid) -> bool {
         self.current.as_ref().map(|v| v.id == *id).unwrap_or(false)
     }

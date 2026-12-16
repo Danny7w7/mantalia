@@ -37,6 +37,13 @@ export function PaymentDetail({ paymentId }: { paymentId: string }) {
       />
       {payment.note && <p className="text-sm text-ink">{payment.note}</p>}
       <FilesField entryIds={[paymentId]} onAdd={(files) => attach(paymentId, files)} />
+      {/* Ahí se corrige o se borra. */}
+      <a
+        href={`/entries/${paymentId}`}
+        className="inline-flex min-h-8 items-center text-xs text-cyan underline-offset-4 hover:underline"
+      >
+        Ver el registro completo
+      </a>
     </div>
   )
 }

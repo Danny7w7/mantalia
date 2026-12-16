@@ -1,4 +1,4 @@
-//! Modelos de vista compartidos: tarjetas del histórico y recordatorios.
+//! Datos ya con formato: tarjetas del histórico y recordatorios.
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -8,6 +8,7 @@ use mantalia_core::format;
 use mantalia_core::reminders::{self, Status};
 use mantalia_core::units::DistanceUnit;
 use rust_decimal::prelude::*;
+use serde::Serialize;
 use uuid::Uuid;
 
 use crate::auth::Ctx;
@@ -17,7 +18,7 @@ use crate::models::vehicle::VehicleBrief;
 use crate::stats::{self, CycleView, Point};
 
 /// Opción de un <select>.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize)]
 pub struct Opt {
     pub value: String,
     pub label: String,
@@ -30,7 +31,8 @@ impl Opt {
 }
 
 /// Resumen "entre repostajes" que se muestra en un repostaje.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct InsightView {
     pub distance: String,
     pub days: String,
@@ -41,9 +43,11 @@ pub struct InsightView {
     pub trend_class: &'static str,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct HistItem {
     pub id: Uuid,
+    pub vehicle_id: Uuid,
     pub kind: &'static str,
     pub kind_label: &'static str,
     pub title: String,
@@ -60,7 +64,8 @@ pub struct HistItem {
     pub attachments: i64,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct MonthGroup {
     pub title: String,
     pub cost: String,
@@ -114,11 +119,11 @@ pub fn refuel_insights(ctx: &Ctx, cycles: &[CycleView], unit: DistanceUnit) -> H
 /// Convierte registros en tarjetas del histórico, agrupadas por mes con su resumen.
 pub fn history_groups(
     ctx: &Ctx,
+    vehicle_ids: &[Uuid],
     entries: &[Entry],
     flows: &[Flow],
     points: &HashMap<Uuid, Vec<Point>>,
     insights: &HashMap<Uuid, InsightView>,
-    show_vehicle: bool,
 ) -> Vec<MonthGroup> {
     let fmt = &ctx.fmt;
     let money = stats::money_by_month(flows);
@@ -212,13 +217,10 @@ pub fn history_groups(
         } else {
             e.row.odometer.map(|o| format!("{} {}", fmt.odo(&o), unit.label())).unwrap_or_default()
         };
-        let vehicle = if show_vehicle {
-            ctx.vehicles.iter().find(|v| v.id == e.row.vehicle_id).map(|v| v.display()).unwrap_or_default()
-        } else {
-            String::new()
-        };
+        let vehicle = ctx.vehicles.iter().find(|v| v.id == e.row.vehicle_id).map(|v| v.display()).unwrap_or_default();
         groups.entry((local.year(), local.month())).or_default().push(HistItem {
             id: e.row.id,
+            vehicle_id: e.row.vehicle_id,
             kind: kind.as_str(),
             kind_label: kind.label(),
             title,
@@ -236,13 +238,26 @@ pub fn history_groups(
         });
     }
 
-    let unit_label = ctx.current.as_ref().map(|v| v.unit().label()).unwrap_or("km");
+    // Kilómetros y horas no se suman: cada unidad va aparte. Con varias tampoco hay
+    // ganancia por distancia, porque el dinero de todos los vehículos está junto.
+    let mut units: Vec<DistanceUnit> = Vec::new();
+    for id in vehicle_ids {
+        let unit = unit_for(&ctx.vehicles, *id);
+        if !units.contains(&unit) {
+            units.push(unit);
+        }
+    }
+    units.sort_by_key(|u| *u as u8);
     let mut out = Vec::new();
     for ((y, m), items) in groups.into_iter().rev() {
         let from = NaiveDate::from_ymd_opt(y, m, 1);
         let to = from.map(mantalia_core::period::last_of_month);
         let mm = money.get(&(y, m)).cloned().unwrap_or_default();
-        let distance = stats::total_distance(points, from, to);
+        let distances: Vec<(DistanceUnit, f64)> = units
+            .iter()
+            .map(|u| (*u, stats::distance_of_unit(points, *u, |id| unit_for(&ctx.vehicles, id), from, to)))
+            .filter(|(_, d)| *d > 0.0)
+            .collect();
         let balance = mm.balance();
         let prev = if m == 1 { (y - 1, 12) } else { (y, m - 1) };
         // El mes en curso todavía puede crecer: se aclara y no se celebra.
@@ -260,15 +275,23 @@ pub fn history_groups(
             }
             _ => (String::new(), "neutral"),
         };
-        let profit = if distance > 0.0 && !mm.income.is_zero() {
-            format!("{} por {unit_label}", ctx.fmt.money_f(&(stats::f(balance) / distance)))
-        } else {
-            String::new()
+        let profit = match distances.first() {
+            Some((unit, distance)) if units.len() == 1 && !mm.income.is_zero() => {
+                format!("{} por {}", ctx.fmt.money_f(&(stats::f(balance) / distance)), unit.label())
+            }
+            _ => String::new(),
         };
         out.push(MonthGroup {
             title: format::month_year(y, m),
             cost: fmt.money(&mm.cost),
-            distance: if distance > 0.0 { format!("{} {unit_label}", fmt.int(&distance)) } else { String::new() },
+            distance: distances
+                .iter()
+                .map(|(unit, d)| {
+                    let decimals = u32::from(*unit == DistanceUnit::H && d.fract() != 0.0);
+                    format!("{} {}", fmt.dec(d, decimals), unit.label())
+                })
+                .collect::<Vec<_>>()
+                .join(" · "),
             balance: if mm.income.is_zero() { String::new() } else { fmt.money_signed(&balance) },
             balance_class: if balance.is_sign_negative() { "neg" } else { "pos" },
             profit,
@@ -282,7 +305,6 @@ pub fn history_groups(
 
 #[derive(Debug, Clone)]
 pub struct ReminderView {
-    pub id: Uuid,
     pub title: String,
     pub target: &'static str,
     pub vehicle: String,
@@ -298,7 +320,6 @@ pub fn reminder_views(
     ctx: &Ctx,
     rows: &[ReminderRow],
     last_odometers: &HashMap<Uuid, Decimal>,
-    show_vehicle: bool,
 ) -> Vec<ReminderView> {
     let fmt = &ctx.fmt;
     let today = fmt.today();
@@ -341,14 +362,9 @@ pub fn reminder_views(
                 due.distance_left.map(|d| (d / 50.0) as i64).unwrap_or(i64::MAX / 2),
             );
             ReminderView {
-                id: r.id,
                 title: r.type_name.clone(),
                 target: r.target_label(),
-                vehicle: if show_vehicle {
-                    ctx.vehicles.iter().find(|v| v.id == r.vehicle_id).map(|v| v.display()).unwrap_or_default()
-                } else {
-                    String::new()
-                },
+                vehicle: ctx.vehicles.iter().find(|v| v.id == r.vehicle_id).map(|v| v.display()).unwrap_or_default(),
                 status,
                 due: due_parts.join(" · "),
                 left: if done { "Completado".into() } else { left_parts.join(" · ") },

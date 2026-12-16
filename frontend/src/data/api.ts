@@ -25,6 +25,16 @@ async function request(path: string, init?: RequestInit): Promise<Response> {
   throw new ApiError(error ?? 'El servidor no respondió. Inténtalo de nuevo.', goto)
 }
 
+/** Lo que calcula el servidor: el histórico y los informes. */
+export async function loadJson<T>(path: string): Promise<T> {
+  if (OFFLINE) throw new ApiError('Sin servidor no hay histórico ni informes.')
+  return (await (await request(path)).json()) as T
+}
+
+export async function dismissOnboarding(): Promise<void> {
+  await request('onboarding/dismiss', { method: 'POST' })
+}
+
 let accountLoaded = OFFLINE
 
 export async function loadAccount(): Promise<void> {

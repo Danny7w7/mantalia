@@ -326,6 +326,7 @@ pub async fn list(c: &mut PgConnection, f: &Filter) -> sqlx::Result<Vec<Entry>> 
            AND ($8::uuid IS NULL OR e.place_id = $8 OR e.origin_id = $8 OR e.destination_id = $8)
            AND ($9::text IS NULL OR concat_ws(' ', e.title, e.notes, pl.name, it.name, o.name, d.name, f.title,
                     e.contractor, m.name,
+                    (SELECT concat_ws(' ', v.plate, v.name, v.brand, v.model) FROM vehicles v WHERE v.id = e.vehicle_id),
                     (SELECT string_agg(c.name, ' ') FROM entry_items ei JOIN catalog_items c ON c.id = ei.type_id
                       WHERE ei.entry_id = e.id),
                     (SELECT string_agg(c.name, ' ') FROM refuel_lines rl JOIN catalog_items c ON c.id = rl.fuel_id
@@ -906,8 +907,4 @@ pub async fn previous_answers(
     .fetch_optional(c)
     .await?;
     Ok(row.flatten().map(|j| j.0))
-}
-
-pub async fn count(c: &mut PgConnection) -> sqlx::Result<i64> {
-    sqlx::query_scalar("SELECT count(*) FROM entries").fetch_one(c).await
 }

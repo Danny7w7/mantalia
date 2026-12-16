@@ -1,11 +1,11 @@
 //! Informes: general, repostajes, gastos, ingresos, servicios, rutas, lecturas,
-//! checklist y recordatorios, con filtros, gráficas, tablas y CSV.
+//! checklist y recordatorios. El panel los dibuja; aquí se calculan y se bajan en CSV.
 
 use std::collections::{BTreeMap, HashMap};
 
-use askama::Template;
 use axum::extract::{Path, Query, State};
-use axum::response::{IntoResponse, Redirect, Response};
+use axum::response::{IntoResponse, Response};
+use axum::Json;
 use chrono::{Datelike, NaiveDate, NaiveTime};
 use mantalia_core::checklist;
 use mantalia_core::format;
@@ -16,8 +16,8 @@ use rust_decimal::prelude::*;
 use serde::Serialize;
 use uuid::Uuid;
 
-use super::history::{csv_response, url_escape};
-use super::render;
+use super::api::ApiError;
+use super::history::csv_response;
 use crate::auth::Ctx;
 use crate::error::{AppError, AppResult};
 use crate::fmt::Fmt;
@@ -33,6 +33,7 @@ use crate::AppState;
 // Piezas de un informe
 // ---------------------------------------------------------------------------
 
+#[derive(Serialize)]
 pub struct Card {
     pub label: String,
     pub value: String,
@@ -43,6 +44,7 @@ fn card(label: &str, value: impl Into<String>, hint: impl Into<String>) -> Card 
     Card { label: label.to_string(), value: value.into(), hint: hint.into() }
 }
 
+#[derive(Serialize)]
 pub struct Cell {
     pub text: String,
     pub num: bool,
@@ -56,6 +58,7 @@ fn n(s: impl Into<String>) -> Cell {
     Cell { text: s.into(), num: true }
 }
 
+#[derive(Serialize)]
 pub struct Table {
     pub title: String,
     pub headers: Vec<Cell>,
@@ -94,15 +97,19 @@ pub struct ChartData {
     series: Vec<Series>,
 }
 
+#[derive(Serialize)]
 pub struct ChartSpec {
     pub id: String,
     pub title: String,
     pub subtitle: String,
-    pub json: String,
+    pub data: ChartData,
+    /// Lo mismo en texto, ya con los formatos de la cuenta.
     pub table: Table,
 }
 
 /// Parte de la barra segmentada (reparto de costos).
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct SplitPart {
     pub label: String,
     pub value: String,
@@ -117,7 +124,7 @@ const SLOT_EXPENSE: u8 = 2;
 const SLOT_SERVICE: u8 = 3;
 const SLOT_INCOME: u8 = 4;
 
-#[derive(Default)]
+#[derive(Default, Serialize)]
 struct Report {
     cards: Vec<Card>,
     split: Vec<SplitPart>,
@@ -148,8 +155,7 @@ impl Report {
             }
             table.rows.push(row);
         }
-        let json = serde_json::to_string(&data).unwrap_or_else(|_| "{}".into());
-        self.charts.push(ChartSpec { id: id.to_string(), title: title.to_string(), subtitle: subtitle.to_string(), json, table });
+        self.charts.push(ChartSpec { id: id.to_string(), title: title.to_string(), subtitle: subtitle.to_string(), data, table });
     }
 }
 
@@ -179,16 +185,12 @@ fn tab_module(tab: &str) -> Option<Module> {
 
 struct Params {
     vehicle_ids: Vec<Uuid>,
-    scope: String,
-    picked: Vec<Uuid>,
-    preset: Preset,
     from: Option<NaiveDate>,
     to: Option<NaiveDate>,
     member: Option<Uuid>,
     reason: Option<Uuid>,
     place: Option<Uuid>,
     group: &'static str,
-    view: &'static str,
 }
 
 impl Params {
@@ -200,15 +202,13 @@ impl Params {
             .filter_map(|s| Uuid::parse_str(s).ok())
             .filter(|id| ctx.vehicles.iter().any(|x| x.id == *id))
             .collect();
-        let scope = v.get("scope").to_string();
         let vehicle_ids = if !picked.is_empty() {
-            picked.clone()
+            picked
         } else {
-            match scope.as_str() {
-                "all" => ctx.vehicle_ids(),
+            match v.get("scope") {
                 "active" => ctx.vehicles.iter().filter(|x| x.active).map(|x| x.id).collect(),
                 "inactive" => ctx.vehicles.iter().filter(|x| !x.active).map(|x| x.id).collect(),
-                _ => ctx.selected_ids(),
+                _ => ctx.vehicle_ids(),
             }
         };
         let preset = Preset::parse(v.get("period")).unwrap_or(Preset::CurrentMonth);
@@ -222,9 +222,6 @@ impl Params {
         let uuid = |k: &str| Uuid::parse_str(v.get(k)).ok();
         Params {
             vehicle_ids,
-            scope,
-            picked,
-            preset,
             from,
             to,
             member: if ctx.own_scope().is_some() { None } else { uuid("member") },
@@ -235,34 +232,7 @@ impl Params {
                 "vehicle" => "vehicle",
                 _ => "month",
             },
-            view: if v.is("view", "data") { "data" } else { "charts" },
         }
-    }
-
-    fn query(&self) -> String {
-        let mut parts = vec![format!("period={}", self.preset.as_str())];
-        if self.preset == Preset::Custom {
-            if let Some(f) = self.from {
-                parts.push(format!("from={f}"));
-            }
-            if let Some(t) = self.to {
-                parts.push(format!("to={t}"));
-            }
-        }
-        if !self.scope.is_empty() {
-            parts.push(format!("scope={}", url_escape(&self.scope)));
-        }
-        for id in &self.picked {
-            parts.push(format!("vehicle={id}"));
-        }
-        for (k, val) in [("member", self.member), ("reason", self.reason), ("place", self.place)] {
-            if let Some(id) = val {
-                parts.push(format!("{k}={id}"));
-            }
-        }
-        parts.push(format!("group={}", self.group));
-        parts.push(format!("view={}", self.view));
-        parts.join("&")
     }
 }
 
@@ -772,7 +742,7 @@ fn refuel(ctx: &Ctx, p: &Params, d: &Data, all_refuels: &[Entry]) -> Report {
     r
 }
 
-fn by_type(r: &mut Report, ctx: &Ctx, entries: &[&Entry], title: &str, use_items: bool) {
+fn by_type(r: &mut Report, ctx: &Ctx, entries: &[&Entry], title: &str, use_items: bool, slot: u8) {
     let fmt = &ctx.fmt;
     let mut by: HashMap<String, (usize, Decimal)> = HashMap::new();
     for e in entries {
@@ -816,7 +786,7 @@ fn by_type(r: &mut Report, ctx: &Ctx, entries: &[&Entry], title: &str, use_items
             "by-type",
             title,
             "",
-            ChartData { dates: vec![], kind: "hbar", stacked: false, money: true, unit: String::new(), decimals: 0, labels, series: vec![Series { name: "Total".into(), slot: 1, data: values, line: false }] },
+            ChartData { dates: vec![], kind: "hbar", stacked: false, money: true, unit: String::new(), decimals: 0, labels, series: vec![Series { name: "Total".into(), slot, data: values, line: false }] },
             fmt,
             "Tipo",
         );
@@ -885,7 +855,7 @@ fn costs(ctx: &Ctx, p: &Params, d: &Data, kind: EntryKind) -> Report {
         EntryKind::Income => "Por tipo de ingreso",
         _ => "Por tipo de gasto",
     };
-    by_type(&mut r, ctx, &entries, title, kind != EntryKind::Income);
+    by_type(&mut r, ctx, &entries, title, kind != EntryKind::Income, slot);
     if let Some(top) = entries.iter().max_by_key(|e| e.row.amount) {
         r.cards.push(card("Mayor registro", fmt.money(&top.row.amount), format!("{} · {}", top.headline(), fmt.date_of(&top.row.occurred_at))));
     }
@@ -1126,80 +1096,45 @@ fn reminders_report(_ctx: &Ctx, views_: &[views::ReminderView]) -> Report {
 }
 
 // ---------------------------------------------------------------------------
-// Página
+// Respuesta
 // ---------------------------------------------------------------------------
 
-pub struct TabLink {
-    pub label: &'static str,
-    pub url: String,
-    pub active: bool,
-}
-
-pub struct VehicleCheck {
-    pub id: String,
-    pub label: String,
-    pub checked: bool,
-    pub active: bool,
-}
-
-#[derive(Template)]
-#[template(path = "reports.html")]
-struct ReportPage {
-    ctx: Ctx,
-    nav: &'static str,
-    tab: &'static str,
-    tab_label: &'static str,
-    tabs: Vec<TabLink>,
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Body {
+    /// Los informes que el perfil deja ver.
+    tabs: Vec<Opt>,
     presets: Vec<Opt>,
-    preset: String,
-    from: String,
-    to: String,
-    scope: String,
-    vehicle_checks: Vec<VehicleCheck>,
-    vehicle_label: String,
+    /// El rango que se usó, para empezar a escribir uno propio.
+    from: NaiveDate,
+    to: NaiveDate,
+    period_label: String,
+    /// Vacío si el perfil solo ve sus propios registros.
     members: Vec<Opt>,
     reasons: Vec<Opt>,
     places: Vec<Opt>,
-    member: String,
-    reason: String,
-    place: String,
-    more_open: bool,
-    can_filter_member: bool,
-    group: String,
-    view: String,
-    period_label: String,
-    cards: Vec<Card>,
-    split: Vec<SplitPart>,
-    charts: Vec<ChartSpec>,
-    tables: Vec<Table>,
-    note: String,
-    empty: bool,
-    csv_url: String,
-    charts_url: String,
-    data_url: String,
-    show_group: bool,
+    can_group: bool,
+    #[serde(flatten)]
+    report: Report,
 }
 
-pub async fn index(Query(q): Query<Vec<(String, String)>>) -> Redirect {
-    let qs: Vec<String> = q.iter().map(|(k, v)| format!("{}={}", url_escape(k), url_escape(v))).collect();
-    if qs.is_empty() {
-        Redirect::to("/reports/general")
-    } else {
-        Redirect::to(&format!("/reports/general?{}", qs.join("&")))
-    }
-}
-
+/// `GET /api/reports/{tab}`. Con `format=csv` se baja como archivo.
 pub async fn page(
     State(state): State<AppState>,
-    ctx: Ctx,
+    ctx: Result<Ctx, AppError>,
     Path(tab): Path<String>,
     Query(q): Query<Vec<(String, String)>>,
-) -> AppResult<Response> {
-    let (tab, tab_label) = TABS.iter().find(|(k, _)| *k == tab).copied().ok_or(AppError::NotFound)?;
+) -> Result<Response, ApiError> {
+    let mut ctx = ctx?;
+    let (tab, _) = TABS.iter().find(|(k, _)| *k == tab).copied().ok_or(AppError::NotFound)?;
     ctx.require(Module::Report, Action::View)?;
     let module = tab_module(tab).ok_or(AppError::NotFound)?;
     ctx.require(module, Action::View)?;
     let v = FormValues::new(q);
+    let csv = v.is("format", "csv");
+    if !csv {
+        ctx.fmt.use_symbol();
+    }
     let p = Params::parse(&ctx, &v);
     let fmt = &ctx.fmt;
 
@@ -1222,7 +1157,7 @@ pub async fn page(
     let reminder_rows = if tab == "reminder" {
         let rows = reminder::list(&mut tx, &p.vehicle_ids, false).await?;
         let odos = vehicle::last_odometers(&mut tx, &p.vehicle_ids).await?;
-        views::reminder_views(&ctx, &rows, &odos, true)
+        views::reminder_views(&ctx, &rows, &odos)
     } else {
         vec![]
     };
@@ -1244,7 +1179,7 @@ pub async fn page(
         _ => reminders_report(&ctx, &reminder_rows),
     };
 
-    if v.is("format", "csv") {
+    if csv {
         let mut rows: Vec<Vec<String>> = Vec::new();
         for c in &report.cards {
             rows.push(vec![c.label.clone(), c.value.clone(), c.hint.clone()]);
@@ -1258,75 +1193,35 @@ pub async fn page(
                 rows.push(row.iter().map(|c| c.text.clone()).collect());
             }
         }
-        return csv_response(&format!("mantalia-informe-{tab}.csv"), rows, fmt.number);
+        return Ok(csv_response(&format!("mantalia-informe-{tab}.csv"), rows, fmt.number)?);
     }
 
-    let query = p.query();
-    let vehicle_label = if !p.picked.is_empty() {
-        if p.picked.len() == 1 { vehicle_name(&ctx, p.picked[0]) } else { format!("{} vehículos", p.picked.len()) }
-    } else {
-        match p.scope.as_str() {
-            "all" => "Todos los vehículos".into(),
-            "active" => "Vehículos activos".into(),
-            "inactive" => "Vehículos inactivos".into(),
-            _ => ctx.current_label(),
-        }
-    };
     let period_label = match (p.from, p.to) {
         (Some(f), Some(t)) => format!("{} – {}", fmt.date(&f), fmt.date(&t)),
         (Some(f), None) => format!("Desde {}", fmt.date(&f)),
         (None, Some(t)) => format!("Hasta {}", fmt.date(&t)),
         (None, None) => "Todo el periodo".into(),
     };
-    let tabs = TABS
-        .iter()
-        .filter(|(k, _)| tab_module(k).map(|m| ctx.can(m, Action::View)).unwrap_or(false))
-        .map(|(k, l)| TabLink { label: l, url: format!("/reports/{k}?{query}"), active: *k == tab })
-        .collect();
-    let with_view = |view: &str| {
-        let mut p2 = Params::parse(&ctx, &v);
-        p2.view = if view == "data" { "data" } else { "charts" };
-        format!("/reports/{tab}?{}", p2.query())
-    };
-    let empty = report.cards.is_empty() && report.tables.iter().all(|t| t.rows.is_empty()) && report.charts.is_empty();
-    let page = ReportPage {
-        nav: "reports",
-        tab,
-        tab_label,
-        tabs,
-        presets: Preset::ALL.iter().map(|x| Opt::new(x.as_str(), x.label())).collect(),
-        preset: p.preset.as_str().to_string(),
-        from: p.from.or(Some(data.start)).map(|d| d.to_string()).unwrap_or_default(),
-        to: p.to.or(Some(data.end)).map(|d| d.to_string()).unwrap_or_default(),
-        scope: p.scope.clone(),
-        vehicle_checks: ctx
-            .vehicles
+    let items = |list: Vec<catalog::CatalogItem>| list.into_iter().map(|x| Opt::new(x.id.to_string(), x.name)).collect();
+    let body = Body {
+        tabs: TABS
             .iter()
-            .map(|x| VehicleCheck { id: x.id.to_string(), label: x.display(), checked: p.picked.contains(&x.id), active: x.active })
+            .filter(|(k, _)| tab_module(k).map(|m| ctx.can(m, Action::View)).unwrap_or(false))
+            .map(|(k, l)| Opt::new(*k, *l))
             .collect(),
-        vehicle_label,
-        members: members.iter().map(|m| Opt::new(m.id.to_string(), m.name.clone())).collect(),
-        reasons: reasons.iter().map(|x| Opt::new(x.id.to_string(), x.name.clone())).collect(),
-        places: places.iter().map(|x| Opt::new(x.id.to_string(), x.name.clone())).collect(),
-        member: p.member.map(|x| x.to_string()).unwrap_or_default(),
-        reason: p.reason.map(|x| x.to_string()).unwrap_or_default(),
-        place: p.place.map(|x| x.to_string()).unwrap_or_default(),
-        more_open: p.member.is_some() || p.reason.is_some() || p.place.is_some(),
-        can_filter_member: ctx.own_scope().is_none(),
-        group: p.group.to_string(),
-        view: p.view.to_string(),
+        presets: Preset::ALL.iter().map(|x| Opt::new(x.as_str(), x.label())).collect(),
+        from: p.from.unwrap_or(data.start),
+        to: p.to.unwrap_or(data.end),
         period_label,
-        cards: report.cards,
-        split: report.split,
-        charts: report.charts,
-        tables: report.tables,
-        note: report.note,
-        empty,
-        csv_url: format!("/reports/{tab}?{query}&format=csv"),
-        charts_url: with_view("charts"),
-        data_url: with_view("data"),
-        show_group: tab != "reminder" && tab != "checklist",
-        ctx,
+        members: if ctx.own_scope().is_some() {
+            vec![]
+        } else {
+            members.into_iter().map(|m| Opt::new(m.id.to_string(), m.name)).collect()
+        },
+        reasons: items(reasons),
+        places: items(places),
+        can_group: tab != "reminder" && tab != "checklist",
+        report,
     };
-    Ok(render(&page)?.into_response())
+    Ok(Json(body).into_response())
 }

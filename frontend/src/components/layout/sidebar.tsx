@@ -1,4 +1,11 @@
-import { ClipboardList, LogOut, PanelLeftClose, PanelLeftOpen } from 'lucide-react'
+import {
+  ClipboardList,
+  LogOut,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Settings,
+  UserCog,
+} from 'lucide-react'
 import { NavLink } from 'react-router'
 import { NAVIGATION } from '@/components/layout/navigation'
 import { Tooltip } from '@/components/ui/tooltip'
@@ -35,19 +42,23 @@ const footerItem =
   'flex h-10 w-full items-center gap-3 rounded-lg px-3 text-sm text-ink-secondary transition-colors hover:bg-elevated hover:text-ink'
 
 /** Lo que vive en las páginas del servidor: no son rutas de esta app. */
+const SERVER_LINKS = [
+  { href: '/entries/new', label: 'Otros registros', icon: ClipboardList },
+  ...(account.canSeeMembers ? [{ href: '/members', label: 'Usuarios', icon: UserCog }] : []),
+  { href: '/settings/account', label: 'Configuración', icon: Settings },
+]
+
 function ServerLinks({ collapsed }: { collapsed: boolean }) {
   return (
     <div className="space-y-1 border-t border-line p-3">
-      <Tooltip label="Registros e informes" side="right" enabled={collapsed}>
-        <a
-          href="/history"
-          aria-label={collapsed ? 'Registros e informes' : undefined}
-          className={footerItem}
-        >
-          <ClipboardList className="size-5 shrink-0" aria-hidden="true" />
-          {!collapsed && <span className="truncate">Registros e informes</span>}
-        </a>
-      </Tooltip>
+      {SERVER_LINKS.map(({ href, label, icon: Icon }) => (
+        <Tooltip key={href} label={label} side="right" enabled={collapsed}>
+          <a href={href} aria-label={collapsed ? label : undefined} className={footerItem}>
+            <Icon className="size-5 shrink-0" aria-hidden="true" />
+            {!collapsed && <span className="truncate">{label}</span>}
+          </a>
+        </Tooltip>
+      ))}
       <form method="post" action="/logout">
         <Tooltip label="Cerrar sesión" side="right" enabled={collapsed}>
           <button

@@ -32,6 +32,13 @@
   --status-warning: #f59e0b;
   --status-danger: #f43f5e;
   --status-idle: #64748b;
+
+  /* Series de las gráficas, en orden fijo: repostajes, gastos, servicios e ingresos.
+     Se distinguen con daltonismo sobre --bg-surface; al cambiarlas, volver a comprobarlo. */
+  --chart-1: #0e9fc4;
+  --chart-2: #d95926;
+  --chart-3: #9085e9;
+  --chart-4: #c98500;
 }
 
 @layer base {

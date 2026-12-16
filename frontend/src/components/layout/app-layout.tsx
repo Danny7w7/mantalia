@@ -26,7 +26,8 @@ export function AppLayout() {
   const [collapsed, setCollapsed] = useState(initialCollapsed)
   const [menuOpen, setMenuOpen] = useState(false)
   const main = useRef<HTMLElement>(null)
-  const title = NAVIGATION.find((item) => item.path === pathname)?.label ?? 'Mantalia'
+  const title =
+    NAVIGATION.find((item) => item.path === `/${pathname.split('/')[1]}`)?.label ?? 'Mantalia'
 
   useEffect(() => {
     document.title = title === 'Mantalia' ? title : `${title} · Mantalia`

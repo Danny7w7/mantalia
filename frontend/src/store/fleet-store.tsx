@@ -21,6 +21,8 @@ interface FleetStore {
   today: ISODate
   data: FleetData
   units: FleetUnit[]
+  /** Sube cada vez que el servidor guarda algo. */
+  saved: number
   /** Muestra el cambio de una vez y lo guarda en el servidor. */
   dispatch: Dispatch<FleetAction>
   /** Sube archivos a un registro, también a uno que se acaba de guardar. */
@@ -35,10 +37,12 @@ export function FleetProvider({ children }: { children: ReactNode }) {
   const today = useToday()
   const [data, show] = useReducer(fleetReducer, emptyFleet)
   const [status, setStatus] = useState<FleetStore['status']>('loading')
+  const [saved, setSaved] = useState(0)
   const [sync] = useState(() =>
     createSync<FleetAction>({
       save: async (actions) => {
         await saveActions(actions)
+        setSaved((n) => n + 1)
         return !OFFLINE && needsReload(actions)
       },
       // Un fallo inmediato llega antes que el aviso de «registrado», que hay que quitar.
@@ -92,20 +96,31 @@ export function FleetProvider({ children }: { children: ReactNode }) {
       today,
       data,
       units,
+      saved,
       dispatch: (action) => {
         show(action)
         sync.push(action)
       },
       attach: (entryId, files) => {
-        if (!OFFLINE && files.length > 0) sync.run(() => uploadFiles(entryId, files))
+        if (!OFFLINE && files.length > 0) {
+          sync.run(async () => {
+            await uploadFiles(entryId, files)
+            setSaved((n) => n + 1)
+          })
+        }
       },
       detach: (id) => {
-        if (!OFFLINE) sync.run(() => deleteFile(id))
+        if (!OFFLINE) {
+          sync.run(async () => {
+            await deleteFile(id)
+            setSaved((n) => n + 1)
+          })
+        }
       },
       // Se recarga la página entera porque la cuenta también pudo faltar.
       reload: () => window.location.reload(),
     }),
-    [status, today, data, units, sync],
+    [status, today, data, units, saved, sync],
   )
 
   return <FleetContext value={value}>{children}</FleetContext>

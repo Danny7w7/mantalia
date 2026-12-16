@@ -69,6 +69,15 @@ export function VisitDetail({ vehicleId, visitId }: { vehicleId: string; visitId
           </ul>
         </div>
         {entryId && <FilesField entryIds={entryIds} onAdd={(files) => attach(entryId, files)} />}
+        {/* Ahí están las cuotas, el descuento y el método de pago. */}
+        {entryIds.length === 1 && (
+          <a
+            href={`/entries/${entryId}`}
+            className="inline-flex min-h-8 items-center text-xs text-cyan underline-offset-4 hover:underline"
+          >
+            Ver el registro completo
+          </a>
+        )}
       </div>
       <div className="sticky bottom-0 flex gap-3 border-t border-line bg-surface px-5 py-4">
         <Button

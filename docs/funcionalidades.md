@@ -45,16 +45,16 @@ Se puede cambiar todo el HTML y el CSS. Lo que el back espera:
   forman filas.
 - **Errores:** `{{ errors.html("campo")|safe }}` debajo de cada campo. Sale como
   `<p class="field-error">`.
-- **Atributos `data-*`:** `app.js` y `charts.js` se enganchan a ellos, no a las
+- **Atributos `data-*`:** `app.js` se engancha a ellos, no a las
   clases (excepto `.app` y `.sidebar` para el menú en celular y `.row-line` en
   las filas que se agregan). Si se quita uno,
   se pierde esa función: sumar filas, calcular el repostaje, mostrar campos,
   crear elementos al vuelo.
 - **Clases que vienen de Rust:** `pos`, `neg`, `neutral`, `muted`, `good`, `bad`,
   `overdue`, `soon`, `ok`, `done`.
-- **Colores de las gráficas:** salen de `--slot-1` a `--slot-8` en `app.css`. El
-  1 es repostajes, 2 gastos, 3 servicios, 4 ingresos. Al cambiarlos, comprobar
-  que se distingan entre sí con daltonismo.
+- **Colores de las gráficas:** salen de `--chart-1` a `--chart-4` en
+  `frontend/src/index.css`. El 1 es repostajes, 2 gastos, 3 servicios, 4 ingresos.
+  Al cambiarlos, comprobar que se distingan entre sí con daltonismo.
 - **Sin scripts en línea ni recursos de otros dominios:** la CSP los bloquea.
   Fuentes, íconos y librerías van en `static/`. La política está en `main.rs`.
 - Las plantillas se compilan: tras cambiar un `.html` hay que volver a compilar.

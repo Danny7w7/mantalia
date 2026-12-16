@@ -1,4 +1,5 @@
 import { KpiStrip } from '@/components/dashboard/kpi-strip'
+import { Onboarding } from '@/components/dashboard/onboarding'
 import { OperationsRadar } from '@/components/dashboard/operations-radar'
 import { UnitsTable } from '@/components/dashboard/units-table'
 import { buildRadar, fleetKpis } from '@/lib/fleet'
@@ -9,6 +10,7 @@ export function Resumen() {
   const kpis = fleetKpis(units, today)
   return (
     <div className="space-y-5">
+      <Onboarding />
       <KpiStrip kpis={kpis} />
       <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-12">
         <div className="min-w-0 lg:col-span-8">

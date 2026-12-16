@@ -1,5 +1,6 @@
 import { Search, X } from 'lucide-react'
 import { useEffect, useRef } from 'react'
+import { useLocation } from 'react-router'
 import { Input } from '@/components/ui/input'
 import { unitMatchesQuery } from '@/lib/fleet'
 import { cn } from '@/lib/utils'
@@ -13,10 +14,15 @@ interface GlobalSearchProps {
   shortcut?: boolean
 }
 
-/** Filtra la vista actual mientras se escribe; Enter abre la primera ficha. */
+/**
+ * Filtra la vista actual mientras se escribe; Enter abre la primera ficha. En el
+ * histórico busca en todo el registro.
+ */
 export function GlobalSearch({ className, autoFocus, shortcut }: GlobalSearchProps) {
   const { units } = useFleet()
   const { query, setQuery, openDrawer } = useUi()
+  const inHistory = useLocation().pathname === '/historico'
+  const label = inHistory ? 'Buscar en los registros' : 'Placa o conductor'
   const input = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
@@ -37,6 +43,7 @@ export function GlobalSearch({ className, autoFocus, shortcut }: GlobalSearchPro
       className={cn('relative', className)}
       onSubmit={(event) => {
         event.preventDefault()
+        if (inHistory) return
         const match = query.trim() && units.find((unit) => unitMatchesQuery(unit, query))
         if (match) openDrawer(match.vehicle.id)
       }}
@@ -54,8 +61,8 @@ export function GlobalSearch({ className, autoFocus, shortcut }: GlobalSearchPro
         onKeyDown={(event) => {
           if (event.key === 'Escape') setQuery('')
         }}
-        placeholder="Placa o conductor"
-        aria-label="Buscar por placa o conductor"
+        placeholder={label}
+        aria-label={inHistory ? label : 'Buscar por placa o conductor'}
         autoComplete="off"
         spellCheck={false}
         enterKeyHint="search"

@@ -40,7 +40,7 @@ Navegador ── HTML + un poco de JavaScript ──► mantalia-server (Axum + 
 |---|---|
 | Servidor web | Axum + Tokio |
 | Panel de operación | React + TypeScript en `frontend/`; el servidor lo publica en `/panel/` y le responde en `/api/` |
-| Páginas | Plantillas Askama (se compilan con Rust) y JavaScript sin librerías, salvo Chart.js para las gráficas |
+| Páginas | Plantillas Askama (se compilan con Rust) y JavaScript sin librerías |
 | Base de datos | PostgreSQL 16 + SQLx. Las migraciones van dentro del binario y se aplican al arrancar |
 | Sesiones | Cookie; en la base solo se guarda el hash |
 | Contraseñas | Argon2 |
@@ -64,8 +64,8 @@ migrations/
 ### Panel de operación
 
 Es la entrada principal: ahí se llega al iniciar sesión, registrarse, crear una cuenta o
-cambiar de cuenta. Las demás páginas se abren desde *Registros e informes* y cubren lo que
-el panel aún no hace.
+cambiar de cuenta. Las demás páginas se abren desde *Otros registros*, *Usuarios* y
+*Configuración*, al pie del menú, y cubren lo que el panel aún no hace.
 
 Usa los mismos datos que las páginas: lo que se registra en un lado se ve en el otro.
 
@@ -84,8 +84,15 @@ Usa los mismos datos que las páginas: lo que se registra en un lado se ve en el
 
 Los gastos, repostajes y lecturas se crean y corrigen solo en el panel
 (`EntryKind::in_panel`). Sus direcciones viejas, `/entries/new/{tipo}` y
-`/entries/{id}/edit`, abren el formulario del panel con `?new=…` o `?edit=…`. El histórico
-los sigue mostrando. Para corregir uno de un vehículo inactivo hay que activarlo.
+`/entries/{id}/edit`, abren el formulario del panel con `?new=…` o `?edit=…`. Para corregir uno de un vehículo
+inactivo hay que activarlo.
+
+El histórico y los informes los calcula el servidor (`GET /api/history` y
+`GET /api/reports/{informe}`, que con `format=csv` se bajan como archivo) y el panel los
+dibuja. Incluyen a los vehículos inactivos. Sus filtros van en la dirección con los mismos
+nombres de antes, así que los enlaces viejos a `/history` y `/reports` siguen sirviendo.
+Las rutas, los checklists y los registros de vehículos inactivos se abren en su página,
+`/entries/{id}`.
 
 Los contratos siguen el permiso de *Ingresos* y los documentos, el de *Gastos*. Solo
 salen los vehículos activos. Los inactivos están en *Vehículos → Inactivos*: ahí se

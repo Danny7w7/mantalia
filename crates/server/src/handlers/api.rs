@@ -100,6 +100,11 @@ pub struct Account {
     show_money_decimals: bool,
     time_zone: String,
     distance_unit: &'static str,
+    /// Mostrar los primeros pasos de una cuenta nueva.
+    onboarding: bool,
+    /// Lo que el perfil deja abrir en el menú.
+    can_report: bool,
+    can_see_members: bool,
 }
 
 pub async fn show_account(State(state): State<AppState>, ctx: Result<Ctx, AppError>) -> Result<Json<Account>, ApiError> {
@@ -114,7 +119,18 @@ pub async fn show_account(State(state): State<AppState>, ctx: Result<Ctx, AppErr
         show_money_decimals: ctx.account.show_money_decimals,
         time_zone: ctx.fmt.tz.name().to_string(),
         distance_unit: unit.as_str(),
+        onboarding: ctx.is_admin() && !ctx.account.onboarding_dismissed,
+        can_report: ctx.can(Module::Report, Can::View),
+        can_see_members: ctx.can(Module::Members, Can::View),
     }))
+}
+
+pub async fn dismiss_onboarding(State(state): State<AppState>, ctx: Result<Ctx, AppError>) -> Result<StatusCode, ApiError> {
+    let ctx = ctx?;
+    let mut tx = ctx.tx(&state.db).await?;
+    account::dismiss_onboarding(&mut tx, ctx.account.id).await?;
+    tx.commit().await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// Con la que empieza un vehículo nuevo: la que más usa la cuenta o, si no hay, la del país.

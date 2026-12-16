@@ -3,10 +3,10 @@ pub mod api;
 pub mod entries;
 pub mod history;
 pub mod members;
+pub mod moved;
 pub mod public;
 pub mod reports;
 pub mod settings;
-pub mod vehicles;
 
 use askama::Template;
 use axum::response::{Html, Redirect};

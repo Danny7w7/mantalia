@@ -1,122 +1,73 @@
-//! Histórico: línea de tiempo por mes, búsqueda, recordatorios y exportación.
+//! Histórico: línea de tiempo por mes, búsqueda y exportación. Lo dibuja el panel.
 
 use std::collections::HashMap;
 
-use askama::Template;
 use axum::extract::{Query, State};
 use axum::http::header;
 use axum::response::{IntoResponse, Response};
+use axum::Json;
 use mantalia_core::format::NumberFormat;
 use mantalia_core::permissions::{Action, Module};
 use rust_decimal::Decimal;
+use serde::Serialize;
 use uuid::Uuid;
 
-use super::render;
+use super::api::ApiError;
 use crate::auth::Ctx;
-use crate::error::AppResult;
+use crate::error::{AppError, AppResult};
 use crate::forms::FormValues;
 use crate::models::entry::{self, Entry, EntryKind, Filter};
-use crate::models::{reminder, vehicle};
-use crate::views::{self, InsightView, MonthGroup, Opt, ReminderView};
+use crate::views::{self, InsightView, MonthGroup, Opt};
 use crate::{stats, AppState};
 
-pub struct Step {
-    pub label: &'static str,
-    pub hint: &'static str,
-    pub url: &'static str,
-    pub done: bool,
-}
-
-#[derive(Template)]
-#[template(path = "history.html")]
-struct HistoryPage {
-    ctx: Ctx,
-    nav: &'static str,
-    q: String,
-    kind: String,
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Body {
+    /// Los tipos que el perfil deja ver.
     kinds: Vec<Opt>,
     groups: Vec<MonthGroup>,
     has_more: bool,
-    more_url: String,
-    reminders: Vec<ReminderView>,
-    reminders_more: usize,
-    steps: Vec<Step>,
-    show_onboarding: bool,
-    no_vehicles: bool,
-    can_create: bool,
-    export_url: String,
 }
 
 fn viewable_kinds(ctx: &Ctx) -> Vec<EntryKind> {
     EntryKind::ALL.into_iter().filter(|k| ctx.can(k.module(), Action::View)).collect()
 }
 
-fn filter_for(ctx: &Ctx, v: &FormValues, limit: Option<i64>) -> Filter {
+fn filter_for(ctx: &Ctx, v: &FormValues, limit: Option<i64>) -> AppResult<Filter> {
     let viewable = viewable_kinds(ctx);
     let kinds: Vec<String> = match EntryKind::parse(v.get("kind")).filter(|k| viewable.contains(k)) {
         Some(k) => vec![k.as_str().to_string()],
         None => viewable.iter().map(|k| k.as_str().to_string()).collect(),
     };
-    Filter {
-        vehicle_ids: ctx.selected_ids(),
-        kinds: Some(kinds),
-        own_member: ctx.own_scope(),
-        search: v.text("q"),
-        limit,
-        ..Default::default()
-    }
+    let vehicle_ids = match v.get("vehicle") {
+        "" => ctx.vehicle_ids(),
+        id => vec![ctx.vehicle(crate::forms::parse_uuid(id)?)?.id],
+    };
+    Ok(Filter { vehicle_ids, kinds: Some(kinds), own_member: ctx.own_scope(), search: v.text("q"), limit, ..Default::default() })
 }
 
-pub async fn page(State(state): State<AppState>, ctx: Ctx, Query(q): Query<Vec<(String, String)>>) -> AppResult<Response> {
+/// `GET /api/history`. Con `format=csv` se bajan todos los registros que pasan los filtros.
+pub async fn page(
+    State(state): State<AppState>,
+    ctx: Result<Ctx, AppError>,
+    Query(q): Query<Vec<(String, String)>>,
+) -> Result<Response, ApiError> {
+    let mut ctx = ctx?;
     let v = FormValues::new(q);
+    if v.is("format", "csv") {
+        return Ok(export_csv(&state, &ctx, &v).await?);
+    }
+    ctx.fmt.use_symbol();
     let limit: i64 = v.get("limit").parse().unwrap_or(150).clamp(50, 5000);
     let kinds: Vec<Opt> = viewable_kinds(&ctx).into_iter().map(|k| Opt::new(k.as_str(), k.plural())).collect();
-    let can_create = EntryKind::ALL.iter().any(|k| ctx.can(k.module(), Action::Create));
+    let filter = filter_for(&ctx, &v, Some(limit + 1))?;
+    let selected = filter.vehicle_ids.clone();
 
     let mut tx = ctx.tx(&state.db).await?;
-    let mut steps = Vec::new();
-    let show_onboarding = ctx.is_admin() && !ctx.account.onboarding_dismissed;
-    if show_onboarding {
-        let entries_count = entry::count(&mut tx).await?;
-        let members = sqlx::query_scalar::<_, i64>("SELECT count(*) FROM members").fetch_one(&mut *tx).await?;
-        let reminders = sqlx::query_scalar::<_, i64>("SELECT count(*) FROM reminders").fetch_one(&mut *tx).await?;
-        steps = vec![
-            Step { label: "Agrega tus vehículos", hint: "Uno o todos los de tu flota.", url: "/vehicles/new", done: !ctx.vehicles.is_empty() },
-            Step { label: "Haz tu primer registro", hint: "Un repostaje, gasto, ingreso o lectura.", url: "/entries/new", done: entries_count > 0 },
-            Step { label: "Crea un recordatorio", hint: "Cambio de aceite, seguro, impuestos…", url: "/reminders/new", done: reminders > 0 },
-            Step { label: "Invita a conductores o gestores", hint: "Cada uno con su perfil y vehículos.", url: "/members/new", done: members > 1 },
-            Step { label: "Revisa tus informes", hint: "Costos, ingresos y consumo por periodo.", url: "/reports", done: false },
-        ];
-    }
-
-    if ctx.vehicles.is_empty() {
-        tx.commit().await?;
-        let page = HistoryPage {
-            nav: "history",
-            q: String::new(),
-            kind: String::new(),
-            kinds,
-            groups: vec![],
-            has_more: false,
-            more_url: String::new(),
-            reminders: vec![],
-            reminders_more: 0,
-            steps,
-            show_onboarding,
-            no_vehicles: true,
-            can_create,
-            export_url: String::new(),
-            ctx,
-        };
-        return Ok(render(&page)?.into_response());
-    }
-
-    let filter = filter_for(&ctx, &v, Some(limit + 1));
     let mut entries = entry::list(&mut tx, &filter).await?;
     let has_more = entries.len() as i64 > limit;
     entries.truncate(limit as usize);
 
-    let selected = ctx.selected_ids();
     let from = if has_more {
         entries.last().map(|e| mantalia_core::period::first_of_month(ctx.fmt.local_date(&e.row.occurred_at)))
     } else {
@@ -149,59 +100,10 @@ pub async fn page(State(state): State<AppState>, ctx: Ctx, Query(q): Query<Vec<(
         }
     }
 
-    // Recordatorios.
-    let mut reminders = Vec::new();
-    if ctx.can(Module::Reminder, Action::View) {
-        let rows = reminder::list(&mut tx, &selected, false).await?;
-        let odos = vehicle::last_odometers(&mut tx, &selected).await?;
-        reminders = views::reminder_views(&ctx, &rows, &odos, ctx.current.is_none());
-    }
     tx.commit().await?;
 
-    let reminders_more = reminders.len().saturating_sub(5);
-    reminders.truncate(5);
-    let groups = views::history_groups(&ctx, &entries, &flows, &points, &insights, ctx.current.is_none());
-    let mut more = v.clone();
-    more.set("limit", (limit * 2).to_string());
-    let page = HistoryPage {
-        nav: "history",
-        q: v.get("q").to_string(),
-        kind: v.get("kind").to_string(),
-        kinds,
-        groups,
-        has_more,
-        more_url: format!("/history?{}", query_string(&more)),
-        reminders,
-        reminders_more,
-        steps,
-        show_onboarding,
-        no_vehicles: false,
-        can_create,
-        export_url: format!("/history.csv?{}", query_string(&v)),
-        ctx,
-    };
-    Ok(render(&page)?.into_response())
-}
-
-fn query_string(v: &FormValues) -> String {
-    let mut parts = Vec::new();
-    for key in ["q", "kind", "limit"] {
-        if v.has(key) {
-            parts.push(format!("{key}={}", url_escape(v.get(key))));
-        }
-    }
-    parts.join("&")
-}
-
-pub fn url_escape(s: &str) -> String {
-    let mut out = String::new();
-    for b in s.as_bytes() {
-        match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => out.push(*b as char),
-            _ => out.push_str(&format!("%{b:02X}")),
-        }
-    }
-    out
+    let groups = views::history_groups(&ctx, &selected, &entries, &flows, &points, &insights);
+    Ok(Json(Body { kinds, groups, has_more }).into_response())
 }
 
 /// Número para CSV con el separador decimal de la cuenta y sin separador de miles.
@@ -243,9 +145,8 @@ pub fn csv_response(name: &str, rows: Vec<Vec<String>>, fmt: NumberFormat) -> Ap
         .into_response())
 }
 
-pub async fn export_csv(State(state): State<AppState>, ctx: Ctx, Query(q): Query<Vec<(String, String)>>) -> AppResult<Response> {
-    let v = FormValues::new(q);
-    let filter = filter_for(&ctx, &v, None);
+async fn export_csv(state: &AppState, ctx: &Ctx, v: &FormValues) -> AppResult<Response> {
+    let filter = filter_for(ctx, v, None)?;
     let mut tx = ctx.tx(&state.db).await?;
     let entries = entry::list(&mut tx, &filter).await?;
     tx.commit().await?;

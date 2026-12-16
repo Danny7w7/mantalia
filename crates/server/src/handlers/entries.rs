@@ -940,7 +940,8 @@ async fn save_entry(
     let to = if v.has("next") && v.get("next").starts_with('/') && !v.get("next").starts_with("//") {
         v.get("next").to_string()
     } else {
-        "/history".to_string()
+        // El panel es otra app: muestra su propio aviso.
+        return Ok(Redirect::to(&format!("{PANEL}historico?done=saved")).into_response());
     };
     Ok(done(jar, &msg, &to).into_response())
 }
@@ -973,7 +974,7 @@ pub async fn update(
     save_entry(state, ctx, jar, kind, Some(e), mp).await
 }
 
-pub async fn delete(State(state): State<AppState>, ctx: Ctx, jar: CookieJar, Path(id): Path<Uuid>) -> AppResult<Response> {
+pub async fn delete(State(state): State<AppState>, ctx: Ctx, Path(id): Path<Uuid>) -> AppResult<Response> {
     let mut tx = ctx.tx(&state.db).await?;
     let e = entry::get(&mut tx, id).await?;
     check_visible(&ctx, &e)?;
@@ -982,7 +983,7 @@ pub async fn delete(State(state): State<AppState>, ctx: Ctx, jar: CookieJar, Pat
     entry::delete(&mut tx, id).await?;
     tx.commit().await?;
     remove_files(&state, &keys).await;
-    Ok(done(jar, &format!("{} {}.", e.kind().label(), e.kind().agree("borrado")), "/history").into_response())
+    Ok(Redirect::to(&format!("{PANEL}historico?done=deleted")).into_response())
 }
 
 // ---------------------------------------------------------------------------

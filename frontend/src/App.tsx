@@ -5,13 +5,15 @@ import { Toaster } from '@/components/ui/toaster'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { Conductores } from '@/pages/conductores'
 import { Documentos } from '@/pages/documentos'
+import { Historico } from '@/pages/historico'
 import { Resumen } from '@/pages/resumen'
 import { Vehiculos } from '@/pages/vehiculos'
 import { FleetProvider } from '@/store/fleet-store'
 import { UiProvider } from '@/store/ui-store'
 
-// Estas dos traen Recharts, que pesa más que el resto de la app.
+// Estas traen Recharts, que pesa más que el resto de la app.
 const Recaudo = lazy(() => import('@/pages/recaudo'))
+const Informes = lazy(() => import('@/pages/informes'))
 const Mantenimiento = lazy(() => import('@/pages/mantenimiento'))
 
 export function App() {
@@ -28,6 +30,8 @@ export function App() {
                 <Route path="mantenimiento" element={<Mantenimiento />} />
                 <Route path="documentos" element={<Documentos />} />
                 <Route path="conductores" element={<Conductores />} />
+                <Route path="historico" element={<Historico />} />
+                <Route path="informes/:tab?" element={<Informes />} />
                 <Route path="*" element={<Navigate to="/" replace />} />
               </Route>
             </Routes>

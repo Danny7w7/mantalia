@@ -9,6 +9,11 @@ export interface Account {
   weekStartsOn: number
   /** Anticipación con la que un vencimiento se considera próximo. */
   alertWindowDays: number
+  /** Mostrar los primeros pasos de una cuenta nueva. */
+  onboarding: boolean
+  /** Lo que el perfil deja abrir en el menú. */
+  canReport: boolean
+  canSeeMembers: boolean
 }
 
 /**
@@ -26,6 +31,9 @@ export const account: Account = {
   distanceUnit: 'km',
   weekStartsOn: 1,
   alertWindowDays: 15,
+  onboarding: false,
+  canReport: true,
+  canSeeMembers: true,
 }
 
 /** Los formatos se crean al importar sus módulos: llamar antes de importar la app. */
