@@ -10,6 +10,7 @@ import type {
   Reading,
   Refuel,
   ServiceRef,
+  Trip,
   Vehicle,
   VehicleDocument,
   VisitDetails,
@@ -60,6 +61,9 @@ export type FleetAction =
   | { type: 'refuel/removed'; refuelId: string }
   | { type: 'reading/added'; reading: Reading }
   | { type: 'reading/removed'; readingId: string }
+  /** Crea la ruta o reemplaza sus datos. */
+  | { type: 'trip/saved'; trip: Trip }
+  | { type: 'trip/removed'; tripId: string }
 
 /**
  * Cambian algo que calcula el servidor: el consumo, la última lectura, los ids de los
@@ -83,6 +87,8 @@ const DERIVED: FleetAction['type'][] = [
   'refuel/removed',
   'reading/added',
   'reading/removed',
+  'trip/saved',
+  'trip/removed',
 ]
 export const needsReload = (actions: FleetAction[]) => actions.some((a) => DERIVED.includes(a.type))
 
@@ -106,6 +112,7 @@ export const emptyFleet: FleetData = {
   fuels: [],
   refuels: [],
   readings: [],
+  trips: [],
   attachments: [],
 }
 
@@ -333,6 +340,26 @@ export function fleetReducer(data: FleetData, action: FleetAction): FleetData {
 
     case 'reading/removed':
       return { ...data, readings: data.readings.filter((r) => r.id !== action.readingId) }
+
+    case 'trip/saved': {
+      const { trip } = action
+      const old = data.trips.find((t) => t.id === trip.id)
+      return {
+        ...data,
+        trips: saved(data.trips, trip),
+        vehicles: updateVehicle(data.vehicles, trip.vehicleId, (v) => ({
+          ...v,
+          odometer:
+            // Si el vehículo marcaba lo de esta ruta, la corrección también puede bajarlo.
+            trip.odometer !== null && old?.odometer === v.odometer
+              ? trip.odometer
+              : Math.max(v.odometer, trip.odometer ?? 0),
+        })),
+      }
+    }
+
+    case 'trip/removed':
+      return { ...data, trips: data.trips.filter((t) => t.id !== action.tripId) }
   }
 }
 
@@ -358,6 +385,7 @@ function highestReading(data: FleetData, vehicleId: string): number {
     ...own(data.expenses).map((e) => e.odometer ?? 0),
     ...own(data.refuels).map((r) => r.odometer),
     ...own(data.readings).map((r) => r.odometer),
+    ...own(data.trips).map((t) => t.odometer ?? 0),
   )
 }
 

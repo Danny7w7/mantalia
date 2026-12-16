@@ -129,7 +129,6 @@ fieldset.plain { display: contents; }
 .segmented label { display: inline-flex; gap: .45rem; align-items: center; padding: .45rem .8rem; border: 1px solid var(--border-strong); border-radius: 999px; cursor: pointer; font-weight: 450; background: var(--surface); }
 .segmented label:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); color: var(--accent-hover); }
 .rows { display: flex; flex-direction: column; gap: .5rem; }
-.row-line { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) 34px; gap: .5rem; align-items: center; }
 .row-actions { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; }
 .row-actions form { display: inline; }
 
@@ -313,9 +312,6 @@ body.public { background: radial-gradient(1200px 500px at 80% -10%, #e5e7ff 0%, 
 .auth-card .actions { justify-content: space-between; align-items: center; }
 .error-card { text-align: center; }
 
-.quick-dialog { border: 0; border-radius: 14px; box-shadow: var(--shadow-lg); padding: 1.4rem; width: min(420px, calc(100vw - 2rem)); }
-.quick-dialog::backdrop { background: rgba(10, 12, 25, .4); }
-.quick-dialog h2 { margin-bottom: .9rem; }
 
 /* ---------- Responsivo ---------- */
 @media (max-width: 1080px) {

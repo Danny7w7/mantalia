@@ -166,28 +166,3 @@ impl Fmt {
         format::bytes(*v)
     }
 }
-
-impl Fmt {
-    /// Separadores y moneda en JSON para el JavaScript de la página.
-    pub fn js_format(&self) -> String {
-        let (thousands, decimal) = match self.number {
-            NumberFormat::DotComma => (".", ","),
-            NumberFormat::CommaDot => (",", "."),
-            NumberFormat::SpaceComma => ("\u{202f}", ","),
-        };
-        let cur = self.currency();
-        let (prefix, suffix) = match self.money.display {
-            CurrencyDisplay::CodeAfter => (String::new(), format!("\u{a0}{cur}")),
-            CurrencyDisplay::CodeBefore => (format!("{cur}\u{a0}"), String::new()),
-            CurrencyDisplay::SymbolBefore => (format!("{}\u{a0}", format::currency_symbol(cur)), String::new()),
-        };
-        serde_json::json!({
-            "thousands": thousands,
-            "decimal": decimal,
-            "prefix": prefix,
-            "suffix": suffix,
-            "moneyDecimals": self.money.decimals(),
-        })
-        .to_string()
-    }
-}

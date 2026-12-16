@@ -53,13 +53,6 @@ impl EntryKind {
             Self::Checklist => "Checklist",
         }
     }
-    /// Concordancia de género: «Ruta registrada», «Gasto registrado».
-    pub fn agree(self, participle: &str) -> String {
-        match self {
-            Self::Reading | Self::Route => format!("{}a", participle.trim_end_matches('o')),
-            _ => participle.to_string(),
-        }
-    }
     pub fn plural(self) -> &'static str {
         match self {
             Self::Refuel => "Repostajes",
@@ -81,10 +74,6 @@ impl EntryKind {
             Self::Route => "Trayecto, reembolso o flete",
             Self::Checklist => "Inspección del vehículo",
         }
-    }
-    /// Se crea y se corrige en el panel; las páginas solo lo muestran.
-    pub fn in_panel(self) -> bool {
-        self != Self::Route
     }
     pub fn module(self) -> Module {
         match self {
@@ -206,7 +195,6 @@ impl RefuelLineRow {
 #[derive(Debug, Clone, FromRow)]
 pub struct StopRow {
     pub entry_id: Uuid,
-    pub place_id: Option<Uuid>,
     pub place_name: Option<String>,
     pub odometer: Option<Decimal>,
 }
@@ -254,6 +242,7 @@ impl Entry {
             }
             EntryKind::Income => self.row.income_type_name.clone().unwrap_or_else(|| "Ingreso".into()),
             EntryKind::Reading => "Lectura del odómetro".into(),
+            EntryKind::Route if self.row.origin_name.is_none() && self.row.destination_name.is_none() => "Recorrido".into(),
             EntryKind::Route => {
                 let o = self.row.origin_name.as_deref().unwrap_or("Origen");
                 let d = self.row.destination_name.as_deref().unwrap_or("…");
@@ -266,6 +255,22 @@ impl Entry {
     pub fn total_quantity_text(&self) -> Option<(Decimal, String)> {
         let line = self.lines.first()?;
         Some((self.lines.iter().map(|l| l.quantity).sum(), line.unit().symbol().to_string()))
+    }
+
+    /// Ruta sin más datos que lo recorrido, como las que registra el panel. Las que
+    /// tienen trayecto, carga o valor son de antes: se ven y se borran, no se corrigen.
+    pub fn is_plain_route(&self) -> bool {
+        let r = &self.row;
+        self.kind() == EntryKind::Route
+            && r.odometer.is_some()
+            && r.end_odometer.is_some()
+            && r.ended_at.is_none_or(|end| end == r.occurred_at)
+            && r.origin_id.is_none()
+            && r.destination_id.is_none()
+            && r.rate_per_distance.is_none()
+            && r.amount.is_zero()
+            && !r.is_freight
+            && self.stops.is_empty()
     }
 
     /// Distancia de una ruta terminada.
@@ -381,7 +386,7 @@ async fn hydrate(c: &mut PgConnection, rows: Vec<EntryRow>) -> sqlx::Result<Vec<
     .fetch_all(&mut *c)
     .await?;
     let stops = sqlx::query_as::<_, StopRow>(
-        "SELECT s.entry_id, s.place_id, c.name AS place_name, s.odometer
+        "SELECT s.entry_id, c.name AS place_name, s.odometer
          FROM route_stops s LEFT JOIN catalog_items c ON c.id = s.place_id
          WHERE s.entry_id = ANY($1) ORDER BY s.position",
     )
@@ -438,12 +443,6 @@ pub struct LineInput {
 }
 
 #[derive(Debug, Clone)]
-pub struct StopInput {
-    pub place_id: Option<Uuid>,
-    pub odometer: Option<Decimal>,
-}
-
-#[derive(Debug, Clone)]
 pub struct EntryInput {
     pub vehicle_id: Uuid,
     pub kind: EntryKind,
@@ -462,22 +461,11 @@ pub struct EntryInput {
     pub installments: Option<(i32, NaiveDate, installments::Period)>,
     pub ended_at: Option<DateTime<Utc>>,
     pub end_odometer: Option<Decimal>,
-    pub origin_id: Option<Uuid>,
-    pub destination_id: Option<Uuid>,
-    pub rate_per_distance: Option<Decimal>,
-    pub is_freight: bool,
-    pub cargo_type: Option<String>,
-    pub contractor: Option<String>,
-    pub cargo_quantity: Option<Decimal>,
-    pub cargo_unit: Option<String>,
-    pub cargo_weight_kg: Option<Decimal>,
-    pub cargo_volume_m3: Option<Decimal>,
     pub form_id: Option<Uuid>,
     pub form_snapshot: Option<Vec<Question>>,
     pub answers: Option<Answers>,
     pub items: Vec<(Uuid, Decimal)>,
     pub lines: Vec<LineInput>,
-    pub stops: Vec<StopInput>,
 }
 
 impl EntryInput {
@@ -501,22 +489,11 @@ impl EntryInput {
             installments: None,
             ended_at: None,
             end_odometer: None,
-            origin_id: None,
-            destination_id: None,
-            rate_per_distance: None,
-            is_freight: false,
-            cargo_type: None,
-            contractor: None,
-            cargo_quantity: None,
-            cargo_unit: None,
-            cargo_weight_kg: None,
-            cargo_volume_m3: None,
             form_id: None,
             form_snapshot: None,
             answers: None,
             items: vec![],
             lines: vec![],
-            stops: vec![],
         }
     }
 
@@ -585,13 +562,12 @@ pub async fn save(
     let id = match target {
         Target::New(id) => {
             sqlx::query(
-                "INSERT INTO entries (id, account_id, vehicle_id, kind, occurred_at, odometer, title, amount, discount,
-                    member_id, place_id, reason_id, payment_method_id, income_type_id, notes, missed_previous,
-                    installments_count, installment_first, installment_period, ended_at, end_odometer, origin_id,
-                    destination_id, rate_per_distance, is_freight, cargo_type, contractor, cargo_quantity, cargo_unit,
-                    cargo_weight_kg, cargo_volume_m3, form_id, form_snapshot, answers, created_by)
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20,
-                    $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33, $34, $35)",
+                "INSERT INTO entries (id, account_id, vehicle_id, kind, occurred_at, odometer, title, amount, discount, member_id, place_id,
+                    reason_id, payment_method_id, income_type_id, notes, missed_previous, installments_count,
+                    installment_first, installment_period, ended_at, end_odometer, form_id, form_snapshot,
+                    answers, created_by)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24,
+                    $25)",
             )
             .bind(id)
             .bind(account_id)
@@ -614,16 +590,6 @@ pub async fn save(
             .bind(period)
             .bind(e.ended_at)
             .bind(e.end_odometer)
-            .bind(e.origin_id)
-            .bind(e.destination_id)
-            .bind(e.rate_per_distance)
-            .bind(e.is_freight)
-            .bind(&e.cargo_type)
-            .bind(&e.contractor)
-            .bind(e.cargo_quantity)
-            .bind(&e.cargo_unit)
-            .bind(e.cargo_weight_kg)
-            .bind(e.cargo_volume_m3)
             .bind(e.form_id)
             .bind(&snapshot)
             .bind(&answers)
@@ -634,14 +600,11 @@ pub async fn save(
         }
         Target::Existing(id) => {
             sqlx::query(
-                "UPDATE entries SET vehicle_id = $2, occurred_at = $3, odometer = $4, title = $5, amount = $6,
-                    discount = $7, member_id = $8, place_id = $9, reason_id = $10, payment_method_id = $11,
-                    income_type_id = $12, notes = $13, missed_previous = $14, installments_count = $15,
-                    installment_first = $16, installment_period = $17, ended_at = $18, end_odometer = $19,
-                    origin_id = $20, destination_id = $21, rate_per_distance = $22, is_freight = $23, cargo_type = $24,
-                    contractor = $25, cargo_quantity = $26, cargo_unit = $27, cargo_weight_kg = $28,
-                    cargo_volume_m3 = $29, form_id = $30, form_snapshot = COALESCE($31, form_snapshot),
-                    answers = $32, updated_at = now()
+                "UPDATE entries SET vehicle_id = $2, occurred_at = $3, odometer = $4, title = $5, amount = $6, discount = $7, member_id = $8,
+                    place_id = $9, reason_id = $10, payment_method_id = $11, income_type_id = $12, notes = $13,
+                    missed_previous = $14, installments_count = $15, installment_first = $16,
+                    installment_period = $17, ended_at = $18, end_odometer = $19, form_id = $20,
+                    form_snapshot = COALESCE($21, form_snapshot), answers = $22, updated_at = now()
                  WHERE id = $1",
             )
             .bind(id)
@@ -663,16 +626,6 @@ pub async fn save(
             .bind(period)
             .bind(e.ended_at)
             .bind(e.end_odometer)
-            .bind(e.origin_id)
-            .bind(e.destination_id)
-            .bind(e.rate_per_distance)
-            .bind(e.is_freight)
-            .bind(&e.cargo_type)
-            .bind(&e.contractor)
-            .bind(e.cargo_quantity)
-            .bind(&e.cargo_unit)
-            .bind(e.cargo_weight_kg)
-            .bind(e.cargo_volume_m3)
             .bind(e.form_id)
             .bind(&snapshot)
             .bind(&answers)
@@ -727,19 +680,6 @@ pub async fn save(
         .bind(l.battery_start_pct)
         .bind(l.battery_end_pct)
         .bind(l.duration_minutes)
-        .execute(&mut *c)
-        .await?;
-    }
-    for (pos, s) in e.stops.iter().enumerate() {
-        sqlx::query(
-            "INSERT INTO route_stops (id, account_id, entry_id, place_id, odometer, position) VALUES ($1, $2, $3, $4, $5, $6)",
-        )
-        .bind(Uuid::now_v7())
-        .bind(account_id)
-        .bind(id)
-        .bind(s.place_id)
-        .bind(s.odometer)
-        .bind(pos as i32)
         .execute(&mut *c)
         .await?;
     }
@@ -806,18 +746,6 @@ pub async fn refuel_at_odometer(
     .bind(odometer)
     .bind(exclude)
     .fetch_one(c)
-    .await
-}
-
-/// Ruta en curso de un vehículo (sin odómetro final).
-pub async fn open_route(c: &mut PgConnection, vehicle_id: Uuid, exclude: Option<Uuid>) -> sqlx::Result<Option<Uuid>> {
-    sqlx::query_scalar::<_, Uuid>(
-        "SELECT id FROM entries WHERE vehicle_id = $1 AND kind = 'route' AND end_odometer IS NULL
-           AND ($2::uuid IS NULL OR id <> $2) LIMIT 1",
-    )
-    .bind(vehicle_id)
-    .bind(exclude)
-    .fetch_optional(c)
     .await
 }
 

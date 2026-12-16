@@ -216,6 +216,7 @@ export function parseDrivvo(text: string): FleetData {
     fuels: [],
     refuels: [],
     readings: [],
+    trips: [],
     attachments: [],
     source: 'Datos de Drivvo',
   }

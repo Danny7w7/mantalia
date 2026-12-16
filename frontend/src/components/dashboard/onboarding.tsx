@@ -14,7 +14,14 @@ export function Onboarding() {
   const [visible, setVisible] = useState(account.onboarding)
   if (!visible) return null
 
-  const records = [data.payments, data.expenses, data.refuels, data.readings, data.maintenanceLogs]
+  const records = [
+    data.payments,
+    data.expenses,
+    data.refuels,
+    data.readings,
+    data.trips,
+    data.maintenanceLogs,
+  ]
   const steps = [
     {
       to: '/?new=vehicle',

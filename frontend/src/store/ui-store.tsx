@@ -23,6 +23,8 @@ export type ModalState =
   /** Con `refuelId` se corrige uno que ya existe. */
   | { kind: 'refuel'; vehicleId?: string; refuelId?: string }
   | { kind: 'reading'; vehicleId?: string }
+  /** Con `tripId` se corrige una que ya existe. */
+  | { kind: 'trip'; vehicleId?: string; tripId?: string }
   /** Con `vehicleId` se edita uno que ya existe, activo o no. */
   | { kind: 'vehicle'; vehicleId?: string }
   /** La ficha de una persona. `access` la abre con la parte de acceso a la vista. */

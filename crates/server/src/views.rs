@@ -215,7 +215,8 @@ pub fn history_groups(
         let odometer = if kind == EntryKind::Reading {
             String::new()
         } else {
-            e.row.odometer.map(|o| format!("{} {}", fmt.odo(&o), unit.label())).unwrap_or_default()
+            // Una ruta terminada muestra dónde quedó el odómetro.
+            e.row.end_odometer.or(e.row.odometer).map(|o| format!("{} {}", fmt.odo(&o), unit.label())).unwrap_or_default()
         };
         let vehicle = ctx.vehicles.iter().find(|v| v.id == e.row.vehicle_id).map(|v| v.display()).unwrap_or_default();
         groups.entry((local.year(), local.month())).or_default().push(HistItem {

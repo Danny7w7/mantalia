@@ -616,6 +616,33 @@ pub struct Reading {
     pub odometer: f64,
 }
 
+/// Una ruta: lo que recorrió el vehículo, que se suma a su odómetro.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Trip {
+    pub id: Uuid,
+    pub vehicle_id: Uuid,
+    pub made_on: NaiveDate,
+    pub distance: f64,
+    /// Lo que marcaba al terminar. Lo calcula el servidor: lo que se envíe no cuenta.
+    pub odometer: Option<f64>,
+    pub note: Option<String>,
+}
+
+impl Trip {
+    pub fn from_entry(e: &Entry, fmt: &Fmt) -> Self {
+        let r = &e.row;
+        Self {
+            id: r.id,
+            vehicle_id: r.vehicle_id,
+            made_on: fmt.local_date(&r.occurred_at),
+            distance: e.route_distance().map(float).unwrap_or_default(),
+            odometer: r.end_odometer.map(float),
+            note: r.notes.clone(),
+        }
+    }
+}
+
 /// Un checklist lleno. No viene con la flota: se pide cada uno.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -686,6 +713,7 @@ pub struct FleetData {
     pub fuels: Vec<Fuel>,
     pub refuels: Vec<Refuel>,
     pub readings: Vec<Reading>,
+    pub trips: Vec<Trip>,
     pub attachments: Vec<Attachment>,
 }
 

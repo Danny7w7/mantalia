@@ -33,7 +33,7 @@ use crate::models::entry::{Entry, EntryInput, EntryKind, LineInput, Target};
 use crate::models::fleet::{
     self, Checklist, Contract, ContractKind, CostDetails, Document, Driver, Expense, FleetData, Frequency, Fuel, Installments,
     MaintenanceLog, MaintenancePlan, Payment, Period as Every, PlanTarget, Rate, RateException, Reading, Refuel, Scope, ServiceRef,
-    ServiceType, Vehicle, VehicleDetails, Visit, VisitDetails,
+    ServiceType, Trip, Vehicle, VehicleDetails, Visit, VisitDetails,
 };
 use crate::models::vehicle::{CustomField, VehicleInput, VehicleRow, OWNERSHIP, VEHICLE_TYPES};
 use crate::models::{account, attachment, entry, form, member, opt, reminder, vehicle};
@@ -253,6 +253,10 @@ async fn fleet_data(tx: &mut Tx, ctx: &Ctx) -> AppResult<FleetData> {
     if sees(Module::Reading) {
         data.readings = fleet::readings(tx, &scope).await?;
     }
+    if sees(Module::Route) {
+        let routes = entry::list(tx, &costs(&ids, EntryKind::Route, ctx.own_scope())).await?;
+        data.trips = routes.iter().filter(|e| e.is_plain_route()).map(|e| Trip::from_entry(e, &ctx.fmt)).collect();
+    }
     let with_files: Vec<&str> = EntryKind::ALL
         .into_iter()
         .filter(|k| sees(k.module()))
@@ -463,6 +467,10 @@ pub enum Action {
     ReadingAdded { reading: Reading },
     #[serde(rename = "reading/removed")]
     ReadingRemoved { reading_id: Uuid },
+    #[serde(rename = "trip/saved")]
+    TripSaved { trip: Trip },
+    #[serde(rename = "trip/removed")]
+    TripRemoved { trip_id: Uuid },
     #[serde(rename = "checklist/saved")]
     ChecklistSaved { checklist: Checklist },
     #[serde(rename = "checklist/removed")]
@@ -572,6 +580,8 @@ impl Change<'_> {
             Action::RefuelRemoved { refuel_id } => self.entry_removed(refuel_id, EntryKind::Refuel).await,
             Action::ReadingAdded { reading } => self.reading_added(reading).await,
             Action::ReadingRemoved { reading_id } => self.entry_removed(reading_id, EntryKind::Reading).await,
+            Action::TripSaved { trip } => self.trip_saved(trip).await,
+            Action::TripRemoved { trip_id } => self.entry_removed(trip_id, EntryKind::Route).await,
             Action::ChecklistSaved { checklist } => self.checklist_saved(checklist).await,
             Action::ChecklistRemoved { checklist_id } => self.entry_removed(checklist_id, EntryKind::Checklist).await,
         }
@@ -1031,6 +1041,62 @@ impl Change<'_> {
     }
 
     /// Al corregirlo se conservan las preguntas que tenía, aunque el formulario haya cambiado.
+    /// Suma lo recorrido a lo que marcaba el vehículo ese día.
+    async fn trip_saved(&mut self, x: Trip) -> AppResult<()> {
+        let current = self.editing(x.id, x.vehicle_id, EntryKind::Route).await?;
+        if current.as_ref().is_some_and(|e| !e.is_plain_route()) {
+            return bad("esta ruta tiene trayecto, carga o valor y ya no se puede corregir");
+        }
+        let driven = distance(x.distance)?;
+        if driven.is_zero() {
+            return bad("escribe cuánto se recorrió");
+        }
+        let fmt = &self.ctx.fmt;
+        let same_day = current.as_ref().filter(|e| fmt.local_date(&e.row.occurred_at) == x.made_on);
+        if same_day.is_none() {
+            self.not_future(x.made_on)?;
+        }
+        let readings: Vec<(NaiveDate, f64)> = entry::readings(&mut self.tx, x.vehicle_id, Some(x.id))
+            .await?
+            .into_iter()
+            .map(|r| (fmt.local_date(&r.at.and_utc()), r.odometer))
+            .collect();
+        let kept = same_day.and_then(|e| e.row.odometer.zip(e.row.end_odometer)).map(|(a, b)| (float(a), float(b)));
+        let Some((start, limit)) = trip_room(&readings, x.made_on, kept) else {
+            return bad("no hay ninguna lectura del odómetro hasta esa fecha para sumarle la ruta");
+        };
+        let start = distance(start)?;
+        let end = start + driven;
+        if let Some((on, max)) = limit {
+            let max = distance(max)?;
+            if end > max {
+                let unit = self.ctx.vehicle(x.vehicle_id)?.unit().label();
+                if max <= start {
+                    return bad(format!(
+                        "el {} el vehículo ya marcaba {} {unit}: ese registro ya incluye lo recorrido hasta entonces",
+                        fmt.date(&on),
+                        fmt.odo(&max),
+                    ));
+                }
+                return bad(format!(
+                    "la ruta empezó en {} {unit} y el {} el vehículo marcaba {} {unit}: como máximo recorrió {} {unit}",
+                    fmt.odo(&start),
+                    fmt.date(&on),
+                    fmt.odo(&max),
+                    fmt.odo(&(max - start)),
+                ));
+            }
+        }
+        let occurred_at = same_day.map_or_else(|| self.moment(x.made_on), |e| e.row.occurred_at);
+        let mut input = EntryInput::new(x.vehicle_id, EntryKind::Route, occurred_at);
+        input.member_id = current.as_ref().map_or_else(|| self.ctx.own_scope(), |e| e.row.member_id);
+        input.reason_id = current.as_ref().and_then(|e| e.row.reason_id);
+        input.odometer = Some(start);
+        input.end_odometer = Some(distance(float(end))?);
+        input.notes = optional(x.note.as_deref(), 2000, "la nota")?;
+        self.store(x.id, current.as_ref(), &input).await
+    }
+
     async fn checklist_saved(&mut self, x: Checklist) -> AppResult<()> {
         let current = self.editing(x.id, x.vehicle_id, EntryKind::Checklist).await?;
         let details = CostDetails { time: x.time, driver_id: x.driver_id, ..Default::default() };
@@ -1656,6 +1722,26 @@ fn vehicle_input(v: &Vehicle) -> AppResult<VehicleInput> {
     })
 }
 
+fn float(value: Decimal) -> f64 {
+    value.to_f64().unwrap_or_default()
+}
+
+/// Desde dónde se cuenta una ruta de ese día y, si hay lecturas posteriores, hasta dónde
+/// puede llegar. Al corregirla sin cambiar el día, `kept` es su inicio y su final: el
+/// inicio se conserva y lo que siguió ese mismo día también la limita.
+fn trip_room(readings: &[(NaiveDate, f64)], on: NaiveDate, kept: Option<(f64, f64)>) -> Option<(f64, Option<(NaiveDate, f64)>)> {
+    let start = match kept {
+        Some((start, _)) => start,
+        None => readings.iter().filter(|(day, _)| *day <= on).map(|(_, odo)| *odo).max_by(f64::total_cmp)?,
+    };
+    let limit = readings
+        .iter()
+        .filter(|(day, odo)| *day > on || (*day == on && kept.is_some_and(|(_, end)| *odo >= end)))
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .copied();
+    Some((start, limit))
+}
+
 fn capacity(value: f64) -> AppResult<Decimal> {
     match Decimal::from_f64(value) {
         Some(d) if (0.0..1e8).contains(&value) => Ok(d.round_dp(3)),
@@ -1813,6 +1899,10 @@ mod tests {
             "baselineOn":"2026-12-16","note":null}},
           {"type":"vehicle/activated","vehicleId":"018f0000-0000-7000-8000-000000000002","active":false},
           {"type":"reading/removed","readingId":"018f0000-0000-7000-8000-000000000007"},
+          {"type":"trip/saved","trip":{"id":"018f0000-0000-7000-8000-00000000000d",
+            "vehicleId":"018f0000-0000-7000-8000-000000000002","madeOn":"2026-12-16","distance":45.5,"odometer":null,
+            "note":null}},
+          {"type":"trip/removed","tripId":"018f0000-0000-7000-8000-00000000000d"},
           {"type":"checklist/saved","checklist":{"id":"018f0000-0000-7000-8000-00000000000b",
             "vehicleId":"018f0000-0000-7000-8000-000000000002","formId":"018f0000-0000-7000-8000-00000000000c",
             "doneOn":"2026-12-16","time":null,"odometer":null,"driverId":null,"note":null,"answers":{"q1":["Sí"]}}},
@@ -1825,6 +1915,17 @@ mod tests {
         let Some(Action::ContractsUpdated { contracts }) = actions.last() else { panic!("{actions:?}") };
         assert_eq!(contracts[0].rates[0].by_weekday["0"], 10_000.0);
         assert!(check_rates(&contracts[0].rates, &contracts[0].exceptions).is_ok());
+    }
+
+    #[test]
+    fn a_trip_fits_between_the_readings_around_it() {
+        let day = |d| NaiveDate::from_ymd_opt(2026, 12, d).unwrap();
+        let readings = [(day(10), 1000.0), (day(12), 1100.0), (day(15), 1500.0)];
+        assert_eq!(trip_room(&readings, day(9), None), None);
+        assert_eq!(trip_room(&readings, day(16), None), Some((1500.0, None)));
+        assert_eq!(trip_room(&readings, day(12), None), Some((1100.0, Some((day(15), 1500.0)))));
+        // Al corregir la de 1000 a 1100, la limita lo que siguió ese mismo día.
+        assert_eq!(trip_room(&readings, day(12), Some((1000.0, 1100.0))), Some((1000.0, Some((day(12), 1100.0)))));
     }
 
     #[test]

@@ -529,6 +529,7 @@ export function buildSeed(today: ISODate): FleetData {
     ],
     refuels: [],
     readings: [],
+    trips: [],
     attachments: [],
   }
 

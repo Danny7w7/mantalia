@@ -19,6 +19,22 @@ describe('abrir un registro del histórico', () => {
     ).toEqual({ kind: 'visit', vehicleId: log.vehicleId, visitId: log.id })
   })
 
+  it('abre una ruta', () => {
+    const trip = {
+      id: 'ruta',
+      vehicleId: 'veh-1',
+      madeOn: '2026-05-20',
+      distance: 45,
+      odometer: 1045,
+      note: null,
+    }
+    expect(historyModal({ ...trip, kind: 'route' }, { ...data, trips: [trip] })).toEqual({
+      kind: 'trip',
+      vehicleId: 'veh-1',
+      tripId: 'ruta',
+    })
+  })
+
   it('abre un checklist si su vehículo está activo', () => {
     const item = { id: 'x', kind: 'checklist' as const }
     expect(historyModal({ ...item, vehicleId: 'veh-1' }, data)).toEqual({

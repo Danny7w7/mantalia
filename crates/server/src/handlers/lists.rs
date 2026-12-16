@@ -4,8 +4,7 @@
 use axum::extract::rejection::JsonRejection;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
-use axum::response::{IntoResponse, Response};
-use axum::{Form, Json};
+use axum::Json;
 use mantalia_core::permissions::Action;
 use mantalia_core::units::FuelKind;
 use serde::{Deserialize, Serialize};
@@ -14,7 +13,6 @@ use uuid::Uuid;
 use super::api::{body, optional, required, ApiError};
 use crate::auth::Ctx;
 use crate::error::{in_use_error, AppError, AppResult};
-use crate::forms::FormValues;
 use crate::models::catalog::{self, CatalogKind, NewItem};
 use crate::views::Opt;
 use crate::AppState;
@@ -184,25 +182,4 @@ async fn item_name(tx: &mut sqlx::PgConnection, kind: CatalogKind, id: Uuid) -> 
         return Err(AppError::NotFound);
     }
     Ok(item.name)
-}
-
-/// «Agregar nuevo» desde los formularios de registro del servidor.
-pub async fn quick_add(
-    State(state): State<AppState>,
-    ctx: Ctx,
-    Form(pairs): Form<Vec<(String, String)>>,
-) -> AppResult<Response> {
-    let v = FormValues::new(pairs);
-    let kind = list_kind(v.get("kind"))?;
-    if !ctx.can(kind.module(), Action::Create) {
-        return Ok((StatusCode::FORBIDDEN, Json(serde_json::json!({"error": "No tienes permiso para agregar."}))).into_response());
-    }
-    let name = v.get("name").trim().to_string();
-    if name.is_empty() || name.chars().count() > 120 {
-        return Ok((StatusCode::BAD_REQUEST, Json(serde_json::json!({"error": "Nombre inválido."}))).into_response());
-    }
-    let mut tx = ctx.tx(&state.db).await?;
-    let id = catalog::find_or_create(&mut tx, ctx.account.id, kind, &name).await?;
-    tx.commit().await?;
-    Ok(Json(serde_json::json!({"id": id, "name": name})).into_response())
 }

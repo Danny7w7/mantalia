@@ -322,6 +322,17 @@ export interface Reading {
   odometer: number
 }
 
+/** Una ruta: lo que recorrió el vehículo, que se suma a su odómetro. */
+export interface Trip {
+  id: string
+  vehicleId: string
+  madeOn: ISODate
+  distance: number
+  /** Lo que marcaba al terminar. `null` hasta que el servidor lo calcula. */
+  odometer: number | null
+  note: string | null
+}
+
 export interface Attachment {
   id: string
   entryId: string
@@ -358,6 +369,8 @@ export interface FleetData {
   fuels: Fuel[]
   refuels: Refuel[]
   readings: Reading[]
+  /** Sin las rutas viejas con trayecto, carga o valor. */
+  trips: Trip[]
   attachments: Attachment[]
   /** De dónde salieron los datos, si no son los de la cuenta. */
   source?: string

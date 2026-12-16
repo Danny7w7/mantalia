@@ -90,7 +90,7 @@
     {% if can_delete %}
     <form method="post" action="/entries/{{ id }}/delete" data-confirm="¿Borrar este registro? No se puede deshacer."><button class="btn danger">Borrar</button></form>
     {% endif %}
-    {% if can_edit %}<a class="btn primary" href="/entries/{{ id }}/edit">Editar</a>{% endif %}
+    {% if can_edit && can_fix %}<a class="btn primary" href="/entries/{{ id }}/edit">Editar</a>{% endif %}
   </div>
 </div>
 {% endblock %}

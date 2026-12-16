@@ -81,14 +81,13 @@ fn router(state: AppState) -> Router {
         .route("/select-vehicle", post(accounts::select_vehicle))
         // Registros
         .route("/entries/new", get(entries::choose_kind))
-        .route("/entries/new/{kind}", get(entries::new_page).post(entries::create).layer(uploads))
-        .route("/entries/{id}", get(entries::show).post(entries::update).layer(uploads))
+        .route("/entries/new/{kind}", get(entries::new_page))
+        .route("/entries/{id}", get(entries::show))
         .route("/entries/{id}/edit", get(entries::edit_page))
         .route("/entries/{id}/delete", post(entries::delete))
         .route("/entries/{id}/attachments", post(entries::upload).layer(uploads))
         .route("/attachments/{id}", get(entries::download))
         .route("/attachments/{id}/delete", post(entries::delete_attachment))
-        .route("/catalog-quick-add", post(lists::quick_add))
         // Lo que ahora va en el panel
         .route("/history", get(moved::history))
         .route("/reports", get(moved::reports))

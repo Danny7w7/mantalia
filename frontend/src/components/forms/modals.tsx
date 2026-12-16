@@ -19,6 +19,7 @@ import { ProfileForm } from '@/components/forms/profile-form'
 import { RateForm } from '@/components/forms/rate-form'
 import { ReadingForm } from '@/components/forms/reading-form'
 import { RefuelForm } from '@/components/forms/refuel-form'
+import { TripForm } from '@/components/forms/trip-form'
 import { VehicleEditForm } from '@/components/forms/vehicle-edit-form'
 import { VehicleForm } from '@/components/forms/vehicle-form'
 import { Dialog, DialogContent, DialogHeader } from '@/components/ui/dialog'
@@ -182,6 +183,16 @@ function ModalBody({ modal }: { modal: ModalState }) {
             description="Sirve para avisar a tiempo de los mantenimientos."
           />
           <ReadingForm vehicleId={modal.vehicleId} onDone={closeModal} />
+        </>
+      )
+    case 'trip':
+      return (
+        <>
+          <DialogHeader
+            title={modal.tripId ? 'Editar ruta' : 'Registrar ruta'}
+            description="Lo que recorrió el vehículo se suma a su odómetro."
+          />
+          <TripForm vehicleId={modal.vehicleId} tripId={modal.tripId} onDone={closeModal} />
         </>
       )
     case 'vehicle':

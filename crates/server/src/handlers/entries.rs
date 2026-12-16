@@ -1,6 +1,4 @@
-//! Páginas de los registros: ver y borrar cualquiera, crear y editar rutas.
-
-use std::collections::HashMap;
+//! Páginas de los registros: ver y borrar cualquiera, abrir los formularios del panel.
 
 use askama::Template;
 use axum::extract::{Multipart, Path, Query, State};
@@ -9,24 +7,20 @@ use axum::response::{IntoResponse, Redirect, Response};
 use axum_extra::extract::CookieJar;
 use chrono::{DateTime, NaiveDateTime, Utc};
 use mantalia_core::checklist;
-use mantalia_core::installments::Period;
 use mantalia_core::odometer::{self, OdometerProblem};
 use mantalia_core::permissions::Action;
 use mantalia_core::units::DistanceUnit;
-use rust_decimal::prelude::*;
 use uuid::Uuid;
 
 use super::{done, render, PANEL};
 use crate::auth::Ctx;
 use crate::error::{AppError, AppResult};
 use crate::fmt::Fmt;
-use crate::forms::{self, FormErrors, FormValues, Reader, Upload};
+use crate::forms::{self, FormErrors, FormValues, Upload};
 use crate::models::attachment::{self, AttachmentRow};
-use crate::models::catalog::{self, CatalogItem, CatalogKind};
-use crate::models::entry::{self, Entry, EntryInput, EntryKind, StopInput, Target};
-use crate::models::vehicle::{self, VehicleBrief};
-use crate::models::member;
-use crate::views::{self, InsightView, Opt};
+use crate::models::entry::{self, Entry, EntryKind};
+use crate::models::vehicle::VehicleBrief;
+use crate::views::{self, InsightView};
 use crate::{stats, AppState};
 
 // ---------------------------------------------------------------------------
@@ -63,45 +57,11 @@ pub async fn choose_kind(ctx: Ctx) -> AppResult<Response> {
 // Formulario
 // ---------------------------------------------------------------------------
 
-pub struct RowPair {
-    pub a: String,
-    pub b: String,
-}
-
 pub struct FileView {
     pub id: String,
     pub name: String,
     pub size: String,
     pub is_image: bool,
-}
-
-#[derive(Template)]
-#[template(path = "entries/form.html")]
-struct FormPage {
-    ctx: Ctx,
-    nav: &'static str,
-    kind: &'static str,
-    kind_label: &'static str,
-    action: String,
-    editing: bool,
-    entry_id: String,
-    v: FormValues,
-    errors: FormErrors,
-    warnings: Vec<String>,
-    vehicles: Vec<Opt>,
-    unit: &'static str,
-    last_odo: String,
-    last_odo_value: String,
-    places: Vec<Opt>,
-    reasons: Vec<Opt>,
-    drivers: Vec<Opt>,
-    stops: Vec<RowPair>,
-    cargo_types: Vec<Opt>,
-    cargo_units: Vec<Opt>,
-    periods: Vec<Opt>,
-    currency: String,
-    files: Vec<FileView>,
-    can_pick_driver: bool,
 }
 
 pub const CARGO_TYPES: [(&str, &str); 12] = [
@@ -141,129 +101,12 @@ pub fn cargo_unit_label(code: &str) -> &str {
     CARGO_UNITS.iter().find(|(c, _)| *c == code).map(|(_, l)| *l).unwrap_or(code)
 }
 
-/// Listas de la cuenta que usan los formularios.
-struct Lookups {
-    by_id: HashMap<Uuid, CatalogItem>,
-    items: Vec<CatalogItem>,
-    drivers: Vec<member::DriverOption>,
-}
-
-impl Lookups {
-    async fn load(c: &mut sqlx::PgConnection, ctx: &Ctx) -> AppResult<Self> {
-        let items = catalog::all(&mut *c).await?;
-        let drivers = member::drivers(&mut *c, ctx.account.id).await?;
-        let by_id = items.iter().map(|i| (i.id, i.clone())).collect();
-        Ok(Self { by_id, items, drivers })
-    }
-
-    /// Opciones activas de un tipo, más la elegida aunque esté inactiva.
-    fn opts(&self, kind: CatalogKind, selected: &str) -> Vec<Opt> {
-        self.items
-            .iter()
-            .filter(|i| i.kind == kind.as_str() && (i.active || i.id.to_string() == selected))
-            .map(|i| Opt::new(i.id.to_string(), i.name.clone()))
-            .collect()
-    }
-
-    fn check(&self, id: Option<Uuid>, kind: CatalogKind) -> Option<Uuid> {
-        id.filter(|id| self.by_id.get(id).map(|i| i.kind == kind.as_str()).unwrap_or(false))
-    }
-}
-
 fn vehicle_from(ctx: &Ctx, value: &str) -> Option<VehicleBrief> {
     Uuid::parse_str(value).ok().and_then(|id| ctx.vehicles.iter().find(|v| v.id == id).cloned())
 }
 
-fn default_vehicle(ctx: &Ctx) -> Option<VehicleBrief> {
-    ctx.current.clone().filter(|v| v.active).or_else(|| ctx.active_vehicles().first().map(|v| (*v).clone()))
-}
-
-#[allow(clippy::too_many_arguments)]
-async fn form_page(
-    state: &AppState,
-    ctx: Ctx,
-    kind: EntryKind,
-    editing: Option<&Entry>,
-    v: FormValues,
-    errors: FormErrors,
-    warnings: Vec<String>,
-) -> AppResult<Response> {
-    let vehicle = vehicle_from(&ctx, v.get("vehicle")).or_else(|| default_vehicle(&ctx));
-    let mut tx = ctx.tx(&state.db).await?;
-    let lk = Lookups::load(&mut tx, &ctx).await?;
-    let (last_odo, last_odo_value) = match &vehicle {
-        Some(veh) => match vehicle::last_odometer(&mut tx, veh.id).await? {
-            Some(o) => (format!("Último: {} {}", ctx.fmt.odo(&o), veh.unit().label()), o.normalize().to_string()),
-            None => (String::new(), String::new()),
-        },
-        None => (String::new(), String::new()),
-    };
-    let mut files = Vec::new();
-    if let Some(e) = editing {
-        for a in attachment::for_entry(&mut tx, e.row.id).await? {
-            files.push(FileView {
-                id: a.id.to_string(),
-                name: a.file_name.clone(),
-                size: ctx.fmt.bytes(&a.size_bytes),
-                is_image: a.is_image(),
-            });
-        }
-    }
-    tx.commit().await?;
-
-    let mut vehicles: Vec<Opt> = ctx
-        .vehicles
-        .iter()
-        .filter(|x| x.active || vehicle.as_ref().map(|s| s.id == x.id).unwrap_or(false))
-        .map(|x| Opt::new(x.id.to_string(), x.display()))
-        .collect();
-    if vehicles.is_empty() {
-        vehicles = Vec::new();
-    }
-
-    let stops: Vec<RowPair> = v
-        .all("stop_place")
-        .iter()
-        .zip(v.all("stop_odo").iter().chain(std::iter::repeat(&"")))
-        .map(|(a, b)| RowPair { a: a.to_string(), b: b.to_string() })
-        .collect();
-
-    let drivers: Vec<Opt> = lk.drivers.iter().map(|d| Opt::new(d.id.to_string(), d.name.clone())).collect();
-    let action = match editing {
-        Some(e) => format!("/entries/{}", e.row.id),
-        None => format!("/entries/new/{}", kind.as_str()),
-    };
-    let page = FormPage {
-        nav: "history",
-        kind: kind.as_str(),
-        kind_label: kind.label(),
-        action,
-        editing: editing.is_some(),
-        entry_id: editing.map(|e| e.row.id.to_string()).unwrap_or_default(),
-        unit: vehicle.as_ref().map(|x| x.unit().label()).unwrap_or("km"),
-        last_odo,
-        last_odo_value,
-        places: lk.opts(CatalogKind::Place, v.get("place")),
-        reasons: lk.opts(CatalogKind::Reason, v.get("reason")),
-        drivers,
-        stops,
-        cargo_types: CARGO_TYPES.iter().map(|(c, l)| Opt::new(*c, *l)).collect(),
-        cargo_units: CARGO_UNITS.iter().map(|(c, l)| Opt::new(*c, *l)).collect(),
-        periods: Period::ALL.iter().map(|p| Opt::new(p.as_str(), p.label())).collect(),
-        currency: ctx.fmt.currency().to_string(),
-        files,
-        can_pick_driver: ctx.own_scope().is_none(),
-        vehicles,
-        v,
-        errors,
-        warnings,
-        ctx,
-    };
-    Ok(render(&page)?.into_response())
-}
-
+/// Abre en el panel el formulario de ese tipo de registro.
 pub async fn new_page(
-    State(state): State<AppState>,
     ctx: Ctx,
     Path(kind): Path<String>,
     Query(q): Query<Vec<(String, String)>>,
@@ -271,115 +114,9 @@ pub async fn new_page(
     let kind = EntryKind::parse(&kind).ok_or(AppError::NotFound)?;
     ctx.require(kind.module(), Action::Create)?;
     let q = FormValues::new(q);
-    if kind.in_panel() {
-        let vehicle = vehicle_from(&ctx, q.get("vehicle")).filter(|v| v.active).or_else(|| ctx.current.clone());
-        let vehicle = vehicle.filter(|v| v.active).map(|v| format!("&vehicle={}", v.id)).unwrap_or_default();
-        return Ok(Redirect::to(&format!("{PANEL}?new={}{vehicle}", kind.as_str())).into_response());
-    }
-    let Some(vehicle) = vehicle_from(&ctx, q.get("vehicle")).filter(|v| v.active).or_else(|| default_vehicle(&ctx)) else {
-        let jar = CookieJar::new();
-        return Ok(done(jar, "Primero agrega un vehículo activo.", "/vehicles/new").into_response());
-    };
-    let now = ctx.fmt.now_local();
-    let mut v = FormValues::default();
-    v.set("vehicle", vehicle.id.to_string());
-    v.set("date", now.format("%Y-%m-%d").to_string());
-    v.set("time", now.format("%H:%M").to_string());
-    v.set("member", ctx.member.id.to_string());
-    v.set("inst_first", now.format("%Y-%m-%d").to_string());
-    v.set("inst_period", "monthly");
-    v.set("inst_count", "2");
-    let mut tx = ctx.tx(&state.db).await?;
-    match kind {
-        EntryKind::Route => {
-            if let Some(o) = vehicle::last_odometer(&mut tx, vehicle.id).await? {
-                v.set("odometer", o.normalize().to_string());
-            }
-        }
-        _ => {}
-    }
-    tx.commit().await?;
-    form_page(&state, ctx, kind, None, v, FormErrors::default(), vec![]).await
-}
-
-/// Valores del formulario a partir de un registro guardado.
-fn values_from(fmt: &Fmt, e: &Entry) -> FormValues {
-    let r = &e.row;
-    let mut v = FormValues::default();
-    let s = |d: Decimal| d.normalize().to_string();
-    v.set("vehicle", r.vehicle_id.to_string());
-    v.set("date", fmt.input_date(&r.occurred_at));
-    v.set("time", fmt.input_time(&r.occurred_at));
-    if let Some(o) = r.odometer {
-        v.set("odometer", s(o));
-    }
-    if let Some(m) = r.member_id {
-        v.set("member", m.to_string());
-    }
-    for (key, id) in [("place", r.place_id), ("reason", r.reason_id), ("origin", r.origin_id), ("destination", r.destination_id)] {
-        if let Some(id) = id {
-            v.set(key, id.to_string());
-        }
-    }
-    v.set("notes", r.notes.clone().unwrap_or_default());
-    // En una ruta, el valor calculado con la tarifa se deja vacío para que se
-    // recalcule si cambian los odómetros.
-    let distance = r.end_odometer.zip(r.odometer).map(|(b, a)| b - a).unwrap_or_default();
-    let computed = r.rate_per_distance.map(|x| (x * distance).round_dp(2)).unwrap_or_default();
-    if e.kind() != EntryKind::Route || r.amount != computed {
-        v.set("amount", s(r.amount));
-    }
-    match r.installments_count {
-        Some(n) if n > 1 => {
-            v.set("inst_on", "on");
-            v.set("inst_count", n.to_string());
-        }
-        _ => v.set("inst_count", "2"),
-    }
-    v.set(
-        "inst_first",
-        r.installment_first.map(|d| d.format("%Y-%m-%d").to_string()).unwrap_or_else(|| fmt.input_date(&r.occurred_at)),
-    );
-    v.set("inst_period", r.installment_period.clone().unwrap_or_else(|| "monthly".into()));
-    // Rutas
-    if let Some(t) = r.ended_at {
-        v.set("end_date", fmt.input_date(&t));
-        v.set("end_time", fmt.input_time(&t));
-    }
-    if let Some(o) = r.end_odometer {
-        v.set("end_odometer", s(o));
-    }
-    if let Some(x) = r.rate_per_distance {
-        v.set("rate", s(x));
-    }
-    if r.is_freight {
-        v.set("freight", "on");
-    }
-    v.set("cargo_type", r.cargo_type.clone().unwrap_or_default());
-    v.set("contractor", r.contractor.clone().unwrap_or_default());
-    v.set("cargo_unit", r.cargo_unit.clone().unwrap_or_default());
-    if let Some(x) = r.cargo_quantity {
-        v.set("cargo_qty", s(x));
-    }
-    if let Some(x) = r.cargo_weight_kg {
-        v.set("cargo_weight", s(x));
-    }
-    if let Some(x) = r.cargo_volume_m3 {
-        v.set("cargo_volume", s(x));
-    }
-    for st in &e.stops {
-        v.push("stop_place", st.place_id.map(|p| p.to_string()).unwrap_or_default());
-        v.push("stop_odo", st.odometer.map(s).unwrap_or_default());
-    }
-    // Checklist
-    if let Some(a) = &r.answers {
-        for (q, values) in &a.0 {
-            for val in values {
-                v.push(&format!("q_{q}"), val.clone());
-            }
-        }
-    }
-    v
+    let vehicle = vehicle_from(&ctx, q.get("vehicle")).filter(|v| v.active).or_else(|| ctx.current.clone());
+    let vehicle = vehicle.filter(|v| v.active).map(|v| format!("&vehicle={}", v.id)).unwrap_or_default();
+    Ok(Redirect::to(&format!("{PANEL}?new={}{vehicle}", kind.as_str())).into_response())
 }
 
 fn check_visible(ctx: &Ctx, e: &Entry) -> AppResult<()> {
@@ -398,133 +135,14 @@ pub async fn edit_page(State(state): State<AppState>, ctx: Ctx, Path(id): Path<U
     tx.commit().await?;
     check_visible(&ctx, &e)?;
     ctx.require(e.kind().module(), Action::Edit)?;
-    if e.kind().in_panel() {
-        // El panel solo trabaja con los vehículos activos.
-        if !ctx.vehicle(e.row.vehicle_id)?.active {
-            return Err(AppError::BadRequest("el vehículo está inactivo. Actívalo para corregir este registro".into()));
-        }
-        return Ok(Redirect::to(&format!("{PANEL}?edit={}&id={id}", e.kind().as_str())).into_response());
+    // El panel solo trabaja con los vehículos activos.
+    if !ctx.vehicle(e.row.vehicle_id)?.active {
+        return Err(AppError::BadRequest("el vehículo está inactivo. Actívalo para corregir este registro".into()));
     }
-    let v = values_from(&ctx.fmt, &e);
-    form_page(&state, ctx, e.kind(), Some(&e), v, FormErrors::default(), vec![]).await
-}
-
-// ---------------------------------------------------------------------------
-// Lectura y validación
-// ---------------------------------------------------------------------------
-
-struct Parsed {
-    input: EntryInput,
-    errors: FormErrors,
-}
-
-fn local_dt(fmt: &Fmt, r: &mut Reader, date_key: &str, time_key: &str) -> Option<DateTime<Utc>> {
-    let d = r.date(date_key)?;
-    let t = r.time(time_key);
-    Some(fmt.to_utc(NaiveDateTime::new(d, t)))
-}
-
-fn parse_installments(r: &mut Reader, date: Option<DateTime<Utc>>, fmt: &Fmt) -> Option<(i32, chrono::NaiveDate, Period)> {
-    if !r.v.checked("inst_on") {
-        return None;
+    if e.kind() == EntryKind::Route && !e.is_plain_route() {
+        return Err(AppError::BadRequest("esta ruta tiene trayecto, carga o valor: se puede ver o borrar, pero ya no se corrige".into()));
     }
-    let count = r.int("inst_count").unwrap_or(0);
-    if !(2..=99).contains(&count) {
-        r.errors.add("inst_count", "Entre 2 y 99 cuotas.");
-        return None;
-    }
-    let first = r.date("inst_first").or_else(|| date.map(|d| fmt.local_date(&d)))?;
-    let period = Period::parse(r.v.get("inst_period")).unwrap_or(Period::Monthly);
-    Some((count, first, period))
-}
-
-fn parse(ctx: &Ctx, kind: EntryKind, v: &FormValues, lk: &Lookups, vehicle: &VehicleBrief) -> Parsed {
-    let fmt = &ctx.fmt;
-    let mut r = Reader::new(v);
-    let occurred_at = local_dt(fmt, &mut r, "date", "time");
-    if occurred_at.is_none() && !r.errors.has("date") {
-        r.errors.add("date", "La fecha es obligatoria.");
-    }
-    let odometer = r.non_negative("odometer").map(|o| o.round_dp(1));
-    if odometer.is_none() && kind == EntryKind::Route && !r.errors.has("odometer") {
-        r.errors.add("odometer", "Falta el odómetro.");
-    }
-    let member_id = match ctx.own_scope() {
-        Some(own) => Some(own),
-        None => r.uuid("member").filter(|id| lk.drivers.iter().any(|d| d.id == *id)),
-    };
-    let reason_raw = r.uuid("reason");
-    let reason_id = lk.check(reason_raw, CatalogKind::Reason);
-    let notes = v.text("notes");
-
-    let mut input = EntryInput {
-        odometer,
-        member_id,
-        notes,
-        ..EntryInput::new(vehicle.id, kind, occurred_at.unwrap_or_else(Utc::now))
-    };
-
-    match kind {
-        EntryKind::Route => {
-            let o = r.uuid("origin");
-            input.origin_id = lk.check(o, CatalogKind::Place);
-            let d = r.uuid("destination");
-            input.destination_id = lk.check(d, CatalogKind::Place);
-            input.reason_id = reason_id;
-            input.end_odometer = r.non_negative("end_odometer").map(|o| o.round_dp(1));
-            if v.has("end_date") {
-                input.ended_at = local_dt(fmt, &mut r, "end_date", "end_time");
-            }
-            if let (Some(start), Some(end)) = (odometer, input.end_odometer) {
-                if end < start {
-                    r.errors.add("end_odometer", "Debe ser mayor o igual al odómetro inicial.");
-                }
-            }
-            if let (Some(start), Some(end)) = (occurred_at, input.ended_at) {
-                if end < start {
-                    r.errors.add("end_date", "La llegada no puede ser antes de la salida.");
-                }
-            }
-            if input.end_odometer.is_some() && input.ended_at.is_none() {
-                input.ended_at = occurred_at;
-            }
-            let places = v.all("stop_place");
-            let odos = v.all("stop_odo");
-            for (i, p) in places.iter().enumerate() {
-                let odo_raw = odos.get(i).copied().unwrap_or("");
-                if p.trim().is_empty() && odo_raw.trim().is_empty() {
-                    continue;
-                }
-                let place = lk.check(Uuid::parse_str(p.trim()).ok(), CatalogKind::Place);
-                let odo = forms::parse_decimal_field(odo_raw).flatten();
-                input.stops.push(StopInput { place_id: place, odometer: odo.map(|o| o.round_dp(1)) });
-            }
-            input.rate_per_distance = r.non_negative("rate");
-            let distance = match (odometer, input.end_odometer) {
-                (Some(a), Some(b)) => Some(b - a),
-                _ => None,
-            };
-            let manual = r.non_negative("amount");
-            input.amount = match (manual, input.rate_per_distance, distance) {
-                (Some(a), _, _) => a,
-                (None, Some(rate), Some(dist)) => (rate * dist).round_dp(2),
-                _ => Decimal::ZERO,
-            };
-            input.is_freight = v.checked("freight");
-            if input.is_freight {
-                input.cargo_type = v.text("cargo_type").filter(|c| CARGO_TYPES.iter().any(|(k, _)| k == c));
-                input.contractor = v.text("contractor");
-                input.cargo_quantity = r.non_negative("cargo_qty");
-                input.cargo_unit = v.text("cargo_unit").filter(|c| CARGO_UNITS.iter().any(|(k, _)| k == c));
-                input.cargo_weight_kg = r.non_negative("cargo_weight");
-                input.cargo_volume_m3 = r.non_negative("cargo_volume");
-                input.installments = parse_installments(&mut r, input.ended_at.or(occurred_at), fmt);
-            }
-        }
-        // Los demás van en el panel: ver `EntryKind::in_panel`.
-        _ => {}
-    }
-    Parsed { input, errors: r.finish() }
+    Ok(Redirect::to(&format!("{PANEL}?edit={}&id={id}", e.kind().as_str())).into_response())
 }
 
 fn naive_to_local(fmt: &Fmt, t: NaiveDateTime) -> String {
@@ -638,131 +256,6 @@ pub async fn remove_files(state: &AppState, keys: &[String]) {
     }
 }
 
-/// Crea o actualiza un registro. `existing` es el registro al editar.
-async fn save_entry(
-    state: AppState,
-    ctx: Ctx,
-    jar: CookieJar,
-    kind: EntryKind,
-    existing: Option<Entry>,
-    mp: Multipart,
-) -> AppResult<Response> {
-    if kind.in_panel() {
-        return Err(AppError::BadRequest("este registro ahora se guarda desde el panel".into()));
-    }
-    let (v, uploads) = forms::read_multipart(mp).await?;
-    let Some(vehicle) = vehicle_from(&ctx, v.get("vehicle")) else {
-        let mut errors = FormErrors::default();
-        errors.add("vehicle", "Elige un vehículo.");
-        return form_page(&state, ctx, kind, existing.as_ref(), v, errors, vec![]).await;
-    };
-    let exclude = existing.as_ref().map(|e| e.row.id);
-    let mut tx = ctx.tx(&state.db).await?;
-    let lk = Lookups::load(&mut tx, &ctx).await?;
-    let Parsed { input, mut errors } = parse(&ctx, kind, &v, &lk, &vehicle);
-    check_uploads(&uploads, &mut errors);
-    let mut warnings = Vec::new();
-    let unit = vehicle.unit();
-
-    if !vehicle.active && existing.as_ref().map(|e| e.row.vehicle_id != vehicle.id).unwrap_or(true) {
-        errors.add("vehicle", "Este vehículo está inactivo. Actívalo para registrar.");
-    }
-
-    // Odómetro: coherente con las demás lecturas del vehículo.
-    if errors.is_empty() {
-        let readings = entry::readings(&mut tx, vehicle.id, exclude).await?;
-        let at = input.occurred_at.naive_utc();
-        if let Some(o) = input.odometer.and_then(|d| d.to_f64()) {
-            if let Err(e) = odometer::validate(&readings, at, o) {
-                errors.add("odometer", odometer_message(&ctx.fmt, unit, &e));
-            } else {
-                let prev = readings.iter().filter(|r| r.at <= at).map(|r| r.odometer).max_by(f64::total_cmp);
-                if let Some(p) = prev {
-                    if odometer::is_suspicious_jump(p, o, unit == DistanceUnit::H) {
-                        warnings.push(format!(
-                            "El odómetro ({} {}) es mucho mayor que el anterior ({} {}). ¿Escribiste un dígito de más?",
-                            ctx.fmt.odo_f(&o),
-                            unit.label(),
-                            ctx.fmt.odo_f(&p),
-                            unit.label()
-                        ));
-                    }
-                }
-            }
-        }
-        if let (Some(end), Some(end_at)) = (input.end_odometer.and_then(|d| d.to_f64()), input.ended_at) {
-            if let Err(e) = odometer::validate(&readings, end_at.naive_utc(), end) {
-                errors.add("end_odometer", odometer_message(&ctx.fmt, unit, &e));
-            }
-        }
-        if kind == EntryKind::Route && input.end_odometer.is_none() {
-            if entry::open_route(&mut tx, vehicle.id, exclude).await?.is_some() {
-                errors.add("end_odometer", "Este vehículo ya tiene una ruta en curso. Termínala antes de iniciar otra.");
-            }
-        }
-    }
-
-    if errors.any() || (!warnings.is_empty() && !v.checked("confirm")) {
-        tx.rollback().await?;
-        if !uploads.is_empty() && errors.is_empty() {
-            warnings.push("Vuelve a elegir los archivos adjuntos antes de continuar.".into());
-        }
-        return form_page(&state, ctx, kind, existing.as_ref(), v, errors, warnings).await;
-    }
-
-    let target = exclude.map_or_else(|| Target::New(Uuid::now_v7()), Target::Existing);
-    let id = entry::save(&mut tx, ctx.account.id, target, ctx.member.id, &input).await?;
-    let written = match store_uploads(&state, &mut tx, &ctx, id, uploads).await {
-        Ok(w) => w,
-        Err(e) => {
-            tx.rollback().await?;
-            return Err(e);
-        }
-    };
-    if let Err(e) = tx.commit().await {
-        for p in written {
-            let _ = tokio::fs::remove_file(p).await;
-        }
-        return Err(e.into());
-    }
-    let msg = if existing.is_some() { format!("{} {}.", kind.label(), kind.agree("actualizado")) } else { format!("{} {}.", kind.label(), kind.agree("registrado")) };
-    let to = if v.has("next") && v.get("next").starts_with('/') && !v.get("next").starts_with("//") {
-        v.get("next").to_string()
-    } else {
-        // El panel es otra app: muestra su propio aviso.
-        return Ok(Redirect::to(&format!("{PANEL}historico?done=saved")).into_response());
-    };
-    Ok(done(jar, &msg, &to).into_response())
-}
-
-pub async fn create(
-    State(state): State<AppState>,
-    ctx: Ctx,
-    jar: CookieJar,
-    Path(kind): Path<String>,
-    mp: Multipart,
-) -> AppResult<Response> {
-    let kind = EntryKind::parse(&kind).ok_or(AppError::NotFound)?;
-    ctx.require(kind.module(), Action::Create)?;
-    save_entry(state, ctx, jar, kind, None, mp).await
-}
-
-pub async fn update(
-    State(state): State<AppState>,
-    ctx: Ctx,
-    jar: CookieJar,
-    Path(id): Path<Uuid>,
-    mp: Multipart,
-) -> AppResult<Response> {
-    let mut tx = ctx.tx(&state.db).await?;
-    let e = entry::get(&mut tx, id).await?;
-    tx.commit().await?;
-    check_visible(&ctx, &e)?;
-    ctx.require(e.kind().module(), Action::Edit)?;
-    let kind = e.kind();
-    save_entry(state, ctx, jar, kind, Some(e), mp).await
-}
-
 pub async fn delete(State(state): State<AppState>, ctx: Ctx, Path(id): Path<Uuid>) -> AppResult<Response> {
     let mut tx = ctx.tx(&state.db).await?;
     let e = entry::get(&mut tx, id).await?;
@@ -824,6 +317,8 @@ struct ShowPage {
     insight: Option<InsightView>,
     notes: String,
     can_edit: bool,
+    /// El panel tiene con qué corregirlo.
+    can_fix: bool,
     can_delete: bool,
 }
 
@@ -871,8 +366,11 @@ pub async fn show(State(state): State<AppState>, ctx: Ctx, Path(id): Path<Uuid>)
             }
         }
         EntryKind::Route => {
-            details.push(d("Origen", r.origin_name.clone().unwrap_or_else(|| "—".into())));
-            details.push(d("Destino", r.destination_name.clone().unwrap_or_else(|| "—".into())));
+            for (label, place) in [("Origen", &r.origin_name), ("Destino", &r.destination_name)] {
+                if let Some(p) = place {
+                    details.push(d(label, p.clone()));
+                }
+            }
             match (r.ended_at, r.end_odometer) {
                 (_, None) => details.push(d("Estado", "En curso")),
                 (end, Some(o)) => {
@@ -1016,6 +514,7 @@ pub async fn show(State(state): State<AppState>, ctx: Ctx, Path(id): Path<Uuid>)
         insight,
         notes: r.notes.clone().unwrap_or_default(),
         can_edit: ctx.can(kind.module(), Action::Edit),
+        can_fix: kind != EntryKind::Route || e.is_plain_route(),
         can_delete: ctx.can(kind.module(), Action::Delete),
         ctx,
     };

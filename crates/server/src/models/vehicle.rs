@@ -252,19 +252,6 @@ pub async fn last_odometers(c: &mut PgConnection, ids: &[Uuid]) -> sqlx::Result<
     Ok(rows.into_iter().filter_map(|(id, v)| v.map(|v| (id, v))).collect())
 }
 
-/// Último odómetro conocido de un vehículo, contando el final de las rutas.
-pub async fn last_odometer(c: &mut PgConnection, id: Uuid) -> sqlx::Result<Option<Decimal>> {
-    sqlx::query_scalar::<_, Option<Decimal>>(
-        "SELECT max(v) FROM (
-            SELECT odometer AS v FROM entries WHERE vehicle_id = $1
-            UNION ALL SELECT end_odometer FROM entries WHERE vehicle_id = $1
-         ) t",
-    )
-    .bind(id)
-    .fetch_one(c)
-    .await
-}
-
 /// Vehículos completos de una lista de ids.
 pub async fn rows(c: &mut PgConnection, ids: &[Uuid]) -> sqlx::Result<Vec<VehicleRow>> {
     sqlx::query_as::<_, VehicleRow>(&format!(

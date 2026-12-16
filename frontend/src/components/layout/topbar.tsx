@@ -11,6 +11,7 @@ import {
   Menu,
   Plus,
   Receipt,
+  Route,
   Search,
   UserPlus,
   Wrench,
@@ -59,6 +60,9 @@ function QuickAction({ disabled }: { disabled: boolean }) {
         </DropdownMenuItem>
         <DropdownMenuItem onSelect={() => openModal({ kind: 'reading' })}>
           <Gauge /> Actualizar odómetro
+        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => openModal({ kind: 'trip' })}>
+          <Route /> Registrar ruta
         </DropdownMenuItem>
         {account.canFillChecklists && (
           <DropdownMenuItem onSelect={() => openModal({ kind: 'checklist' })}>

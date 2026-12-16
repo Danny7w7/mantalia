@@ -878,9 +878,14 @@ fn routes(ctx: &Ctx, p: &Params, d: &Data) -> Report {
     let freight_total: Decimal = freight.iter().map(|e| e.row.amount).sum();
     let refund_total: Decimal = done.iter().filter(|e| !e.row.is_freight).map(|e| e.row.amount).sum();
     let u = d.unit.label();
-    r.cards.push(card("Rutas", entries.len().to_string(), format!("{} en curso", entries.len() - done.len())));
+    r.cards.push(card("Rutas", entries.len().to_string(), match entries.len() - done.len() {
+        0 => String::new(),
+        open => format!("{open} en curso"),
+    }));
     r.cards.push(card("Distancia", format!("{} {u}", fmt.int(&distance)), ""));
-    r.cards.push(card("Tiempo en ruta", format!("{} h {} min", minutes / 60, minutes % 60), ""));
+    if minutes > 0 {
+        r.cards.push(card("Tiempo en ruta", format!("{} h {} min", minutes / 60, minutes % 60), ""));
+    }
     if !refund_total.is_zero() {
         r.cards.push(card("Valor de rutas", fmt.money(&refund_total), "Reembolsos (no son ingreso)"));
     }
@@ -919,7 +924,7 @@ fn routes(ctx: &Ctx, p: &Params, d: &Data) -> Report {
     }
     // Trayectos más frecuentes.
     let mut trips: HashMap<String, (usize, f64)> = HashMap::new();
-    for e in &done {
+    for e in done.iter().filter(|e| e.row.origin_id.is_some() || e.row.destination_id.is_some()) {
         let key = format!("{} → {}", e.row.origin_name.as_deref().unwrap_or("?"), e.row.destination_name.as_deref().unwrap_or("?"));
         let x = trips.entry(key).or_default();
         x.0 += 1;

@@ -34,6 +34,10 @@ describe('enlaces que abren un formulario', () => {
     expect(open(`edit=income&id=${payment.id}`)).toMatchObject({ incomeId: payment.id })
   })
 
+  it('abre una ruta nueva', () => {
+    expect(open('new=route&vehicle=veh-1')).toEqual({ kind: 'trip', vehicleId: 'veh-1' })
+  })
+
   it('abre un checklist y su formulario', () => {
     expect(open('new=checklist&vehicle=veh-1')).toEqual({ kind: 'checklist', vehicleId: 'veh-1' })
     expect(open('edit=checklist&id=x')).toEqual({ kind: 'checklist', checklistId: 'x' })

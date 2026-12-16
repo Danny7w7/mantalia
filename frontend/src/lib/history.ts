@@ -5,7 +5,7 @@ import type { HistoryItem } from '@/types/server'
 
 /**
  * Con qué se abre un registro del histórico. `null` si el panel no lo tiene: las
- * rutas y lo de vehículos inactivos se ven en su página.
+ * rutas con trayecto, carga o valor y lo de vehículos inactivos se ven en su página.
  */
 export function historyModal(
   { id, kind, vehicleId }: Pick<HistoryItem, 'id' | 'kind' | 'vehicleId'>,
@@ -19,6 +19,8 @@ export function historyModal(
       return has(data.refuels) ? { kind, vehicleId, refuelId: id } : null
     case 'reading':
       return has(data.readings) ? { kind, vehicleId } : null
+    case 'route':
+      return has(data.trips) ? { kind: 'trip', vehicleId, tripId: id } : null
     case 'income':
       return has(data.payments) ? { kind: 'payment-detail', paymentId: id } : null
     case 'service': {

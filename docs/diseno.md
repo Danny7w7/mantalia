@@ -100,8 +100,13 @@ El histórico y los informes los calcula el servidor (`GET /api/history` y
 `GET /api/reports/{informe}`, que con `format=csv` se bajan como archivo) y el panel los
 dibuja. Incluyen a los vehículos inactivos. Sus filtros van en la dirección con los mismos
 nombres de antes, así que los enlaces viejos a `/history` y `/reports` siguen sirviendo.
-Las rutas y los registros de vehículos inactivos se abren en su página,
+Los registros de vehículos inactivos y las rutas viejas se abren en su página,
 `/entries/{id}`.
+
+Una ruta es solo lo que recorrió el vehículo: el servidor la suma a lo que marcaba ese día
+y comprueba que no pase de la lectura siguiente. Las que se registraron antes con trayecto,
+carga o valor siguen en el histórico y los informes, pero ya no se corrigen. Un flete nuevo
+se registra como otro ingreso.
 
 Cada persona tiene una sola ficha, que se abre desde *Conductores* (la operación) o desde
 *Usuarios* (quién entra y qué puede hacer). Va por `/api/members` y los perfiles por
