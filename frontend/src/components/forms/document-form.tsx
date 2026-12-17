@@ -41,7 +41,6 @@ export function DocumentForm({ vehicleId, documentType, onDone }: DocumentFormPr
   const [type, setType] = useState<DocumentType>(
     () => documentType ?? unit?.documents[0]?.document.type ?? 'soat',
   )
-  const [number, setNumber] = useState('')
   const [issuer, setIssuer] = useState(() => suggestion(unit, type, today).issuer)
   const [cost, setCost] = useState<number | null>(() => suggestion(unit, type, today).cost)
   const [issuedOn, setIssuedOn] = useState(today)
@@ -58,7 +57,6 @@ export function DocumentForm({ vehicleId, documentType, onDone }: DocumentFormPr
   const current = currentOf(unit, type)
   const errors = {
     vehicle: !unit && 'Elige el vehículo',
-    number: !number.trim() && 'Escribe el número del documento',
     cost: cost === null && 'Escribe el costo, o 0 si no tuvo',
     issuedOn:
       (!isValidISODate(issuedOn) && 'Elige una fecha') ||
@@ -81,7 +79,7 @@ export function DocumentForm({ vehicleId, documentType, onDone }: DocumentFormPr
         id: newId(),
         vehicleId: unit.vehicle.id,
         type,
-        number: number.trim(),
+        number: '',
         issuer: issuer.trim(),
         issuedOn,
         expiresOn,
@@ -134,35 +132,13 @@ export function DocumentForm({ vehicleId, documentType, onDone }: DocumentFormPr
           )}
         </Field>
         <div className="grid grid-cols-2 gap-3">
-          <Field label="Número" error={submitted && errors.number}>
-            {(control) => (
-              <Input
-                {...control}
-                value={number}
-                data-autofocus={(vehicleId && hasMouse()) || undefined}
-                maxLength={40}
-                autoComplete="off"
-                onChange={(event) => setNumber(event.target.value)}
-                className="font-mono tabular-nums"
-              />
-            )}
-          </Field>
-          <Field label="Entidad (opcional)">
-            {(control) => (
-              <Input
-                {...control}
-                value={issuer}
-                maxLength={80}
-                onChange={(event) => setIssuer(event.target.value)}
-              />
-            )}
-          </Field>
           <Field label="Fecha de expedición" error={submitted && errors.issuedOn}>
             {(control) => (
               <Input
                 {...control}
                 type="date"
                 value={issuedOn}
+                data-autofocus={(vehicleId && hasMouse()) || undefined}
                 max={today}
                 onChange={(event) => setIssuedOn(event.target.value)}
                 className="tabular-nums"
@@ -184,6 +160,16 @@ export function DocumentForm({ vehicleId, documentType, onDone }: DocumentFormPr
         </div>
         <Field label="Costo" error={submitted && errors.cost}>
           {(control) => <NumberInput {...control} unit="money" value={cost} onChange={setCost} />}
+        </Field>
+        <Field label="Entidad (opcional)">
+          {(control) => (
+            <Input
+              {...control}
+              value={issuer}
+              maxLength={80}
+              onChange={(event) => setIssuer(event.target.value)}
+            />
+          )}
         </Field>
       </div>
       <FormFooter submit="Guardar documento" />

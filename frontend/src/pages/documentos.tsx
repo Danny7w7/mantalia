@@ -102,13 +102,14 @@ export function Documentos() {
                 </>
               ),
             },
-            { header: 'Documento', cell: ({ status }) => DOCUMENTS[status.document.type].label },
             {
-              header: 'Número',
+              header: 'Documento',
               cell: ({ status }) => (
                 <>
-                  <p className="font-mono text-xs">{status.document.number || '—'}</p>
-                  <p className="mt-0.5 text-xs text-ink-secondary">{status.document.issuer}</p>
+                  <p>{DOCUMENTS[status.document.type].label}</p>
+                  {status.document.issuer && (
+                    <p className="mt-0.5 text-xs text-ink-secondary">{status.document.issuer}</p>
+                  )}
                 </>
               ),
             },

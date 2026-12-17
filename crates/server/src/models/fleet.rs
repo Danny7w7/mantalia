@@ -448,7 +448,9 @@ pub struct Document {
     #[serde(rename = "type")]
     #[sqlx(rename = "type")]
     pub document_type: DocumentType,
+    #[serde(default)]
     pub number: String,
+    #[serde(default)]
     pub issuer: String,
     pub issued_on: NaiveDate,
     pub expires_on: NaiveDate,

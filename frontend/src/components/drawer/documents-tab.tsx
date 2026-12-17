@@ -33,14 +33,9 @@ export function DocumentsTab({ unit }: { unit: FleetUnit }) {
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0">
                   <p className="text-sm font-medium text-ink">{DOCUMENTS[document.type].label}</p>
-                  <p className="mt-0.5 truncate text-xs text-ink-secondary">
-                    {document.number ? (
-                      <span className="font-mono tabular-nums">{document.number}</span>
-                    ) : (
-                      'Sin número'
-                    )}
-                    {document.issuer && ` · ${document.issuer}`}
-                  </p>
+                  {document.issuer && (
+                    <p className="mt-0.5 truncate text-xs text-ink-secondary">{document.issuer}</p>
+                  )}
                 </div>
                 <DocumentPill tone={tone} daysLeft={daysLeft} />
               </div>
