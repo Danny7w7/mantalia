@@ -15,7 +15,7 @@ import type {
 } from '@/types/server'
 
 /** Con `npm run dev:local` no hay servidor: datos locales o de prueba, sin guardar. */
-export const OFFLINE = import.meta.env.MODE === 'local'
+export const OFFLINE = import.meta.env.MODE === 'offline'
 
 /** El servidor respondió con un error. `goto` es la página donde se resuelve. */
 export class ApiError extends Error {
