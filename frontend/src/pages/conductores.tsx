@@ -54,10 +54,16 @@ function VehicleCell({ unit, past }: Row) {
   )
 }
 
+const closedDebtOf = ({ past }: Row) =>
+  past.reduce((sum, { account }) => sum + account.finance.balance, 0)
+
 /** Lo que debe hoy, sumando los contratos que cerró con deuda. */
-function Debt({ unit, past }: Row) {
-  const closedDebt = past.reduce((sum, { account }) => sum + account.finance.balance, 0)
-  const debt = (unit?.finance?.balance ?? 0) + closedDebt
+const debtOf = (row: Row) => (row.unit?.finance?.balance ?? 0) + closedDebtOf(row)
+
+function Debt(row: Row) {
+  const { unit, past } = row
+  const closedDebt = closedDebtOf(row)
+  const debt = debtOf(row)
   return (
     <>
       {unit ? (
@@ -132,12 +138,14 @@ export function Conductores() {
           columns={[
             {
               header: 'Conductor',
+              sort: ({ driver }) => driver.name,
               cell: ({ driver }) => (
                 <Identity name={driver.name} detail={driver.documentId || 'Sin documento'} />
               ),
             },
             {
               header: 'Teléfono',
+              sort: ({ driver }) => driver.phone,
               cell: ({ driver }) =>
                 driver.phone ? (
                   <a
@@ -151,12 +159,21 @@ export function Conductores() {
                   '—'
                 ),
             },
-            { header: 'Vehículo', cell: (row) => <VehicleCell {...row} /> },
+            {
+              header: 'Vehículo',
+              sort: ({ unit, past }) => (unit ?? past[0]?.unit)?.vehicle.plate,
+              cell: (row) => <VehicleCell {...row} />,
+            },
             {
               header: 'Licencia',
+              sort: ({ driver }) => driver.licenseExpiresOn,
               cell: ({ driver }) => <License person={driver} today={today} />,
             },
-            { header: 'Estado financiero', cell: (row) => <Debt {...row} /> },
+            {
+              header: 'Estado financiero',
+              sort: (row) => (row.unit?.finance || row.past.length > 0 ? debtOf(row) : null),
+              cell: (row) => <Debt {...row} />,
+            },
             { header: 'Acciones', align: 'right', cell: edit },
           ]}
           card={(row) => (

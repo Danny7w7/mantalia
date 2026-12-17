@@ -14,6 +14,8 @@ import { Select } from '@/components/ui/select'
 import { createApiKey, deleteApiKey, updateApiKey } from '@/data/api'
 import { useServerData } from '@/hooks/use-server-data'
 import { serverError } from '@/lib/server-error'
+import { dateSortValue } from '@/lib/sort'
+import type { StatusTone } from '@/types/fleet'
 import type { ApiKeyItem, ApiKeysPage, CreatedApiKey } from '@/types/server'
 
 const EXPIRY_OPTIONS = [
@@ -23,11 +25,16 @@ const EXPIRY_OPTIONS = [
   { value: '365', label: '1 año' },
 ]
 
+function statusOf(item: ApiKeyItem): { tone: StatusTone; label: string } {
+  if (!item.active) return { tone: 'idle', label: 'Desactivada' }
+  if (!item.memberActive) return { tone: 'warning', label: 'Usuario inactivo' }
+  if (item.expired) return { tone: 'danger', label: 'Vencida' }
+  return { tone: 'active', label: 'Activa' }
+}
+
 function KeyStatus({ item }: { item: ApiKeyItem }) {
-  if (!item.active) return <StatusPill tone="idle">Desactivada</StatusPill>
-  if (!item.memberActive) return <StatusPill tone="warning">Usuario inactivo</StatusPill>
-  if (item.expired) return <StatusPill tone="danger">Vencida</StatusPill>
-  return <StatusPill tone="active">Activa</StatusPill>
+  const { tone, label } = statusOf(item)
+  return <StatusPill tone={tone}>{label}</StatusPill>
 }
 
 /** Claves Bearer para conectar scripts, CLI local y agentes (Claude Code / Antigravity) con /api/v1. */
@@ -251,17 +258,17 @@ export function ApiKeys() {
             columns={[
               {
                 header: 'Nombre',
+                sort: (k) => k.name,
                 cell: (k) => (
                   <div>
                     <p className="font-medium text-ink">{k.name}</p>
-                    <p className="font-mono text-xs tabular-nums text-ink-secondary">
-                      {k.prefix}…
-                    </p>
+                    <p className="font-mono text-xs tabular-nums text-ink-secondary">{k.prefix}…</p>
                   </div>
                 ),
               },
               {
                 header: 'Usuario',
+                sort: (k) => k.memberName,
                 cell: (k) => (
                   <div>
                     <p className="text-ink">{k.memberName}</p>
@@ -269,17 +276,21 @@ export function ApiKeys() {
                   </div>
                 ),
               },
-              { header: 'Estado', cell: (k) => <KeyStatus item={k} /> },
+              {
+                header: 'Estado',
+                sort: (k) => statusOf(k).label,
+                cell: (k) => <KeyStatus item={k} />,
+              },
               {
                 header: 'Último uso',
+                sort: (k) => dateSortValue(k.lastUsedAt),
                 cell: (k) => (
-                  <span className="tabular-nums text-ink-secondary">
-                    {k.lastUsedAt ?? 'Nunca'}
-                  </span>
+                  <span className="tabular-nums text-ink-secondary">{k.lastUsedAt ?? 'Nunca'}</span>
                 ),
               },
               {
                 header: 'Vence',
+                sort: (k) => dateSortValue(k.expiresAt),
                 cell: (k) => (
                   <span className="tabular-nums text-ink-secondary">
                     {k.expiresAt ?? 'Sin vencimiento'}

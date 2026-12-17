@@ -21,6 +21,7 @@ import {
 } from '@/lib/dates'
 import { serviceVisits, unitMatchesQuery, type FleetUnit, type ServiceVisit } from '@/lib/fleet'
 import { formatDistance, plural } from '@/lib/format'
+import { URGENCY } from '@/lib/sort'
 import { fulfilModal, type PlanStatus } from '@/lib/upkeep'
 import { useFleet } from '@/store/fleet-store'
 import { useUi } from '@/store/ui-store'
@@ -80,22 +81,29 @@ function Schedule({ units }: { units: FleetUnit[] }) {
         <EmptyState tone="positive" title="Ningún recordatorio vencido ni cercano" />
       ) : (
         <DataTable
-          key={filter}
+          filter={filter}
           rows={rows}
           rowKey={(row) => row.status.plan.id}
           onRowClick={(row) => openDrawer(row.unit.vehicle.id, 'maintenance')}
           columns={[
             {
               header: 'Vehículo',
+              sort: ({ unit }) => unit.vehicle.plate,
               cell: ({ unit }) => <PlateButton unit={unit} tab="maintenance" />,
             },
-            { header: 'Qué toca', cell: ({ status }) => serviceLabel(status.plan) },
+            {
+              header: 'Qué toca',
+              sort: ({ status }) => serviceLabel(status.plan),
+              cell: ({ status }) => serviceLabel(status.plan),
+            },
             {
               header: 'Estado',
+              sort: ({ status }) => URGENCY[status.tone],
               cell: ({ status }) => <PlanPill status={status} />,
             },
             {
               header: 'Uso del intervalo',
+              sort: ({ status }) => status.progress,
               cell: ({ status }) => (
                 <div className="w-32">
                   <p className="mb-1.5 whitespace-nowrap text-xs text-ink-secondary">
@@ -107,6 +115,7 @@ function Schedule({ units }: { units: FleetUnit[] }) {
             },
             {
               header: 'Fecha estimada',
+              sort: ({ status }) => status.dueOn,
               cell: ({ status }) => (
                 <>
                   <p className="whitespace-nowrap">{formatDate(status.dueOn)}</p>
@@ -197,16 +206,19 @@ function History({ units }: { units: FleetUnit[] }) {
           columns={[
             {
               header: 'Fecha',
+              sort: ({ visit }) => visit.performedOn,
               cell: ({ visit }) => (
                 <span className="whitespace-nowrap">{formatDate(visit.performedOn)}</span>
               ),
             },
             {
               header: 'Vehículo',
+              sort: ({ unit }) => unit.vehicle.plate,
               cell: ({ unit }) => <PlateButton unit={unit} tab="maintenance" />,
             },
             {
               header: 'Servicio',
+              sort: ({ visit }) => visitLabel(visit),
               cell: ({ visit }) => (
                 <>
                   {/* Sin acción propia: el clic llega a la fila. Está para el teclado. */}
@@ -219,6 +231,7 @@ function History({ units }: { units: FleetUnit[] }) {
             },
             {
               header: 'Odómetro',
+              sort: ({ visit }) => visit.odometer,
               align: 'right',
               cell: ({ unit, visit }) => (
                 <span className="whitespace-nowrap">
@@ -228,6 +241,7 @@ function History({ units }: { units: FleetUnit[] }) {
             },
             {
               header: 'Costo',
+              sort: ({ visit }) => visit.cost,
               align: 'right',
               cell: ({ visit }) => <CurrencyText value={visit.cost} mono />,
             },

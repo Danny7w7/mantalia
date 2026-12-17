@@ -1,29 +1,32 @@
+import { useMemo } from 'react'
+import { SortHead } from '@/components/fleet/sort-controls'
 import { Button } from '@/components/ui/button'
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table'
+import { Table, TableBody, TableCell, TableHeader, TableRow } from '@/components/ui/table'
 import { usePaged } from '@/hooks/use-paged'
+import { useSort } from '@/hooks/use-sort'
+import { reportColumns } from '@/lib/sort'
 import { cn } from '@/lib/utils'
 import type { ReportTable as Data } from '@/types/server'
 
 /** Las columnas cambian con cada informe: en celular se desliza de lado. */
 export function ReportTable({ table }: { table: Data }) {
-  const { visible, hasMore, showMore } = usePaged(table.rows, 50)
+  const columns = useMemo(() => reportColumns(table), [table])
+  const { sorted, sort, setSort } = useSort(table.rows, columns)
+  const { visible, hasMore, showMore } = usePaged(sorted, 50)
   return (
     <>
       <div className="scrollbar-slim overflow-x-auto">
         <Table>
           <TableHeader>
             <tr>
-              {table.headers.map((header) => (
-                <TableHead key={header.text} className={cn(header.num && 'text-right')}>
-                  {header.text}
-                </TableHead>
+              {columns.map((column, i) => (
+                <SortHead
+                  key={column.header}
+                  column={column}
+                  sort={sort}
+                  onSort={setSort}
+                  align={table.headers[i]?.num ? 'right' : undefined}
+                />
               ))}
             </tr>
           </TableHeader>

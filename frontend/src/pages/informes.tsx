@@ -135,7 +135,7 @@ export default function Informes() {
       {tables.map(
         (table) =>
           table.rows.length > 0 && (
-            <Panel key={table.title} title={table.title}>
+            <Panel key={`${tab}-${table.title}`} title={table.title}>
               <ReportTable table={table} />
             </Panel>
           ),

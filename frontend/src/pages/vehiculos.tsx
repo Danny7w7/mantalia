@@ -112,13 +112,14 @@ export function Vehiculos() {
       ) : (
         <DataTable
           wide
-          key={filter}
+          filter={filter}
           rows={rows}
           rowKey={(unit) => unit.vehicle.id}
           onRowClick={(unit) => openDrawer(unit.vehicle.id)}
           columns={[
             {
               header: 'Vehículo',
+              sort: (unit) => unit.vehicle.plate,
               cell: (unit) => (
                 <>
                   <PlateButton unit={unit} />
@@ -129,17 +130,27 @@ export function Vehiculos() {
                 </>
               ),
             },
-            { header: 'Estado', cell: (unit) => <OperationalPill unit={unit} /> },
+            {
+              header: 'Estado',
+              sort: (unit) => OPERATIONAL_STATUS[unit.vehicle.status].label,
+              cell: (unit) => <OperationalPill unit={unit} />,
+            },
             {
               header: 'Conductor',
+              sort: (unit) => unit.driver?.name,
               cell: (unit) =>
                 unit.driver?.name ?? (
                   <span className="text-xs text-ink-secondary">Sin asignar</span>
                 ),
             },
-            { header: 'Contrato', cell: (unit) => <ContractSummary unit={unit} /> },
+            {
+              header: 'Contrato',
+              sort: ({ contract }) => contract && CONTRACT_LABEL[contract.kind],
+              cell: (unit) => <ContractSummary unit={unit} />,
+            },
             {
               header: 'Odómetro',
+              sort: (unit) => unit.vehicle.odometer,
               align: 'right',
               cell: (unit) => (
                 <span className="whitespace-nowrap">

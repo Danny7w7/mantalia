@@ -1,18 +1,13 @@
 import type { ReactNode } from 'react'
+import { SortBar, SortHead } from '@/components/fleet/sort-controls'
 import { Button } from '@/components/ui/button'
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table'
+import { Table, TableBody, TableCell, TableHeader, TableRow } from '@/components/ui/table'
 import { usePaged } from '@/hooks/use-paged'
+import { useSort } from '@/hooks/use-sort'
+import type { SortColumn } from '@/lib/sort'
 import { cn } from '@/lib/utils'
 
-export interface Column<T> {
-  header: string
+export interface Column<T> extends SortColumn<T> {
   cell: (row: T) => ReactNode
   align?: 'right'
 }
@@ -26,14 +21,25 @@ interface DataTableProps<T> {
   onRowClick?: (row: T) => void
   /** La tabla necesita 740 px propios en vez de 640 para no desplazarse de lado. */
   wide?: boolean
+  /** El filtro aplicado: al cambiarlo se vuelve a las primeras filas, con el mismo orden. */
+  filter?: string
 }
 
 /**
  * Tabla o tarjetas con los mismos datos. En celular (menos de 768 px) siempre son
  * tarjetas; en pantallas mayores depende del espacio que tenga el panel.
  */
-export function DataTable<T>({ rows, rowKey, columns, card, onRowClick, wide }: DataTableProps<T>) {
-  const { visible, hasMore, showMore } = usePaged(rows)
+export function DataTable<T>({
+  rows,
+  rowKey,
+  columns,
+  card,
+  onRowClick,
+  wide,
+  filter,
+}: DataTableProps<T>) {
+  const { sorted, sort, setSort } = useSort(rows, columns)
+  const { visible, hasMore, showMore } = usePaged(sorted, 25, filter)
   const interactive = onRowClick && 'cursor-pointer transition-colors hover:bg-elevated'
   return (
     <div className="@container">
@@ -48,12 +54,13 @@ export function DataTable<T>({ rows, rowKey, columns, card, onRowClick, wide }: 
           <TableHeader>
             <tr>
               {columns.map((column) => (
-                <TableHead
+                <SortHead
                   key={column.header}
-                  className={cn(column.align === 'right' && 'text-right')}
-                >
-                  {column.header}
-                </TableHead>
+                  column={column}
+                  sort={sort}
+                  onSort={setSort}
+                  align={column.align}
+                />
               ))}
             </tr>
           </TableHeader>
@@ -77,17 +84,20 @@ export function DataTable<T>({ rows, rowKey, columns, card, onRowClick, wide }: 
           </TableBody>
         </Table>
       </div>
-      <ul className={wide ? 'md:@[740px]:hidden' : 'md:@[640px]:hidden'}>
-        {visible.map((row) => (
-          <li
-            key={rowKey(row)}
-            className={cn('border-t border-line p-4 tabular-nums', interactive)}
-            onClick={() => onRowClick?.(row)}
-          >
-            {card(row)}
-          </li>
-        ))}
-      </ul>
+      <div className={wide ? 'md:@[740px]:hidden' : 'md:@[640px]:hidden'}>
+        <SortBar columns={columns} sort={sort} onSort={setSort} />
+        <ul>
+          {visible.map((row) => (
+            <li
+              key={rowKey(row)}
+              className={cn('border-t border-line p-4 tabular-nums', interactive)}
+              onClick={() => onRowClick?.(row)}
+            >
+              {card(row)}
+            </li>
+          ))}
+        </ul>
+      </div>
       {hasMore && (
         <div className="border-t border-line p-3 text-center">
           <Button variant="ghost" onClick={showMore}>

@@ -38,9 +38,11 @@ function Badge({ children }: { children: string }) {
   )
 }
 
+const accessOf = (member: Member) =>
+  member.active ? ACCESS[member.access] : ({ tone: 'idle', label: 'Inactivo' } as const)
+
 function Access({ member }: { member: Member }) {
-  if (!member.active) return <StatusPill tone="idle">Inactivo</StatusPill>
-  const { tone, label } = ACCESS[member.access]
+  const { tone, label } = accessOf(member)
   return <StatusPill tone={tone}>{label}</StatusPill>
 }
 
@@ -137,14 +139,19 @@ function Members() {
           rows={rows}
           rowKey={(m) => m.id}
           columns={[
-            { header: 'Usuario', cell: identity },
-            { header: 'Perfil', cell: (m) => profileOf(m)?.name },
-            { header: 'Vehículos', cell: vehiclesOf },
+            { header: 'Usuario', sort: (m) => m.name, cell: identity },
+            { header: 'Perfil', sort: (m) => profileOf(m)?.name, cell: (m) => profileOf(m)?.name },
+            { header: 'Vehículos', sort: vehiclesOf, cell: vehiclesOf },
             {
               header: 'Licencia',
+              sort: (m) => m.licenseExpiresOn,
               cell: (m) => (m.licenseExpiresOn ? <License person={m} today={today} /> : '—'),
             },
-            { header: 'Acceso', cell: (m) => <Access member={m} /> },
+            {
+              header: 'Acceso',
+              sort: (m) => accessOf(m).label,
+              cell: (m) => <Access member={m} />,
+            },
             { header: 'Acciones', align: 'right', cell: (m) => <Actions member={m} /> },
           ]}
           card={(m) => (

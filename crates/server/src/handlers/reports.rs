@@ -52,14 +52,23 @@ fn count_label(n: usize, one: &str, many: &str) -> String {
 pub struct Cell {
     pub text: String,
     pub num: bool,
+    /// Posición al ordenar por esta columna, si el texto no basta para saberla.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sort: Option<usize>,
+}
+
+impl Cell {
+    fn at(self, position: usize) -> Self {
+        Cell { sort: Some(position), ..self }
+    }
 }
 
 fn t(s: impl Into<String>) -> Cell {
-    Cell { text: s.into(), num: false }
+    Cell { text: s.into(), num: false, sort: None }
 }
 
 fn n(s: impl Into<String>) -> Cell {
-    Cell { text: s.into(), num: true }
+    Cell { text: s.into(), num: true, sort: None }
 }
 
 #[derive(Serialize)]
@@ -73,7 +82,7 @@ impl Table {
     fn new(title: &str, headers: &[(&str, bool)]) -> Self {
         Table {
             title: title.to_string(),
-            headers: headers.iter().map(|(h, num)| Cell { text: h.to_string(), num: *num }).collect(),
+            headers: headers.iter().map(|(h, num)| Cell { text: h.to_string(), num: *num, sort: None }).collect(),
             rows: vec![],
         }
     }
@@ -142,10 +151,12 @@ impl Report {
     fn chart(&mut self, id: &str, title: &str, subtitle: &str, data: ChartData, fmt: &Fmt, first_header: &str) {
         let mut table = Table::new(title, &[(first_header, false)]);
         for s in &data.series {
-            table.headers.push(Cell { text: s.name.clone(), num: true });
+            table.headers.push(n(s.name.clone()));
         }
         for (i, label) in data.labels.iter().enumerate() {
-            let mut row = vec![t(label.clone())];
+            // Los meses y las fechas ya vienen en orden; en las barras acostadas son nombres.
+            let first = t(label.clone());
+            let mut row = vec![if data.kind == "hbar" { first } else { first.at(i) }];
             for s in &data.series {
                 let v = s.data.get(i).copied().flatten();
                 row.push(n(match v {
@@ -1097,8 +1108,9 @@ fn reminders_report(_ctx: &Ctx, views_: &[views::ReminderView]) -> Report {
     r.cards.push(card("Próximos", count("soon").to_string(), "Dentro del aviso anticipado"));
     r.cards.push(card("Al día", count("ok").to_string(), ""));
     let mut table = Table::new("Recordatorios", &[("Vehículo", false), ("Recordatorio", false), ("Tipo", false), ("Vence", false), ("Faltan", false), ("Repetición", false)]);
-    for v in views_ {
-        table.rows.push(vec![t(v.vehicle.clone()), t(v.title.clone()), t(v.target), t(v.due.clone()), t(v.left.clone()), t(v.repeat.clone())]);
+    // Vienen de la más urgente a la menos urgente: por distancia, por fecha o por las dos.
+    for (i, v) in views_.iter().enumerate() {
+        table.rows.push(vec![t(v.vehicle.clone()), t(v.title.clone()), t(v.target), t(v.due.clone()).at(i), t(v.left.clone()).at(i), t(v.repeat.clone())]);
     }
     r.tables.push(table);
     r

@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { EmptyState } from '@/components/fleet/empty-state'
 import { FilterChips } from '@/components/fleet/filter-chips'
 import { NoResults } from '@/components/fleet/no-results'
+import { SortBar, SortHead } from '@/components/fleet/sort-controls'
 import { ChargeButton, UnitAction } from '@/components/fleet/unit-action'
 import {
   contractLabel,
@@ -18,6 +19,7 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
+import { useSort } from '@/hooks/use-sort'
 import {
   matchesFilter,
   UNIT_FILTERS,
@@ -26,10 +28,26 @@ import {
   type FleetUnit,
   type UnitFilter,
 } from '@/lib/fleet'
+import { URGENCY, type SortColumn } from '@/lib/sort'
+import { cn } from '@/lib/utils'
 import { useUi } from '@/store/ui-store'
-import type { StatusTone } from '@/types/fleet'
 
-const URGENCY: Record<StatusTone, number> = { danger: 0, warning: 1, active: 2, idle: 3 }
+/** Días para lo primero que vence, documento o mantenimiento. */
+function nextDeadline({ documents, plans }: FleetUnit) {
+  const days = [...documents, ...plans].map((item) => item.daysLeft)
+  return days.length > 0 ? Math.min(...days) : null
+}
+
+const COLUMNS: (SortColumn<FleetUnit> & { width: string })[] = [
+  { header: 'Vehículo', width: 'w-[20%]', sort: (unit) => unit.vehicle.plate },
+  { header: 'Conductor', width: 'w-[20%] @[720px]:w-[20.5%]', sort: (unit) => unit.driver?.name },
+  {
+    header: 'Estado financiero',
+    width: 'w-[24%] @[720px]:w-[19.5%]',
+    sort: (unit) => unit.finance?.overdueDays,
+  },
+  { header: 'Mantenimiento / Docs', width: 'w-[25%] @[720px]:w-[22.5%]', sort: nextDeadline },
+]
 
 const EMPTY: Record<UnitFilter, string> = {
   all: 'Aún no hay vehículos',
@@ -47,6 +65,7 @@ export function UnitsTable({ units }: { units: FleetUnit[] }) {
   const visible = found
     .filter((unit) => matchesFilter(unit, filter))
     .sort((a, b) => URGENCY[a.tone] - URGENCY[b.tone])
+  const { sorted, sort, setSort } = useSort(visible, COLUMNS)
 
   return (
     <section
@@ -79,27 +98,35 @@ export function UnitsTable({ units }: { units: FleetUnit[] }) {
             <Table className="table-fixed [&_:is(td,th)]:px-2 [&_:is(td,th):first-child]:pl-5 [&_:is(td,th):last-child]:pr-5 @[720px]:[&_:is(td,th)]:px-3 @[720px]:[&_:is(td,th):first-child]:pl-5 @[720px]:[&_:is(td,th):last-child]:pr-5">
               <TableHeader>
                 <tr>
-                  <TableHead className="w-[20%]">Vehículo</TableHead>
-                  <TableHead className="w-[20%] @[720px]:w-[20.5%]">Conductor</TableHead>
-                  <TableHead className="w-[24%] @[720px]:w-[19.5%]">Estado financiero</TableHead>
-                  <TableHead className="w-[25%] @[720px]:w-[22.5%]">Mantenimiento / Docs</TableHead>
+                  {COLUMNS.map((column) => (
+                    <SortHead
+                      key={column.header}
+                      column={column}
+                      sort={sort}
+                      onSort={setSort}
+                      className={cn('whitespace-normal', column.width)}
+                    />
+                  ))}
                   <TableHead className="w-[11%] text-right @[720px]:w-[17.5%]">
                     <span className="sr-only @[720px]:not-sr-only">Acciones</span>
                   </TableHead>
                 </tr>
               </TableHeader>
               <TableBody>
-                {visible.map((unit) => (
+                {sorted.map((unit) => (
                   <UnitRow key={unit.vehicle.id} unit={unit} />
                 ))}
               </TableBody>
             </Table>
           </div>
-          <ul className="md:@[580px]:hidden">
-            {visible.map((unit) => (
-              <UnitCard key={unit.vehicle.id} unit={unit} />
-            ))}
-          </ul>
+          <div className="md:@[580px]:hidden">
+            <SortBar columns={COLUMNS} sort={sort} onSort={setSort} />
+            <ul>
+              {sorted.map((unit) => (
+                <UnitCard key={unit.vehicle.id} unit={unit} />
+              ))}
+            </ul>
+          </div>
         </>
       )}
     </section>

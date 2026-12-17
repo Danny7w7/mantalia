@@ -14,6 +14,7 @@ import { useServerData } from '@/hooks/use-server-data'
 import { matchesQuery } from '@/lib/fleet'
 import { plural } from '@/lib/format'
 import { serverError } from '@/lib/server-error'
+import { dateSortValue } from '@/lib/sort'
 import { useFleet } from '@/store/fleet-store'
 import { useUi } from '@/store/ui-store'
 import type { FilesPage, StoredFile } from '@/types/server'
@@ -75,11 +76,11 @@ export function Files() {
             rows={rows}
             rowKey={(f) => f.id}
             columns={[
-              { header: 'Archivo', cell: name },
-              { header: 'Registro', cell: (f) => f.kind },
-              { header: 'Vehículo', cell: (f) => f.vehicle },
-              { header: 'Fecha', cell: (f) => f.date },
-              { header: 'Tamaño', align: 'right', cell: (f) => f.size },
+              { header: 'Archivo', sort: (f) => f.name, cell: name },
+              { header: 'Registro', sort: (f) => f.kind, cell: (f) => f.kind },
+              { header: 'Vehículo', sort: (f) => f.vehicle, cell: (f) => f.vehicle },
+              { header: 'Fecha', sort: (f) => dateSortValue(f.date), cell: (f) => f.date },
+              { header: 'Tamaño', sort: (f) => f.sizeBytes, align: 'right', cell: (f) => f.size },
               { header: 'Acciones', align: 'right', cell: (f) => <DeleteFile file={f} /> },
             ]}
             card={(f) => (

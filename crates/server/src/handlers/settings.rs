@@ -203,6 +203,7 @@ pub struct File {
     vehicle: String,
     date: String,
     size: String,
+    size_bytes: i64,
 }
 
 #[derive(Serialize)]
@@ -246,6 +247,7 @@ pub async fn files(State(state): State<AppState>, ctx: Result<Ctx, AppError>) ->
                 vehicle: ctx.vehicles.iter().find(|v| v.id == a.vehicle_id).map(|v| v.display()).unwrap_or_default(),
                 date: ctx.fmt.date_of(&a.created_at),
                 size: ctx.fmt.bytes(&a.size_bytes),
+                size_bytes: a.size_bytes,
                 name: a.file_name,
             })
             .collect(),

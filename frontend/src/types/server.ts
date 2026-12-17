@@ -87,6 +87,8 @@ export interface HistoryPage {
 interface ReportCell {
   text: string
   num: boolean
+  /** Posición al ordenar, si el texto no basta para saberla. */
+  sort?: number
 }
 
 export interface ReportTable {
@@ -355,6 +357,7 @@ export interface StoredFile {
   vehicle: string
   date: string
   size: string
+  sizeBytes: number
 }
 
 export interface FilesPage {

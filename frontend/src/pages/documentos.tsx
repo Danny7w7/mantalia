@@ -10,6 +10,7 @@ import { account } from '@/lib/account'
 import { DOCUMENTS } from '@/lib/catalog'
 import { formatDate, formatRelativeDays } from '@/lib/dates'
 import { unitMatchesQuery, type FleetUnit } from '@/lib/fleet'
+import { URGENCY } from '@/lib/sort'
 import type { DocumentStatus } from '@/lib/upkeep'
 import { useFleet } from '@/store/fleet-store'
 import { useUi } from '@/store/ui-store'
@@ -86,13 +87,14 @@ export function Documentos() {
       ) : (
         <DataTable
           wide
-          key={filter}
+          filter={filter}
           rows={rows}
           rowKey={(row) => row.status.document.id}
           onRowClick={(row) => openDrawer(row.unit.vehicle.id, 'documents')}
           columns={[
             {
               header: 'Vehículo',
+              sort: ({ unit }) => unit.vehicle.plate,
               cell: ({ unit }) => (
                 <>
                   <PlateButton unit={unit} tab="documents" />
@@ -104,6 +106,7 @@ export function Documentos() {
             },
             {
               header: 'Documento',
+              sort: ({ status }) => DOCUMENTS[status.document.type].label,
               cell: ({ status }) => (
                 <>
                   <p>{DOCUMENTS[status.document.type].label}</p>
@@ -115,6 +118,7 @@ export function Documentos() {
             },
             {
               header: 'Vence',
+              sort: ({ status }) => status.document.expiresOn,
               cell: ({ status }) => (
                 <>
                   <p className="whitespace-nowrap">{formatDate(status.document.expiresOn)}</p>
@@ -132,6 +136,7 @@ export function Documentos() {
             },
             {
               header: 'Estado',
+              sort: ({ status }) => URGENCY[status.tone],
               cell: ({ status }) => <DocumentPill tone={status.tone} daysLeft={status.daysLeft} />,
             },
             { header: 'Acciones', align: 'right', cell: renew },

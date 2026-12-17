@@ -44,11 +44,15 @@ export function Changes() {
           rows={rows}
           rowKey={(c) => String(c.id)}
           columns={[
-            { header: 'Fecha', cell: (c) => c.when },
-            { header: 'Quién', cell: (c) => c.who },
-            { header: 'Acción', cell: (c) => <Action change={c} /> },
-            { header: 'Qué', cell: (c) => c.what },
-            { header: 'Detalle', cell: (c) => c.detail || '—' },
+            { header: 'Fecha', sort: (c) => c.id, cell: (c) => c.when },
+            { header: 'Quién', sort: (c) => c.who, cell: (c) => c.who },
+            {
+              header: 'Acción',
+              sort: (c) => ACTION[c.action].label,
+              cell: (c) => <Action change={c} />,
+            },
+            { header: 'Qué', sort: (c) => c.what, cell: (c) => c.what },
+            { header: 'Detalle', sort: (c) => c.detail, cell: (c) => c.detail || '—' },
           ]}
           card={(c) => (
             <>

@@ -193,18 +193,29 @@ function PaymentHistory({ units }: { units: FleetUnit[] }) {
           columns={[
             {
               header: 'Fecha',
+              sort: ({ payment }) => payment.paidOn,
               cell: ({ payment }) => (
                 <span className="whitespace-nowrap">{formatDate(payment.paidOn)}</span>
               ),
             },
-            { header: 'Vehículo', cell: ({ unit }) => <PlateButton unit={unit} /> },
+            {
+              header: 'Vehículo',
+              sort: ({ unit }) => unit.vehicle.plate,
+              cell: ({ unit }) => <PlateButton unit={unit} />,
+            },
             {
               header: 'Conductor',
+              sort: ({ payment }) => drivers.get(payment.driverId ?? ''),
               cell: ({ payment }) => drivers.get(payment.driverId ?? '') ?? '—',
             },
-            { header: 'Medio', cell: ({ payment }) => methodLabel(payment) || '—' },
+            {
+              header: 'Medio',
+              sort: ({ payment }) => methodLabel(payment),
+              cell: ({ payment }) => methodLabel(payment) || '—',
+            },
             {
               header: 'Referencia o nota',
+              sort: ({ payment }) => payment.reference || paymentNote(payment),
               cell: ({ payment }) => (
                 <div className="max-w-64 text-xs text-ink-secondary">
                   {payment.reference && <p className="font-mono">{payment.reference}</p>}
@@ -215,6 +226,7 @@ function PaymentHistory({ units }: { units: FleetUnit[] }) {
             },
             {
               header: 'Valor',
+              sort: ({ payment }) => payment.amount,
               align: 'right',
               cell: ({ payment }) => <CurrencyText value={payment.amount} mono />,
             },
