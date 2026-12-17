@@ -1,3 +1,4 @@
+import { VEHICLE_COLORS } from '@/lib/catalog'
 import { addDays, addMonths } from '@/lib/dates'
 import { chargesUntil } from '@/lib/finance'
 import { emptyDetails } from '@/lib/vehicle'
@@ -544,6 +545,7 @@ export function buildSeed(today: ISODate): FleetData {
       brand: seed.brand,
       model: seed.model,
       year: seed.year,
+      color: VEHICLE_COLORS[index % VEHICLE_COLORS.length]?.hex ?? null,
       status: seed.status ?? 'active',
       odometer: seed.odometer,
       averageDailyKm: seed.dailyKm,

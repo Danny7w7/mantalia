@@ -54,6 +54,8 @@ pub struct VehicleRow {
     pub speed_limit: Option<i32>,
     pub custom_fields: Json<Vec<CustomField>>,
     pub notes: Option<String>,
+    /// `#rrggbb` en minúsculas.
+    pub color: Option<String>,
     pub active: bool,
 }
 
@@ -118,7 +120,7 @@ impl VehicleRow {
 
 const COLUMNS: &str = "id, vehicle_type, brand, model, year, name, plate, chassis, vin, distance_unit, fuel_kind,
     tank_capacity, second_fuel_kind, second_tank_capacity, ownership, owner_name, purchase_price, sale_price,
-    speed_limit, custom_fields, notes, active";
+    speed_limit, custom_fields, notes, color, active";
 
 const BRIEF: &str = "id, brand, model, name, plate, distance_unit, second_fuel_kind, active";
 
@@ -156,14 +158,16 @@ pub struct VehicleInput {
     pub speed_limit: Option<i32>,
     pub custom_fields: Vec<CustomField>,
     pub notes: Option<String>,
+    /// `#rrggbb` en minúsculas.
+    pub color: Option<String>,
 }
 
 pub async fn insert(c: &mut PgConnection, account_id: Uuid, id: Uuid, v: &VehicleInput) -> sqlx::Result<()> {
     sqlx::query(
         "INSERT INTO vehicles (id, account_id, vehicle_type, brand, model, year, name, plate, chassis, vin,
             distance_unit, fuel_kind, tank_capacity, second_fuel_kind, second_tank_capacity, ownership, owner_name,
-            purchase_price, sale_price, speed_limit, custom_fields, notes)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22)",
+            purchase_price, sale_price, speed_limit, custom_fields, notes, color)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23)",
     )
     .bind(id)
     .bind(account_id)
@@ -187,6 +191,7 @@ pub async fn insert(c: &mut PgConnection, account_id: Uuid, id: Uuid, v: &Vehicl
     .bind(v.speed_limit)
     .bind(Json(&v.custom_fields))
     .bind(&v.notes)
+    .bind(&v.color)
     .execute(c)
     .await?;
     Ok(())
@@ -197,7 +202,7 @@ pub async fn update(c: &mut PgConnection, id: Uuid, v: &VehicleInput) -> sqlx::R
         "UPDATE vehicles SET vehicle_type = $2, brand = $3, model = $4, year = $5, name = $6, plate = $7,
             chassis = $8, vin = $9, distance_unit = $10, fuel_kind = $11, tank_capacity = $12,
             second_fuel_kind = $13, second_tank_capacity = $14, ownership = $15, owner_name = $16,
-            purchase_price = $17, sale_price = $18, speed_limit = $19, custom_fields = $20, notes = $21,
+            purchase_price = $17, sale_price = $18, speed_limit = $19, custom_fields = $20, notes = $21, color = $22,
             updated_at = now()
          WHERE id = $1",
     )
@@ -222,6 +227,7 @@ pub async fn update(c: &mut PgConnection, id: Uuid, v: &VehicleInput) -> sqlx::R
     .bind(v.speed_limit)
     .bind(Json(&v.custom_fields))
     .bind(&v.notes)
+    .bind(&v.color)
     .execute(c)
     .await?;
     Ok(())

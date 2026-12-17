@@ -524,6 +524,7 @@ pub struct CreateVehicle {
     pub brand: String,
     pub model: String,
     pub year: Option<i32>,
+    pub color: Option<String>,
     pub odometer: Option<f64>,
     pub distance_unit: Option<String>,
     pub fuel_kinds: Option<Vec<String>>,
@@ -572,6 +573,7 @@ pub async fn create_vehicle(
         brand: input.brand.clone(),
         model: input.model.clone(),
         year: input.year,
+        color: input.color.clone(),
         status: "idle".into(),
         odometer: input.odometer.unwrap_or(0.0),
         average_daily_km: 0.0,
@@ -624,6 +626,8 @@ pub struct PatchVehicle {
     pub brand: Option<String>,
     pub model: Option<String>,
     pub year: Option<Option<i32>>,
+    /// `#rrggbb`; vacío lo quita.
+    pub color: Option<String>,
     pub distance_unit: Option<String>,
     pub fuel_kinds: Option<Vec<String>>,
     pub ownership: Option<String>,
@@ -673,6 +677,9 @@ pub async fn patch_vehicle(
     }
     if let Some(v) = patch.year {
         current.year = v;
+    }
+    if let Some(v) = patch.color {
+        current.color = Some(v);
     }
     if let Some(v) = patch.distance_unit {
         current.distance_unit = v;

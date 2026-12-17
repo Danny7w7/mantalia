@@ -185,6 +185,7 @@ export function parseDrivvo(text: string): FleetData {
       brand: row['Marca'] ?? '',
       model: row['Modelo'] ?? '',
       year: Number(row['Año']),
+      color: null,
       status: active ? 'active' : 'idle',
       odometer: Math.max(0, ...own.map((entry) => entry.km)),
       averageDailyKm: averageDailyKm(own),

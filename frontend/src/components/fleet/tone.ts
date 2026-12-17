@@ -21,10 +21,3 @@ export const toneText: Record<StatusTone, string> = {
   danger: 'text-danger',
   idle: 'text-ink-secondary',
 }
-
-export const toneBorderLeft: Record<StatusTone, string> = {
-  active: 'border-l-active',
-  warning: 'border-l-warning',
-  danger: 'border-l-danger',
-  idle: 'border-l-idle',
-}

@@ -37,7 +37,7 @@ python -X utf8 scripts/mantalia_api.py exportar .local/fleet.json
 # Vehículos
 python -X utf8 scripts/mantalia_api.py vehiculos listar --todos
 python -X utf8 scripts/mantalia_api.py vehiculos crear --placa ABC123 --marca Honda --modelo CB125F --tipo motorcycle --anio 2025 --odometro 1200
-python -X utf8 scripts/mantalia_api.py vehiculos editar <vehicle_id> --notas "Moto de alquiler"
+python -X utf8 scripts/mantalia_api.py vehiculos editar <vehicle_id> --color "#dc2626" --notas "Moto de alquiler"
 python -X utf8 scripts/mantalia_api.py vehiculos desactivar <vehicle_id>
 
 # Conductores y contratos

@@ -24,7 +24,7 @@ export function PlateButton({ unit, tab }: { unit: FleetUnit; tab?: DrawerTab })
         openDrawer(unit.vehicle.id, tab)
       }}
     >
-      <PlateBadge plate={unit.vehicle.plate} tone={unit.tone} />
+      <PlateBadge plate={unit.vehicle.plate} color={unit.vehicle.color} />
     </button>
   )
 }

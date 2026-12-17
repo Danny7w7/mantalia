@@ -58,7 +58,7 @@ function Inactive({ vehicles }: { vehicles: Vehicle[] }) {
       {vehicles.map((vehicle) => (
         <li key={vehicle.id} className="flex items-center justify-between gap-3 p-4 md:px-5">
           <div className="min-w-0">
-            <PlateBadge plate={vehicle.plate} tone="idle" />
+            <PlateBadge plate={vehicle.plate} color={vehicle.color} />
             <p className="mt-1 truncate text-xs tabular-nums text-ink-secondary">
               {vehicleName(vehicle)} {vehicle.year} ·{' '}
               {formatDistance(vehicle.odometer, vehicle.distanceUnit)}

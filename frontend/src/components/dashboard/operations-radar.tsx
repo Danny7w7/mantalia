@@ -55,7 +55,7 @@ function RadarRow({ item, tone }: { item: RadarItem; tone: StatusTone }) {
         <span className="min-w-0 flex-1">
           <span className="flex items-center gap-2">
             <span className="truncate text-[13px] font-medium text-ink">{item.title}</span>
-            <PlateBadge plate={vehicle.plate} tone={tone} size="sm" className="ml-auto" />
+            <PlateBadge plate={vehicle.plate} color={vehicle.color} size="sm" className="ml-auto" />
           </span>
           <span className="mt-0.5 flex justify-between gap-2 text-xs tabular-nums text-ink-secondary">
             <span className="truncate">

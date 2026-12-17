@@ -43,7 +43,7 @@ export function VehiclePicker({ units, value, onChange, ...props }: VehiclePicke
         >
           {selected ? (
             <span className="flex min-w-0 items-center gap-3">
-              <PlateBadge plate={selected.vehicle.plate} tone={selected.tone} />
+              <PlateBadge plate={selected.vehicle.plate} color={selected.vehicle.color} />
               <span className="min-w-0 leading-tight">
                 <span className="block truncate text-sm">
                   {selected.driver?.name ?? 'Sin conductor'}
@@ -81,7 +81,7 @@ export function VehiclePicker({ units, value, onChange, ...props }: VehiclePicke
                 }}
                 className="flex h-11 cursor-pointer items-center gap-3 rounded-md px-2 text-sm text-ink data-[selected=true]:bg-line"
               >
-                <PlateBadge plate={unit.vehicle.plate} tone={unit.tone} size="sm" />
+                <PlateBadge plate={unit.vehicle.plate} color={unit.vehicle.color} size="sm" />
                 <span className="min-w-0 flex-1 truncate">
                   {unit.driver?.name ?? <span className="text-ink-secondary">Sin conductor</span>}
                 </span>

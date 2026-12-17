@@ -24,6 +24,7 @@ export interface VehicleDraft {
   brand: string
   model: string
   year: string
+  color: string | null
   distanceUnit: string
   fuelKinds: FuelKind[]
   details: VehicleDetails
@@ -34,6 +35,7 @@ export const vehicleDraft = (vehicle?: Vehicle): VehicleDraft => ({
   brand: vehicle?.brand ?? '',
   model: vehicle?.model ?? '',
   year: vehicle?.year?.toString() ?? '',
+  color: vehicle?.color ?? null,
   distanceUnit: vehicle?.distanceUnit ?? account.distanceUnit,
   fuelKinds: vehicle?.fuelKinds ?? ['liquid'],
   details: vehicle?.details ?? emptyDetails,
@@ -54,6 +56,7 @@ export function vehicleErrors(draft: VehicleDraft, others: Vehicle[], today: str
     brand: !draft.brand.trim() && 'Escribe la marca',
     model: !draft.model.trim() && 'Escribe el modelo',
     year: draft.year !== '' && !(year >= 1900 && year <= newest) && `Entre 1900 y ${newest}`,
+    color: !draft.color && 'Elige el color',
     speedLimit: (details.speedLimit ?? 0) > 1000 && 'Es demasiado alto',
     customFields:
       details.customFields.some((f) => !f.label.trim() && f.value.trim()) &&
@@ -85,6 +88,7 @@ export function readDraft(draft: VehicleDraft) {
     brand,
     model,
     year: draft.year === '' ? null : Number(draft.year),
+    color: draft.color,
     distanceUnit,
     fuelKinds,
     // Como lo muestra el servidor: sin placa, el apodo.

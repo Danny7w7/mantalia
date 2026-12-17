@@ -334,6 +334,7 @@ pub(crate) async fn fleet_data(tx: &mut Tx, ctx: &Ctx) -> AppResult<FleetData> {
             brand: v.brand,
             model: v.model,
             year: v.year,
+            color: v.color,
             status: if driver_id.is_some() { "active" } else { "idle" }.into(),
             odometer: own.iter().map(|(_, o)| *o).fold(0.0, f64::max),
             driver_id,
@@ -1791,7 +1792,20 @@ fn vehicle_input(v: &Vehicle) -> AppResult<VehicleInput> {
         speed_limit: d.speed_limit,
         custom_fields,
         notes: optional(Some(&d.notes), 2000, "la nota")?,
+        color: v.color.as_deref().map(hex_color).transpose()?.flatten(),
     })
+}
+
+/// `#rrggbb` en minúsculas; vacío es sin color.
+fn hex_color(value: &str) -> AppResult<Option<String>> {
+    let value = value.trim().to_lowercase();
+    if value.is_empty() {
+        return Ok(None);
+    }
+    match value.strip_prefix('#') {
+        Some(hex) if hex.len() == 6 && hex.bytes().all(|b| b.is_ascii_hexdigit()) => Ok(Some(value)),
+        _ => bad("el color debe tener la forma #rrggbb"),
+    }
 }
 
 fn float(value: Decimal) -> f64 {
@@ -2055,6 +2069,7 @@ mod tests {
             brand: "John Deere".into(),
             model: "5075E".into(),
             year: None,
+            color: None,
             status: "idle".into(),
             odometer: 0.0,
             average_daily_km: 0.0,
@@ -2077,6 +2092,15 @@ mod tests {
         assert!(vehicle_input(&vehicle("", " ", &["liquid"])).is_err());
         assert!(vehicle_input(&vehicle("A", "", &["lpg", "lpg"])).is_err());
         assert!(vehicle_input(&vehicle("A", "", &[])).is_err());
+    }
+
+    #[test]
+    fn colors_are_stored_as_lowercase_hex() {
+        assert_eq!(hex_color(" #DC2626 ").unwrap().as_deref(), Some("#dc2626"));
+        assert_eq!(hex_color("").unwrap(), None);
+        for wrong in ["rojo", "dc2626", "#dc262", "#dc26zz", "#dc2626ff"] {
+            assert!(hex_color(wrong).is_err(), "{wrong}");
+        }
     }
 
     #[test]

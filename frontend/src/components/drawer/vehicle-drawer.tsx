@@ -93,7 +93,7 @@ function DrawerHeader({ unit }: { unit: FleetUnit }) {
       <div className="flex items-center gap-3">
         <SheetTitle asChild>
           <h2>
-            <PlateBadge plate={vehicle.plate} tone={unit.tone} size="lg" />
+            <PlateBadge plate={vehicle.plate} color={vehicle.color} size="lg" />
           </h2>
         </SheetTitle>
         <StatusPill tone={status.tone}>{status.label}</StatusPill>

@@ -76,7 +76,7 @@ Configurar en `index.css` y mapear en `tailwind.config.ts`:
 2. **Fila 2 — Área Operativa Asimétrica (`grid-cols-1 lg:grid-cols-12 gap-5`):**
    * **Columna Izquierda (`lg:col-span-8`) — Tabla Principal de Unidades:**
      * Filtros rápidos encima: `[Todos]`, `[Al día]`, `[En mora]`, `[Mantenimiento]`, `[Docs por vencer]`.
-     * Columnas estrictas: `Vehículo` (Placa estilo matrícula con borde izquierdo de estado + modelo/modalidad), `Conductor`, `Estado Financiero`, `Mantenimiento / Docs`, `Acciones` (botón rápido contextual).
+     * Columnas estrictas: `Vehículo` (Placa estilo matrícula con franja izquierda del color del vehículo + modelo/modalidad), `Conductor`, `Estado Financiero`, `Mantenimiento / Docs`, `Acciones` (botón rápido contextual).
    * **Columna Derecha (`lg:col-span-4`) — Radar Operativo (Timeline):**
      * Bloques cronológicos ordenados por urgencia: `🔴 Crítico / Vencido`, `🟡 Próximos N días` (los de la cuenta) (SOAT, Tecnomecánica, cambio de aceite) y `🟢 Cobros de Hoy`.
 

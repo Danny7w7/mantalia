@@ -263,6 +263,7 @@ def build_parser() -> argparse.ArgumentParser:
     vc.add_argument("--modelo", dest="model", required=True)
     vc.add_argument("--tipo", dest="vehicle_type", default="car")
     vc.add_argument("--anio", dest="year", type=int)
+    vc.add_argument("--color", help="Color en formato #rrggbb")
     vc.add_argument("--odometro", dest="odometer", type=float, default=0.0)
     vc.add_argument("--unidad", dest="distance_unit", choices=("km", "mi", "h"))
     vc.add_argument("--combustible", dest="fuel_kind", default="liquid")
@@ -276,6 +277,7 @@ def build_parser() -> argparse.ArgumentParser:
     ve.add_argument("--marca", dest="brand")
     ve.add_argument("--modelo", dest="model")
     ve.add_argument("--anio", dest="year", type=int)
+    ve.add_argument("--color", help="Color en formato #rrggbb; vacío lo quita")
     ve.add_argument("--notas", dest="notes")
     ve.add_argument("--json", dest="raw_json")
     va = vsub.add_parser("activar")
@@ -595,6 +597,7 @@ def main(argv: list[str] | None = None) -> None:
                 "brand": args.brand,
                 "model": args.model,
                 "year": args.year,
+                "color": args.color,
                 "odometer": args.odometer,
                 "distanceUnit": args.distance_unit,
                 "fuelKinds": fuels,
@@ -611,6 +614,7 @@ def main(argv: list[str] | None = None) -> None:
                 ("brand", "brand"),
                 ("model", "model"),
                 ("year", "year"),
+                ("color", "color"),
                 ("notes", "notes"),
             ):
                 val = getattr(args, attr)

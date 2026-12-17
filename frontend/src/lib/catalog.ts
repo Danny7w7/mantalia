@@ -48,6 +48,29 @@ export const OWNERSHIP_LABEL: Record<Ownership, string> = {
   financed: 'Financiado',
 }
 
+/** Colores comunes de motos y carros. Se guarda el valor, no el nombre. */
+export const VEHICLE_COLORS = [
+  { hex: '#111111', label: 'Negro' },
+  { hex: '#ffffff', label: 'Blanco' },
+  { hex: '#6b7280', label: 'Gris' },
+  { hex: '#c0c5cc', label: 'Plateado' },
+  { hex: '#dc2626', label: 'Rojo' },
+  { hex: '#7f1d1d', label: 'Vinotinto' },
+  { hex: '#f97316', label: 'Naranja' },
+  { hex: '#facc15', label: 'Amarillo' },
+  { hex: '#16a34a', label: 'Verde' },
+  { hex: '#2563eb', label: 'Azul' },
+  { hex: '#1e3a8a', label: 'Azul oscuro' },
+  { hex: '#38bdf8', label: 'Celeste' },
+  { hex: '#9333ea', label: 'Morado' },
+  { hex: '#ec4899', label: 'Rosado' },
+  { hex: '#78350f', label: 'Café' },
+  { hex: '#d6c6a5', label: 'Beige' },
+]
+
+export const colorLabel = (hex: string): string =>
+  VEHICLE_COLORS.find((color) => color.hex === hex)?.label ?? 'Otro color'
+
 /** Marcas comunes para sugerir mientras se escribe. */
 export const BRANDS =
   'Audi,Bajaj,BMW,BYD,Chery,Chevrolet,Citroën,Dacia,DFSK,Dodge,Ducati,Fiat,Ford,Foton,Freightliner,Great Wall,Haval,Hero,Hino,Honda,Hyundai,International,Isuzu,Iveco,JAC,Jeep,John Deere,Kawasaki,Kenworth,Kia,KTM,Land Rover,Lexus,Mahindra,MAN,Mazda,Mercedes-Benz,MG,Mini,Mitsubishi,Nissan,Opel,Peugeot,Porsche,RAM,Renault,Royal Enfield,Scania,SEAT,Škoda,Subaru,Suzuki,Tesla,Toyota,TVS,Volkswagen,Volvo,Yamaha'.split(

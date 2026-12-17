@@ -70,9 +70,9 @@ python -X utf8 scripts/mantalia_api.py resumen
 | Método | Ruta | Descripción |
 | --- | --- | --- |
 | `GET` | `/api/v1/vehicles` | Lista vehículos. Filtros: `?active=true\|false\|all&q=texto`. |
-| `POST` | `/api/v1/vehicles` | Crea un vehículo (requiere `brand`, `model` y `plate` o `name`; `type` por defecto `car`, `fuelKinds` por defecto `["liquid"]`, `distanceUnit` por defecto la de la cuenta). |
+| `POST` | `/api/v1/vehicles` | Crea un vehículo (requiere `brand`, `model` y `plate` o `name`; `type` por defecto `car`, `fuelKinds` por defecto `["liquid"]`, `distanceUnit` por defecto la de la cuenta; `color` opcional en formato `#rrggbb`). |
 | `GET` | `/api/v1/vehicles/{id}` | Ficha del vehículo junto a sus contratos, documentos y planes. |
-| `PATCH` | `/api/v1/vehicles/{id}` | Actualización parcial de cualquier campo y/o `active: true\|false`. |
+| `PATCH` | `/api/v1/vehicles/{id}` | Actualización parcial de cualquier campo y/o `active: true\|false`. `color: ""` quita el color. |
 | `DELETE` | `/api/v1/vehicles/{id}` | Elimina el vehículo y sus registros asociados. |
 
 ### Conductores y contratos

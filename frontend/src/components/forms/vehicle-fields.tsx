@@ -1,6 +1,7 @@
 import { ChevronDown, Plus, Trash2 } from 'lucide-react'
 import { useId, useState, type ReactNode } from 'react'
 import { Checkbox } from '@/components/forms/checkbox'
+import { ColorPicker } from '@/components/forms/color-picker'
 import { DecimalInput } from '@/components/forms/decimal-input'
 import { Field } from '@/components/forms/field'
 import { MoneyInput } from '@/components/forms/money-input'
@@ -92,6 +93,15 @@ export function VehicleMainFields({
             value={draft.model}
             maxLength={40}
             onChange={(event) => onChange({ ...draft, model: event.target.value })}
+          />
+        )}
+      </Field>
+      <Field label="Color" error={errors.color} className="col-span-2">
+        {(control) => (
+          <ColorPicker
+            {...control}
+            value={draft.color}
+            onChange={(color) => onChange({ ...draft, color })}
           />
         )}
       </Field>
@@ -269,7 +279,7 @@ export function VehicleMoreFields({
           </Field>
           <fieldset className="col-span-2 space-y-2">
             <legend className="mb-1.5 text-xs font-medium text-ink-secondary">
-              Datos propios: póliza, color, GPS…
+              Datos propios: póliza, GPS…
             </legend>
             {details.customFields.map((field, i) => (
               <div key={i} className="flex items-center gap-2">

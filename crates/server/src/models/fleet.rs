@@ -180,6 +180,9 @@ pub struct Vehicle {
     pub brand: String,
     pub model: String,
     pub year: Option<i32>,
+    /// `#rrggbb`: identifica al vehículo en el panel. `None` si no se ha elegido.
+    #[serde(default)]
+    pub color: Option<String>,
     pub status: String,
     pub odometer: f64,
     pub average_daily_km: f64,

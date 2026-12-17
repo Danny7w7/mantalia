@@ -17,6 +17,8 @@ export interface Vehicle {
   brand: string
   model: string
   year: number | null
+  /** `#rrggbb`: lo identifica en el panel. `null` si no se ha elegido. */
+  color: string | null
   status: OperationalStatus
   odometer: number
   /** Recorrido diario promedio: estima cuándo se cumple un servicio por distancia. */
