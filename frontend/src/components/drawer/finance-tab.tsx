@@ -10,11 +10,13 @@ import { FinancePill } from '@/components/fleet/unit-cells'
 import { Button } from '@/components/ui/button'
 import { CONTRACT_LABEL, paymentMethodLabel, paymentNote } from '@/lib/catalog'
 import { formatDate } from '@/lib/dates'
+import { extraChargeCoverage, type CoveredExtraCharge } from '@/lib/finance'
 import { openAccount, type ContractAccount, type FleetUnit } from '@/lib/fleet'
 import { formatDistance, formatMoney, formatNumber, formatPercent } from '@/lib/format'
 import { describeRate, rateAt } from '@/lib/rates'
 import { useFleet } from '@/store/fleet-store'
 import { useUi } from '@/store/ui-store'
+import type { ISODate, StatusTone } from '@/types/fleet'
 
 const PAGE = 8
 
@@ -36,6 +38,7 @@ export function FinanceTab({ unit }: { unit: FleetUnit }) {
         />
       )}
       {(account || closed.length > 0) && <FeeCalendar unit={unit} />}
+      {account && <ExtraChargesSection account={account} />}
       {account && <ContractDetails unit={unit} account={account} />}
       {closed.length > 0 && (
         <div>
@@ -130,11 +133,21 @@ function ContractSummary({ unit, account: { contract, finance } }: AccountProps)
           </div>
           <FinancePill unit={unit} />
         </div>
-        {finance.overdueAmount > 0 && finance.dueToday > 0 && (
-          <p className="mt-2 text-xs text-ink-secondary">
-            <CurrencyText value={finance.overdueAmount} className="text-ink" /> en mora y{' '}
-            <CurrencyText value={finance.dueToday} className="text-ink" /> de la cuota de hoy
+        {finance.extraBalance > 0 && finance.feesBalance > 0 ? (
+          <p className="mt-2 text-xs tabular-nums text-ink-secondary">
+            <CurrencyText value={finance.feesBalance} className="text-ink" /> en cuotas y{' '}
+            <CurrencyText value={finance.extraBalance} className="text-ink" /> en cobros adicionales
           </p>
+        ) : finance.extraBalance > 0 ? (
+          <p className="mt-2 text-xs text-ink-secondary">Corresponde a cobros adicionales</p>
+        ) : (
+          finance.overdueAmount > 0 &&
+          finance.dueToday > 0 && (
+            <p className="mt-2 text-xs text-ink-secondary">
+              <CurrencyText value={finance.overdueAmount} className="text-ink" /> en mora y{' '}
+              <CurrencyText value={finance.dueToday} className="text-ink" /> de la cuota de hoy
+            </p>
+          )
         )}
         <Button
           variant="primary"
@@ -187,6 +200,81 @@ function ContractSummary({ unit, account: { contract, finance } }: AccountProps)
   )
 }
 
+function chargeStatus(charge: CoveredExtraCharge, today: ISODate): { label: string; tone: StatusTone } {
+  if (charge.date > today) return { label: 'Programado', tone: 'idle' }
+  if (charge.covered >= charge.amount) return { label: 'Cubierto', tone: 'active' }
+  if (charge.covered > 0) return { label: `Abonado ${formatMoney(charge.covered)}`, tone: 'warning' }
+  return { label: 'Pendiente', tone: 'danger' }
+}
+
+function ExtraChargeList({ account }: { account: ContractAccount }) {
+  const { today } = useFleet()
+  const { openModal } = useUi()
+  const charges = extraChargeCoverage(account.contract, account.finance, today).toReversed()
+  if (charges.length === 0) return null
+  return (
+    <ul className="divide-y divide-line">
+      {charges.map((charge) => {
+        const status = chargeStatus(charge, today)
+        return (
+          <li key={charge.id} className="flex items-center justify-between gap-3 py-2.5">
+            <div className="min-w-0">
+              <button
+                type="button"
+                onClick={() =>
+                  openModal({
+                    kind: 'extra-charge',
+                    contractId: account.contract.id,
+                    chargeId: charge.id,
+                  })
+                }
+                className="rounded text-left text-sm text-ink underline-offset-4 hover:underline"
+              >
+                {charge.reason}
+              </button>
+              <div className="mt-1 flex flex-wrap items-center gap-2 text-xs tabular-nums text-ink-secondary">
+                <span>{formatDate(charge.date)}</span>
+                <StatusPill tone={status.tone}>{status.label}</StatusPill>
+              </div>
+            </div>
+            <CurrencyText value={charge.amount} mono className="shrink-0 text-sm text-ink" />
+          </li>
+        )
+      })}
+    </ul>
+  )
+}
+
+function ExtraChargesSection({ account }: { account: ContractAccount }) {
+  const { openModal } = useUi()
+  const hasCharges = (account.contract.charges?.length ?? 0) > 0
+  return (
+    <div>
+      <SectionTitle
+        action={
+          <Button
+            size="sm"
+            onClick={() => openModal({ kind: 'extra-charge', contractId: account.contract.id })}
+          >
+            <Plus /> Cobro adicional
+          </Button>
+        }
+      >
+        Cobros adicionales
+      </SectionTitle>
+      {hasCharges ? (
+        <div className="mt-1">
+          <ExtraChargeList account={account} />
+        </div>
+      ) : (
+        <p className="mt-2 text-xs text-ink-secondary">
+          Sin cobros adicionales registrados (daños, patios, multas).
+        </p>
+      )}
+    </div>
+  )
+}
+
 function ContractDetails({ unit, account: { contract, driver, finance } }: AccountProps) {
   const { openModal } = useUi()
   const items: [string, ReactNode][] = [
@@ -197,7 +285,38 @@ function ContractDetails({ unit, account: { contract, driver, finance } }: Accou
   if (contract.kind === 'lease') {
     items.push(['Termina', contract.endsOn ? formatDate(contract.endsOn) : 'Sin fecha'])
   }
-  if (finance.deposit > 0) items.push(['Depósito', <CurrencyText value={finance.deposit} />])
+  items.push([
+    'Depósito',
+    <span className="inline-flex flex-wrap items-center justify-end gap-x-2 gap-y-0.5 tabular-nums">
+      <span>
+        {finance.depositTarget !== null ? (
+          <>
+            <CurrencyText value={finance.deposit} /> de{' '}
+            <CurrencyText value={finance.depositTarget} />
+            {finance.depositRemaining > 0 ? (
+              <span className="text-ink-secondary">
+                {' '}
+                (faltan <CurrencyText value={finance.depositRemaining} />)
+              </span>
+            ) : (
+              <span className="text-active"> (completo)</span>
+            )}
+          </>
+        ) : finance.deposit > 0 ? (
+          <CurrencyText value={finance.deposit} />
+        ) : (
+          <span className="text-ink-secondary">Sin definir</span>
+        )}
+      </span>
+      <button
+        type="button"
+        onClick={() => openModal({ kind: 'deposit-target', contractId: contract.id })}
+        className="text-xs text-cyan underline-offset-4 hover:underline"
+      >
+        {finance.depositTarget !== null ? 'Editar' : 'Definir'}
+      </button>
+    </span>,
+  ])
   items.push([
     finance.overdueAmount > 0 ? 'Debe desde' : 'Próxima cuota',
     finance.nextDueOn ? formatDate(finance.nextDueOn) : 'Cuotas completas',
@@ -244,8 +363,14 @@ function PastContract({ account: { contract, driver, finance } }: { account: Con
       <p className="mt-2 text-xs tabular-nums text-ink-secondary">
         {describeRate(last, contract.frequency)}
         <br />
-        Cuotas <CurrencyText value={finance.charged} className="text-ink" /> · Pagado{' '}
-        <CurrencyText value={finance.totalPaid} className="text-ink" />
+        Cuotas <CurrencyText value={finance.feesCharged} className="text-ink" />
+        {finance.extraCharged > 0 && (
+          <>
+            {' '}
+            · Cobros adicionales <CurrencyText value={finance.extraCharged} className="text-ink" />
+          </>
+        )}{' '}
+        · Pagado <CurrencyText value={finance.totalPaid} className="text-ink" />
         {finance.deposit > 0 && (
           <>
             {' '}
@@ -259,21 +384,34 @@ function PastContract({ account: { contract, driver, finance } }: { account: Con
           </>
         )}
       </p>
-      {finance.balance > 0 && (
+      {(contract.charges?.length ?? 0) > 0 && (
+        <div className="mt-2 border-t border-line pt-1">
+          <ExtraChargeList account={{ contract, driver, payments: [], finance }} />
+        </div>
+      )}
+      <div className="mt-3 flex flex-wrap gap-2">
+        {finance.balance > 0 && (
+          <Button
+            size="sm"
+            onClick={() =>
+              openModal({
+                kind: 'payment',
+                vehicleId: contract.vehicleId,
+                contractId: contract.id,
+              })
+            }
+          >
+            Registrar pago
+          </Button>
+        )}
         <Button
           size="sm"
-          className="mt-3"
-          onClick={() =>
-            openModal({
-              kind: 'payment',
-              vehicleId: contract.vehicleId,
-              contractId: contract.id,
-            })
-          }
+          variant="ghost"
+          onClick={() => openModal({ kind: 'extra-charge', contractId: contract.id })}
         >
-          Registrar pago
+          <Plus /> Cobro adicional
         </Button>
-      )}
+      </div>
     </li>
   )
 }

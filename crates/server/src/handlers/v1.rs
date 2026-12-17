@@ -31,10 +31,10 @@ use crate::models::account;
 use crate::models::api_key;
 use crate::models::catalog::{self, CatalogKind, NewItem};
 use crate::models::fleet::{
-    Checklist, Contract, ContractKind, CostDetails, Document, DocumentType, Driver, Expense, ExpenseItem, FleetData,
-    Frequency, Installments, MaintenanceLog, MaintenancePlan, Payment, PaymentMethod, Period as Every, PlanTarget,
-    Rate, RateException, Reading, Refuel, RefuelLine, ServiceRef, ServiceType, Trip, Vehicle, VehicleDetails,
-    VisitDetails,
+    Checklist, Contract, ContractKind, CostDetails, Document, DocumentType, Driver, Expense, ExpenseItem, ExtraCharge,
+    FleetData, Frequency, Installments, MaintenanceLog, MaintenancePlan, Payment, PaymentMethod, Period as Every,
+    PlanTarget, Rate, RateException, Reading, Refuel, RefuelLine, ServiceRef, ServiceType, Trip, Vehicle,
+    VehicleDetails, VisitDetails,
 };
 use crate::models::vehicle::CustomField;
 use crate::AppState;
@@ -937,6 +937,9 @@ pub struct CreateContract {
     pub rates: Vec<Rate>,
     #[serde(default)]
     pub exceptions: Vec<RateException>,
+    #[serde(default)]
+    pub charges: Vec<ExtraCharge>,
+    pub deposit_target: Option<f64>,
     pub deposit: Option<DepositInput>,
 }
 
@@ -961,6 +964,8 @@ pub async fn create_contract(
         total_installments: input.total_installments,
         rates: SqlJson(input.rates.clone()),
         exceptions: SqlJson(input.exceptions.clone()),
+        charges: SqlJson(input.charges.clone()),
+        deposit_target: input.deposit_target,
     };
     let deposit = input.deposit.as_ref().map(|d| Payment {
         id: Uuid::now_v7(),
@@ -999,6 +1004,8 @@ pub async fn create_contract(
 pub struct PatchContract {
     pub rates: Option<Vec<Rate>>,
     pub exceptions: Option<Vec<RateException>>,
+    pub charges: Option<Vec<ExtraCharge>>,
+    pub deposit_target: Option<Option<f64>>,
     pub close_on: Option<NaiveDate>,
 }
 
@@ -1013,12 +1020,22 @@ pub async fn patch_contract(
     let data = load_fleet(&state, &ctx).await?;
     let mut contract = data.contracts.into_iter().find(|c| c.id == id).ok_or(AppError::NotFound)?;
     let mut actions = Vec::new();
-    if patch.rates.is_some() || patch.exceptions.is_some() {
+    if patch.rates.is_some()
+        || patch.exceptions.is_some()
+        || patch.charges.is_some()
+        || patch.deposit_target.is_some()
+    {
         if let Some(rates) = patch.rates {
             contract.rates = SqlJson(rates);
         }
         if let Some(exceptions) = patch.exceptions {
             contract.exceptions = SqlJson(exceptions);
+        }
+        if let Some(charges) = patch.charges {
+            contract.charges = SqlJson(charges);
+        }
+        if let Some(deposit_target) = patch.deposit_target {
+            contract.deposit_target = deposit_target;
         }
         actions.push(Action::ContractsUpdated { contracts: vec![contract.clone()] });
     }
@@ -1027,10 +1044,63 @@ pub async fn patch_contract(
         contract.closed_on = Some(on);
     }
     if actions.is_empty() {
-        return Err(AppError::BadRequest("envía rates, exceptions o closeOn para actualizar el contrato".into()).into());
+        return Err(AppError::BadRequest(
+            "envía rates, exceptions, charges, depositTarget o closeOn para actualizar el contrato".into(),
+        )
+        .into());
     }
     apply_actions(&state, &ctx, actions).await?;
     Ok(Json(json!({ "id": id, "contract": contract })))
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateExtraCharge {
+    pub id: Option<String>,
+    pub date: NaiveDate,
+    pub amount: f64,
+    pub reason: String,
+}
+
+pub async fn create_contract_charge(
+    State(state): State<AppState>,
+    ctx: Result<Ctx, AppError>,
+    headers: HeaderMap,
+    Path(contract_id): Path<Uuid>,
+    sent: Result<Json<CreateExtraCharge>, JsonRejection>,
+) -> Result<Response, V1Error> {
+    let ctx = ctx?;
+    let input = parse_json(sent)?;
+    let id = input
+        .id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToString::to_string)
+        .unwrap_or_else(|| Uuid::now_v7().to_string());
+    let charge = ExtraCharge { id: id.clone(), date: input.date, amount: input.amount, reason: input.reason.clone() };
+    run_idempotent_actions(
+        &state,
+        &ctx,
+        &headers,
+        &format!("/api/v1/contracts/{contract_id}/charges"),
+        &input,
+        vec![Action::ChargeSaved { contract_id, charge: charge.clone() }],
+        StatusCode::CREATED,
+        json!({ "id": id, "contractId": contract_id, "charge": charge }),
+        Some(format!("/api/v1/contracts/{contract_id}")),
+    )
+    .await
+}
+
+pub async fn delete_contract_charge(
+    State(state): State<AppState>,
+    ctx: Result<Ctx, AppError>,
+    Path((contract_id, charge_id)): Path<(Uuid, String)>,
+) -> Result<StatusCode, V1Error> {
+    let ctx = ctx?;
+    apply_actions(&state, &ctx, vec![Action::ChargeRemoved { contract_id, charge_id }]).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 // ---------------------------------------------------------------------------

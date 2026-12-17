@@ -1,7 +1,9 @@
+import { withCharge, withoutCharge } from '@/lib/rates'
 import type {
   Contract,
   Driver,
   Expense,
+  ExtraCharge,
   FleetData,
   ISODate,
   MaintenanceLog,
@@ -53,6 +55,10 @@ export type FleetAction =
   | { type: 'contract/closed'; contractId: string; on: ISODate }
   /** Cambios de tarifa, en uno o en varios contratos a la vez. */
   | { type: 'contracts/updated'; contracts: Contract[] }
+  /** Agrega o corrige un cobro adicional en un contrato (abierto o cerrado). */
+  | { type: 'charge/saved'; contractId: string; charge: ExtraCharge }
+  /** Elimina un cobro adicional de un contrato (abierto o cerrado). */
+  | { type: 'charge/removed'; contractId: string; chargeId: string }
   /** Crea el gasto o reemplaza sus datos. */
   | { type: 'expense/saved'; expense: Expense }
   | { type: 'expense/removed'; expenseId: string }
@@ -304,6 +310,22 @@ export function fleetReducer(data: FleetData, action: FleetAction): FleetData {
       const changed = new Map(action.contracts.map((c) => [c.id, c]))
       return { ...data, contracts: data.contracts.map((c) => changed.get(c.id) ?? c) }
     }
+
+    case 'charge/saved':
+      return {
+        ...data,
+        contracts: data.contracts.map((c) =>
+          c.id === action.contractId ? withCharge(c, action.charge) : c,
+        ),
+      }
+
+    case 'charge/removed':
+      return {
+        ...data,
+        contracts: data.contracts.map((c) =>
+          c.id === action.contractId ? withoutCharge(c, action.chargeId) : c,
+        ),
+      }
 
     case 'expense/saved': {
       const { expense } = action

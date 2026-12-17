@@ -9,8 +9,10 @@ import { ChecklistForm } from '@/components/forms/checklist-form'
 import { CloseContractForm } from '@/components/forms/close-contract-form'
 import { ContractForm } from '@/components/forms/contract-form'
 import { DayRateForm } from '@/components/forms/day-rate-form'
+import { DepositTargetForm } from '@/components/forms/deposit-target-form'
 import { DocumentForm } from '@/components/forms/document-form'
 import { ExpenseForm } from '@/components/forms/expense-form'
+import { ExtraChargeForm } from '@/components/forms/extra-charge-form'
 import { IncomeForm } from '@/components/forms/income-form'
 import { ListItemForm } from '@/components/forms/list-item-form'
 import { MaintenanceForm } from '@/components/forms/maintenance-form'
@@ -341,6 +343,30 @@ function ModalBody({ modal }: { modal: ModalState }) {
             description="Un festivo, un día de descanso o un acuerdo puntual."
           />
           <DayRateForm vehicleId={modal.vehicleId} date={modal.date} onDone={closeModal} />
+        </>
+      )
+    case 'extra-charge':
+      return (
+        <>
+          <DialogHeader
+            title={modal.chargeId ? 'Editar cobro adicional' : 'Agregar cobro adicional'}
+            description="Daños, patios, multas u otros conceptos fuera de la tarifa. Se suman a la deuda del conductor."
+          />
+          <ExtraChargeForm
+            contractId={modal.contractId}
+            chargeId={modal.chargeId}
+            onDone={closeModal}
+          />
+        </>
+      )
+    case 'deposit-target':
+      return (
+        <>
+          <DialogHeader
+            title="Depósito acordado"
+            description="Garantía reembolsable que el conductor puede completar en uno o varios abonos."
+          />
+          <DepositTargetForm contractId={modal.contractId} onDone={closeModal} />
         </>
       )
   }

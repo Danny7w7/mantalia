@@ -47,9 +47,12 @@ export function CloseContractForm({ vehicleId, onDone }: CloseContractFormProps)
   }
 
   const items: [string, ReactNode][] = [
-    ['Cuotas hasta ese día', <CurrencyText value={result.charged} />],
-    ['Pagado', <CurrencyText value={result.totalPaid} />],
+    ['Cuotas hasta ese día', <CurrencyText value={result.feesCharged} />],
   ]
+  if (result.extraCharged > 0) {
+    items.push(['Cobros adicionales', <CurrencyText value={result.extraCharged} />])
+  }
+  items.push(['Pagado', <CurrencyText value={result.totalPaid} />])
   if (result.deposit > 0) {
     items.push(['Depósito que se aplica', <CurrencyText value={result.deposit} />])
   }

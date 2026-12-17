@@ -142,6 +142,31 @@ class MantaliaApiCliTests(unittest.TestCase):
         self.assertIn("ABC123", text)
         self.assertIn("Sin alertas", text)
 
+    def test_contract_extra_charge_cli_commands(self):
+        calls = []
+
+        def fake_req(base, token, method, path, payload=None, query=None, idempotency_key=None):
+            calls.append((method, path, payload))
+            if method == "POST":
+                return 201, {"id": "ch-1", "contractId": "c-1", "charge": payload}
+            return 204, None
+
+        with (
+            mock.patch.object(mantalia_api, "resolve_config", return_value=("https://mantalia.example.com", "mnt_" + "a" * 64)),
+            mock.patch.object(mantalia_api, "api_request", side_effect=fake_req),
+            mock.patch("sys.stdout", io.StringIO()),
+        ):
+            mantalia_api.main([
+                "contratos", "cobro-agregar", "c-1",
+                "--fecha", "2026-04-16", "--monto", "127000", "--motivo", "Patios", "--cobro-id", "ch-1",
+            ])
+            mantalia_api.main(["contratos", "cobro-borrar", "c-1", "ch-1"])
+
+        self.assertEqual(calls[0][0], "POST")
+        self.assertEqual(calls[0][1], "/api/v1/contracts/c-1/charges")
+        self.assertEqual(calls[0][2], {"id": "ch-1", "date": "2026-04-16", "amount": 127000.0, "reason": "Patios"})
+        self.assertEqual(calls[1], ("DELETE", "/api/v1/contracts/c-1/charges/ch-1", None))
+
 
 if __name__ == "__main__":
     unittest.main()

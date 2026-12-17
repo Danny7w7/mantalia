@@ -5,6 +5,7 @@ import type {
   ChargeFrequency,
   Contract,
   ContractTerms,
+  ExtraCharge,
   ISODate,
   Rate,
   RateException,
@@ -57,6 +58,26 @@ export function withException(contract: Contract, exception: RateException): Con
 
 export function withoutException(contract: Contract, id: string): Contract {
   return { ...contract, exceptions: contract.exceptions.filter((e) => e.id !== id) }
+}
+
+/** Agrega un cobro adicional, o reemplaza el que tiene el mismo id. */
+export function withCharge(contract: Contract, charge: ExtraCharge): Contract {
+  const current = contract.charges ?? []
+  const known = current.some((c) => c.id === charge.id)
+  return {
+    ...contract,
+    charges: known
+      ? current.map((c) => (c.id === charge.id ? charge : c))
+      : [...current, charge],
+  }
+}
+
+export function withoutCharge(contract: Contract, id: string): Contract {
+  return { ...contract, charges: (contract.charges ?? []).filter((c) => c.id !== id) }
+}
+
+export function withDepositTarget(contract: Contract, depositTarget: number | null): Contract {
+  return { ...contract, depositTarget }
 }
 
 // ---------------------------------------------------------------------------

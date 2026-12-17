@@ -379,7 +379,12 @@ export function buildRadar(units: FleetUnit[]): Radar {
       kind: 'payment',
       unit,
       driver,
-      title: 'Cuotas en mora',
+      title:
+        finance.feesBalance === 0 && finance.extraBalance > 0
+          ? 'Cobros adicionales en mora'
+          : finance.extraBalance > 0
+            ? 'Saldo en mora'
+            : 'Cuotas en mora',
       amount: finance.overdueAmount,
       days: -finance.overdueDays,
     }),
@@ -390,14 +395,19 @@ export function buildRadar(units: FleetUnit[]): Radar {
   for (const unit of units) {
     const { documents, plans } = unit
     for (const { contract, driver, finance } of unitAccounts(unit)) {
-      if (finance.chargedToday > 0) {
+      if (finance.chargedToday + finance.extraToday > 0) {
         if (finance.dueToday > 0) {
           chargesToday.push({
             id: `charge-${contract.id}`,
             kind: 'payment',
             unit,
             driver,
-            title: 'Cuota de hoy',
+            title:
+              finance.chargedToday > 0
+                ? finance.extraToday > 0
+                  ? 'Cuota y cobros de hoy'
+                  : 'Cuota de hoy'
+                : 'Cobro adicional de hoy',
             amount: finance.dueToday,
             days: 0,
           })

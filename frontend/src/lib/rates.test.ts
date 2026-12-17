@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import { attachContracts, type ContractSheet } from '@/lib/attach-contracts'
-import { chargesUntil, coverageBetween, summarizeFinance } from '@/lib/finance'
+import {
+  chargesUntil,
+  collectionInPeriod,
+  coverageBetween,
+  extraChargeCoverage,
+  summarizeFinance,
+} from '@/lib/finance'
 import { buildRadar, buildUnits, fleetKpis } from '@/lib/fleet'
 import {
   chargeAmount,
@@ -218,5 +224,166 @@ describe('contratos', () => {
     ])
     expect(result.payments[1]?.isDeposit).toBe(true)
     expect(result.vehicles[0]).toMatchObject({ driverId: 'driver-1', status: 'active' })
+  })
+})
+
+describe('cobros adicionales y depósito acordado', () => {
+  it('suma cobros adicionales (incluso con fecha anterior al inicio y en contrato cerrado) sin inflar cuotas ni ingresos', () => {
+    const alberto: Contract = {
+      id: 'c-alberto',
+      vehicleId: 'v',
+      driverId: 'd-alberto',
+      kind: 'daily_rental',
+      frequency: 'daily',
+      startsOn: '2026-12-01',
+      closedOn: '2026-12-11',
+      rates: [{ from: '2026-12-01', amount: 22_000, byWeekday: { 0: 11_000 } }],
+      exceptions: [],
+      charges: [
+        { id: 'ch-patios', date: '2026-04-16', amount: 127_000, reason: 'Patios' },
+        { id: 'ch-dir', date: '2026-11-04', amount: 12_000, reason: 'Direccional partido' },
+      ],
+    }
+    const feesTotal = total(alberto, '2026-12-16') // 10 días * 22.000 + 1 domingo (6 dic) * 11.000 = 231.000
+    expect(feesTotal).toBe(231_000)
+    // Pagó 16.000 -> debe 215.000 de cuotas + 139.000 de cobros adicionales = 354.000.
+    const payments = [pay(16_000, { contractId: 'c-alberto', paidOn: '2026-12-05' })]
+    const summary = summarizeFinance(alberto, payments, '2026-12-16')
+    expect(summary).toMatchObject({
+      status: 'overdue',
+      feesCharged: 231_000,
+      extraCharged: 139_000,
+      charged: 370_000,
+      feesBalance: 215_000,
+      extraBalance: 139_000,
+      balance: 354_000,
+      overdueAmount: 354_000,
+      dueToday: 0,
+    })
+
+    // Las cuotas esperadas del mes NO se inflan con los patios ni el direccional.
+    expect(collectionInPeriod(alberto, summary, '2026-12-01', '2026-12-16')).toEqual({
+      expected: 231_000,
+      covered: 16_000,
+    })
+
+    // Al pagar los $354.000 queda en cero y ambos cobros adicionales aparecen cubiertos.
+    const settled = summarizeFinance(
+      alberto,
+      [...payments, pay(354_000, { id: 'p-liq', contractId: 'c-alberto', paidOn: '2026-12-16' })],
+      '2026-12-16',
+    )
+    expect(settled).toMatchObject({ balance: 0, extraBalance: 0, status: 'current' })
+    expect(extraChargeCoverage(alberto, settled, '2026-12-16').map((c) => c.covered)).toEqual([
+      127_000,
+      12_000,
+    ])
+  })
+
+  it('cubre primero cuotas vencidas y cobros vencidos antes de la cuota de hoy, sin dañar el calendario', () => {
+    // 2026-12-07 a 2026-12-09: 3 días de $25.000 ($50.000 vencidos + $25.000 hoy).
+    const withExtra: Contract = {
+      ...contract,
+      charges: [{ id: 'ch-1', date: '2026-12-08', amount: 12_000, reason: 'Espejo' }],
+    }
+    // Pagó $50.000 (las cuotas hasta ayer) -> debe $12.000 en mora (el cobro) y $25.000 de hoy.
+    const before = summarizeFinance(withExtra, [pay(50_000)], '2026-12-09')
+    expect(before).toMatchObject({
+      status: 'overdue',
+      feesBalance: 25_000,
+      extraBalance: 12_000,
+      overdueAmount: 12_000,
+      dueToday: 25_000,
+      balance: 37_000,
+    })
+    // En el calendario, los días ya pagados siguen cubiertos (no los vuelve rojos el cobro extra).
+    expect(coverageBetween(withExtra, before, '2026-12-07', '2026-12-09')).toEqual([
+      { date: '2026-12-07', amount: 25_000, covered: 25_000 },
+      { date: '2026-12-08', amount: 25_000, covered: 25_000 },
+      { date: '2026-12-09', amount: 25_000, covered: 0 },
+    ])
+
+    // Abona $12.000 hoy -> sale de mora inmediatamente y solo le queda la cuota de hoy.
+    const after = summarizeFinance(
+      withExtra,
+      [pay(50_000), pay(12_000, { id: 'p-12' })],
+      '2026-12-09',
+    )
+    expect(after).toMatchObject({
+      status: 'current',
+      overdueAmount: 0,
+      extraBalance: 0,
+      dueToday: 25_000,
+      balance: 25_000,
+    })
+  })
+
+  it('en liberación conserva las cuotas pagas y suma cobros adicionales a lo restante', () => {
+    const release: Contract = {
+      ...contract,
+      kind: 'rent_to_own',
+      totalInstallments: 3,
+      charges: [{ id: 'ch-1', date: '2026-12-01', amount: 15_000, reason: 'Repuesto' }],
+    }
+    // Al 09/12 las cuotas del 07 y 08 ya vencieron ($50.000): siguen cubiertas aunque se agregue un cobro anterior.
+    const f = summarizeFinance(release, [pay(50_000)], '2026-12-09')
+    expect(f).toMatchObject({
+      installmentsPaid: 2,
+      remaining: 40_000, // 1 cuota de 25.000 + 15.000 del cobro
+      extraBalance: 15_000,
+    })
+  })
+
+  it('permite agregar, editar y quitar cobros con charge/saved y charge/removed en contratos cerrados', () => {
+    const closed: Contract = { ...contract, closedOn: '2026-12-08' }
+    const start: FleetData = { ...emptyFleet, contracts: [closed] }
+    const added = fleetReducer(start, {
+      type: 'charge/saved',
+      contractId: 'c',
+      charge: { id: 'ch-1', date: '2026-04-16', amount: 127_000, reason: 'Patios' },
+    })
+    expect(added.contracts[0]?.charges).toEqual([
+      { id: 'ch-1', date: '2026-04-16', amount: 127_000, reason: 'Patios' },
+    ])
+    const edited = fleetReducer(added, {
+      type: 'charge/saved',
+      contractId: 'c',
+      charge: { id: 'ch-1', date: '2026-04-16', amount: 130_000, reason: 'Patios y grúa' },
+    })
+    expect(edited.contracts[0]?.charges).toEqual([
+      { id: 'ch-1', date: '2026-04-16', amount: 130_000, reason: 'Patios y grúa' },
+    ])
+    const removed = fleetReducer(edited, {
+      type: 'charge/removed',
+      contractId: 'c',
+      chargeId: 'ch-1',
+    })
+    expect(removed.contracts[0]?.charges).toEqual([])
+  })
+
+  it('lleva el avance del depósito acordado aparte de la deuda y lo aplica al cerrar', () => {
+    const ronald: Contract = {
+      ...contract,
+      startsOn: '2026-12-12',
+      depositTarget: 50_000,
+    }
+    const payments = [
+      pay(25_000, { id: 'p1', paidOn: '2026-12-12' }),
+      pay(5_000, { id: 'd1', paidOn: '2026-12-12', isDeposit: true }),
+      pay(6_000, { id: 'd2', paidOn: '2026-12-13', isDeposit: true }),
+    ]
+    const open = summarizeFinance(ronald, payments, '2026-12-13')
+    expect(open).toMatchObject({
+      deposit: 11_000,
+      depositTarget: 50_000,
+      depositRemaining: 39_000,
+      // El 13 es domingo ($10.000) -> 12 ($25.000) + 13 ($10.000) = $35.000; pagó $25.000 -> debe $10.000 de hoy, NO está en mora.
+      status: 'current',
+      balance: 10_000,
+      dueToday: 10_000,
+    })
+    // Al cerrar, el depósito de $11.000 cubre los $10.000 pendientes y deja $1.000 a favor.
+    const closed = summarizeFinance({ ...ronald, closedOn: '2026-12-13' }, payments, '2026-12-14')
+    expect(closed).toMatchObject({ balance: 0, credit: 1_000, status: 'current' })
   })
 })

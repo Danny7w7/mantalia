@@ -44,6 +44,8 @@ python -X utf8 scripts/mantalia_api.py vehiculos desactivar <vehicle_id>
 python -X utf8 scripts/mantalia_api.py conductores crear --nombre "Carlos Pérez" --documento 10203040 --telefono 3001234567
 python -X utf8 scripts/mantalia_api.py contratos listar --estado open
 python -X utf8 scripts/mantalia_api.py contratos cerrar <contract_id> --fecha 2026-12-16
+python -X utf8 scripts/mantalia_api.py contratos cobro-agregar <contract_id> --fecha 2026-04-16 --monto 127000 --motivo "Patios"
+python -X utf8 scripts/mantalia_api.py contratos cobro-borrar <contract_id> <charge_id>
 
 # Pagos, gastos, mantenimiento, documentos y lecturas
 python -X utf8 scripts/mantalia_api.py pagos crear --vehiculo <id> --contrato <id> --monto 35000 --metodo cash --fecha 2026-12-16

@@ -31,9 +31,9 @@ use crate::error::{sentence, AppError, AppResult};
 use crate::models::catalog::{self, CatalogKind, NewItem};
 use crate::models::entry::{Entry, EntryInput, EntryKind, LineInput, Target};
 use crate::models::fleet::{
-    self, Checklist, Contract, ContractKind, CostDetails, Document, Driver, Expense, FleetData, Frequency, Fuel, Installments,
-    MaintenanceLog, MaintenancePlan, Payment, Period as Every, PlanTarget, Rate, RateException, Reading, Refuel, Scope, ServiceRef,
-    ServiceType, Trip, Vehicle, VehicleDetails, Visit, VisitDetails,
+    self, Checklist, Contract, ContractKind, CostDetails, Document, Driver, Expense, ExtraCharge, FleetData, Frequency,
+    Fuel, Installments, MaintenanceLog, MaintenancePlan, Payment, Period as Every, PlanTarget, Rate, RateException,
+    Reading, Refuel, Scope, ServiceRef, ServiceType, Trip, Vehicle, VehicleDetails, Visit, VisitDetails,
 };
 use crate::models::vehicle::{CustomField, VehicleInput, VehicleRow, OWNERSHIP, VEHICLE_TYPES};
 use crate::models::{account, attachment, entry, form, member, opt, reminder, vehicle};
@@ -464,6 +464,12 @@ pub enum Action {
     ContractClosed { contract_id: Uuid, on: NaiveDate },
     #[serde(rename = "contracts/updated")]
     ContractsUpdated { contracts: Vec<Contract> },
+    /// Agrega o corrige un cobro adicional en un contrato (abierto o cerrado).
+    #[serde(rename = "charge/saved")]
+    ChargeSaved { contract_id: Uuid, charge: ExtraCharge },
+    /// Elimina un cobro adicional de un contrato (abierto o cerrado).
+    #[serde(rename = "charge/removed")]
+    ChargeRemoved { contract_id: Uuid, charge_id: String },
     #[serde(rename = "expense/saved")]
     ExpenseSaved { expense: Expense },
     #[serde(rename = "expense/removed")]
@@ -595,6 +601,8 @@ impl Change<'_> {
             Action::ContractStarted { contract, deposit } => self.contract_started(contract, deposit).await,
             Action::ContractClosed { contract_id, on } => self.contract_closed(contract_id, on).await,
             Action::ContractsUpdated { contracts } => self.contracts_updated(contracts).await,
+            Action::ChargeSaved { contract_id, charge } => self.charge_saved(contract_id, charge).await,
+            Action::ChargeRemoved { contract_id, charge_id } => self.charge_removed(contract_id, charge_id).await,
             Action::ExpenseSaved { expense } => self.expense_saved(expense).await,
             Action::ExpenseRemoved { expense_id } => self.entry_removed(expense_id, EntryKind::Expense).await,
             Action::RefuelSaved { refuel } => self.refuel_saved(refuel).await,
@@ -1578,6 +1586,8 @@ impl Change<'_> {
         self.check_member(k.driver_id).await?;
         valid_date(k.starts_on)?;
         check_rates(&k.rates, &k.exceptions)?;
+        let charges = check_charges(&k.charges)?;
+        let deposit_target = check_deposit_target(k.deposit_target)?;
         if k.kind == ContractKind::DailyRental && k.frequency != Frequency::Daily {
             return bad("el alquiler diario se cobra por día");
         }
@@ -1598,8 +1608,8 @@ impl Change<'_> {
         }
         sqlx::query(
             "INSERT INTO contracts (id, account_id, vehicle_id, driver_id, kind, frequency, starts_on, ends_on,
-                total_installments, rates, exceptions, created_by)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)",
+                total_installments, rates, exceptions, charges, deposit_target, created_by)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)",
         )
         .bind(k.id)
         .bind(self.ctx.account.id)
@@ -1612,6 +1622,8 @@ impl Change<'_> {
         .bind(k.total_installments)
         .bind(&k.rates)
         .bind(&k.exceptions)
+        .bind(sqlx::types::Json(charges))
+        .bind(deposit_target)
         .bind(self.ctx.member.id)
         .execute(&mut *self.tx)
         .await?;
@@ -1641,20 +1653,65 @@ impl Change<'_> {
         Ok(())
     }
 
-    /// Solo cambian las tarifas y las excepciones; lo demás del contrato queda igual.
+    /// Cambian las tarifas, excepciones, cobros adicionales y depósito acordado (en contratos abiertos o cerrados).
     async fn contracts_updated(&mut self, contracts: Vec<Contract>) -> AppResult<()> {
         self.manages_contracts(Can::Edit)?;
         for k in contracts {
             check_rates(&k.rates, &k.exceptions)?;
+            let charges = check_charges(&k.charges)?;
+            let deposit_target = check_deposit_target(k.deposit_target)?;
             let current = fleet::contract(&mut self.tx, k.id).await?;
             self.vehicle(current.vehicle_id)?;
-            sqlx::query("UPDATE contracts SET rates = $2, exceptions = $3, updated_at = now() WHERE id = $1")
-                .bind(k.id)
-                .bind(&k.rates)
-                .bind(&k.exceptions)
-                .execute(&mut *self.tx)
-                .await?;
+            sqlx::query(
+                "UPDATE contracts SET rates = $2, exceptions = $3, charges = $4, deposit_target = $5, updated_at = now()
+                 WHERE id = $1",
+            )
+            .bind(k.id)
+            .bind(&k.rates)
+            .bind(&k.exceptions)
+            .bind(sqlx::types::Json(charges))
+            .bind(deposit_target)
+            .execute(&mut *self.tx)
+            .await?;
         }
+        Ok(())
+    }
+
+    async fn charge_saved(&mut self, contract_id: Uuid, charge: ExtraCharge) -> AppResult<()> {
+        self.manages_contracts(Can::Edit)?;
+        let current = fleet::contract(&mut self.tx, contract_id).await?;
+        self.vehicle(current.vehicle_id)?;
+        let mut list = current.charges.0;
+        let id = charge.id.trim().to_string();
+        if let Some(existing) = list.iter_mut().find(|c| c.id == id) {
+            *existing = charge;
+        } else {
+            list.push(charge);
+        }
+        let checked = check_charges(&list)?;
+        sqlx::query("UPDATE contracts SET charges = $2, updated_at = now() WHERE id = $1")
+            .bind(contract_id)
+            .bind(sqlx::types::Json(checked))
+            .execute(&mut *self.tx)
+            .await?;
+        Ok(())
+    }
+
+    async fn charge_removed(&mut self, contract_id: Uuid, charge_id: String) -> AppResult<()> {
+        self.manages_contracts(Can::Edit)?;
+        let current = fleet::contract(&mut self.tx, contract_id).await?;
+        self.vehicle(current.vehicle_id)?;
+        let mut list = current.charges.0;
+        let before = list.len();
+        list.retain(|c| c.id != charge_id);
+        if list.len() == before {
+            return Err(AppError::NotFound);
+        }
+        sqlx::query("UPDATE contracts SET charges = $2, updated_at = now() WHERE id = $1")
+            .bind(contract_id)
+            .bind(sqlx::types::Json(list))
+            .execute(&mut *self.tx)
+            .await?;
         Ok(())
     }
 }
@@ -1876,6 +1933,41 @@ fn check_rates(rates: &[Rate], exceptions: &[RateException]) -> AppResult<()> {
     Ok(())
 }
 
+fn check_charges(charges: &[ExtraCharge]) -> AppResult<Vec<ExtraCharge>> {
+    if charges.len() > 500 {
+        return bad("son demasiados cobros adicionales en un contrato");
+    }
+    let mut seen = HashSet::with_capacity(charges.len());
+    let mut out = Vec::with_capacity(charges.len());
+    for c in charges {
+        let id = required(&c.id, 120, "el identificador del cobro")?;
+        if !seen.insert(id.clone()) {
+            return bad("hay dos cobros adicionales con el mismo identificador");
+        }
+        valid_date(c.date)?;
+        let amount = money(c.amount)?;
+        if amount.is_zero() {
+            return bad("escribe el valor del cobro");
+        }
+        let reason = required(&c.reason, 200, "el motivo del cobro")?;
+        out.push(ExtraCharge { id, date: c.date, amount: float(amount), reason });
+    }
+    Ok(out)
+}
+
+fn check_deposit_target(target: Option<f64>) -> AppResult<Option<Decimal>> {
+    match target {
+        None => Ok(None),
+        Some(value) => {
+            let d = money(value)?;
+            if d.is_zero() {
+                return bad("escribe el valor del depósito acordado");
+            }
+            Ok(Some(d))
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1924,12 +2016,23 @@ mod tests {
           {"type":"contracts/updated","contracts":[{"id":"018f0000-0000-7000-8000-000000000003",
             "vehicleId":"018f0000-0000-7000-8000-000000000002","driverId":"018f0000-0000-7000-8000-000000000004",
             "kind":"daily_rental","frequency":"daily","startsOn":"2026-12-01","closedOn":null,
-            "rates":[{"from":"2026-12-01","amount":25000,"byWeekday":{"0":10000}}],"exceptions":[]}]}
+            "rates":[{"from":"2026-12-01","amount":25000,"byWeekday":{"0":10000}}],"exceptions":[],
+            "charges":[{"id":"ch-1","date":"2026-04-16","amount":127000,"reason":"Patios"}],
+            "depositTarget":50000}]},
+          {"type":"charge/saved","contractId":"018f0000-0000-7000-8000-000000000003",
+            "charge":{"id":"ch-2","date":"2026-11-04","amount":12000,"reason":"Direccional partido"}},
+          {"type":"charge/removed","contractId":"018f0000-0000-7000-8000-000000000003","chargeId":"ch-2"}
         ]"#;
         let actions: Vec<Action> = serde_json::from_str(json).unwrap();
-        let Some(Action::ContractsUpdated { contracts }) = actions.last() else { panic!("{actions:?}") };
+        let Some(Action::ContractsUpdated { contracts }) = actions.get(actions.len() - 3) else { panic!("{actions:?}") };
         assert_eq!(contracts[0].rates[0].by_weekday["0"], 10_000.0);
+        assert_eq!(contracts[0].charges.len(), 1);
+        assert_eq!(contracts[0].deposit_target, Some(50_000.0));
         assert!(check_rates(&contracts[0].rates, &contracts[0].exceptions).is_ok());
+        assert!(check_charges(&contracts[0].charges).is_ok());
+        assert!(check_deposit_target(contracts[0].deposit_target).is_ok());
+        assert!(matches!(actions.get(actions.len() - 2), Some(Action::ChargeSaved { .. })));
+        assert!(matches!(actions.last(), Some(Action::ChargeRemoved { .. })));
     }
 
     #[test]
@@ -1982,5 +2085,16 @@ mod tests {
         assert!(money(1e20).is_err());
         assert_eq!(money(25_000.5).unwrap().to_string(), "25000.5");
         assert!(check_rates(&[], &[]).is_err());
+        let day = NaiveDate::from_ymd_opt(2026, 4, 16).unwrap();
+        assert!(check_charges(&[ExtraCharge { id: "c1".into(), date: day, amount: 0.0, reason: "Patios".into() }]).is_err());
+        assert!(check_charges(&[ExtraCharge { id: "c1".into(), date: day, amount: 12000.0, reason: "  ".into() }]).is_err());
+        assert!(check_charges(&[
+            ExtraCharge { id: "dup".into(), date: day, amount: 12000.0, reason: "A".into() },
+            ExtraCharge { id: "dup".into(), date: day, amount: 5000.0, reason: "B".into() },
+        ]).is_err());
+        assert!(check_deposit_target(Some(0.0)).is_err());
+        assert!(check_deposit_target(Some(-10.0)).is_err());
+        assert!(check_deposit_target(Some(50_000.0)).is_ok());
+        assert!(check_deposit_target(None).is_ok());
     }
 }

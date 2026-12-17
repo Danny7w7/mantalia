@@ -40,6 +40,8 @@ export function buildTerms(draft: ContractDraft): ContractTerms {
     closedOn: null,
     rates: [{ from: startsOn, amount: amount ?? 0, byWeekday }],
     exceptions: [],
+    charges: [],
+    depositTarget: null,
   }
   switch (kind) {
     case 'daily_rental':

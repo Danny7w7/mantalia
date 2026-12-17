@@ -269,6 +269,17 @@ pub struct RateException {
     pub reason: Option<String>,
 }
 
+/// Un cobro adicional ligado al contrato (daños, patios, multas, repuestos, etc.).
+/// Suma a la deuda del conductor sin alterar las tarifas ni contar como ingreso hasta que se pague.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExtraCharge {
+    pub id: String,
+    pub date: NaiveDate,
+    pub amount: f64,
+    pub reason: String,
+}
+
 #[derive(Debug, Clone, FromRow, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Contract {
@@ -284,7 +295,13 @@ pub struct Contract {
     #[serde(default)]
     pub total_installments: Option<i32>,
     pub rates: Json<Vec<Rate>>,
+    #[serde(default)]
     pub exceptions: Json<Vec<RateException>>,
+    #[serde(default)]
+    pub charges: Json<Vec<ExtraCharge>>,
+    /// Depósito acordado como garantía reembolsable; `None` si no se pactó un tope.
+    #[serde(default)]
+    pub deposit_target: Option<f64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -730,7 +747,7 @@ pub struct Scope<'a> {
 }
 
 const CONTRACT_COLUMNS: &str = "id, vehicle_id, driver_id, kind, frequency, starts_on, ends_on, closed_on,
-    total_installments, rates, exceptions";
+    total_installments, rates, exceptions, charges, deposit_target::float8 AS deposit_target";
 
 pub async fn contracts(c: &mut PgConnection, s: &Scope<'_>) -> sqlx::Result<Vec<Contract>> {
     sqlx::query_as::<_, Contract>(&format!(

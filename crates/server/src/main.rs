@@ -151,6 +151,8 @@ fn router(state: AppState) -> Router {
         .route("/api/v1/drivers/{id}", get(v1::get_driver).patch(v1::patch_driver).delete(members::delete))
         .route("/api/v1/contracts", get(v1::list_contracts).post(v1::create_contract))
         .route("/api/v1/contracts/{id}", get(v1::get_contract).patch(v1::patch_contract))
+        .route("/api/v1/contracts/{id}/charges", post(v1::create_contract_charge))
+        .route("/api/v1/contracts/{id}/charges/{charge_id}", delete(v1::delete_contract_charge))
         .route("/api/v1/payments", get(v1::list_payments).post(v1::create_payment))
         .route("/api/v1/payments/{id}", patch(v1::patch_payment).delete(v1::delete_payment))
         .route("/api/v1/expenses", get(v1::list_expenses).post(v1::create_expense))

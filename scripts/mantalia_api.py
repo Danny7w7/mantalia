@@ -327,6 +327,15 @@ def build_parser() -> argparse.ArgumentParser:
     ccl = csub.add_parser("cerrar")
     ccl.add_argument("id")
     ccl.add_argument("--fecha", required=True, help="AAAA-MM-DD")
+    ccha = csub.add_parser("cobro-agregar", help="Agrega o corrige un cobro adicional en un contrato (abierto o cerrado)")
+    ccha.add_argument("id", help="UUID del contrato")
+    ccha.add_argument("--fecha", required=True, help="AAAA-MM-DD (puede ser anterior al inicio del contrato)")
+    ccha.add_argument("--monto", type=float, required=True)
+    ccha.add_argument("--motivo", required=True)
+    ccha.add_argument("--cobro-id", help="Identificador opcional (para actualizar o usar id fijo)")
+    cchd = csub.add_parser("cobro-borrar", help="Elimina un cobro adicional de un contrato")
+    cchd.add_argument("id", help="UUID del contrato")
+    cchd.add_argument("cobro_id", help="Identificador del cobro adicional")
 
     # Pagos
     pay = sub.add_parser("pagos", help="Gestionar pagos e ingresos")
@@ -672,6 +681,18 @@ def main(argv: list[str] | None = None) -> None:
             print_json(req("PATCH", f"/api/v1/contracts/{args.id}", payload=body))
         elif args.action == "cerrar":
             print_json(req("PATCH", f"/api/v1/contracts/{args.id}", payload={"closeOn": args.fecha}))
+        elif args.action == "cobro-agregar":
+            payload: dict[str, Any] = {
+                "date": args.fecha,
+                "amount": args.monto,
+                "reason": args.motivo,
+            }
+            if args.cobro_id:
+                payload["id"] = args.cobro_id
+            print_json(req("POST", f"/api/v1/contracts/{args.id}/charges", payload=payload))
+        elif args.action == "cobro-borrar":
+            req("DELETE", f"/api/v1/contracts/{args.id}/charges/{args.cobro_id}")
+            print(f"Cobro adicional {args.cobro_id} eliminado del contrato {args.id}.")
         return
 
     if args.cmd == "pagos":

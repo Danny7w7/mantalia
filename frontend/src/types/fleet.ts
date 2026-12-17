@@ -91,6 +91,14 @@ export interface RateException {
   reason: string | null
 }
 
+/** Un cobro adicional ligado al contrato (daños, patios, multas, repuestos, etc.). */
+export interface ExtraCharge {
+  id: string
+  date: ISODate
+  amount: number
+  reason: string
+}
+
 interface TermsBase {
   startsOn: ISODate
   /** Último día que se cobra. `null` mientras el contrato siga abierto. */
@@ -100,6 +108,10 @@ interface TermsBase {
   rates: Rate[]
   /** Si dos coinciden en un día, manda la última que se agregó. */
   exceptions: RateException[]
+  /** Cobros adicionales fuera de la tarifa (daños, patios, multas, etc.). */
+  charges?: ExtraCharge[]
+  /** Depósito acordado como garantía reembolsable; `null` si no se pactó un tope. */
+  depositTarget?: number | null
 }
 
 /** Alquiler por día, sin fecha de terminación. */

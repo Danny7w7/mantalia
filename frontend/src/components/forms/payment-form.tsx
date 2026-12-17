@@ -26,7 +26,7 @@ const sum = (charges: Charge[]) => charges.reduce((total, c) => total + c.amount
 
 /** Las próximas `count` cuotas que faltan, con el valor que tenga cada una. */
 const nextCharges = ({ contract, finance }: ContractAccount, count: number) =>
-  uncoveredCharges(contract, finance.totalPaid, count)
+  uncoveredCharges(contract, finance.feeCovered, count)
 
 /** Lo pendiente o, si está al día, la próxima cuota. */
 function suggestedAmount(account: ContractAccount | undefined): number | null {
@@ -34,11 +34,19 @@ function suggestedAmount(account: ContractAccount | undefined): number | null {
   return account.finance.balance || sum(nextCharges(account, 1)) || null
 }
 
-function quickAmounts(account: ContractAccount) {
+function quickAmounts(account: ContractAccount, isDeposit: boolean) {
   const { contract, finance } = account
+  if (isDeposit) {
+    return finance.depositRemaining > 0
+      ? [{ label: 'Completar depósito', amount: finance.depositRemaining }]
+      : []
+  }
   const all = [
     { label: 'Todo lo pendiente', amount: finance.balance },
     { label: 'Solo la mora', amount: finance.overdueAmount },
+    ...(finance.extraBalance > 0
+      ? [{ label: 'Cobros adicionales', amount: finance.extraBalance }]
+      : []),
   ]
   // Un contrato cerrado ya no genera cuotas que se puedan adelantar.
   if (contract.closedOn === null) {
@@ -54,10 +62,18 @@ function quickAmounts(account: ContractAccount) {
   )
 }
 
-function resultText(after: FinanceSummary | null): string {
+function resultText(after: FinanceSummary | null, isDeposit = false): string {
   if (!after) return 'sin cuota definida'
+  if (isDeposit) {
+    if (after.depositTarget !== null) {
+      return after.depositRemaining > 0
+        ? `depósito en ${formatMoney(after.deposit)} de ${formatMoney(after.depositTarget)} (faltan ${formatMoney(after.depositRemaining)})`
+        : `depósito completo (${formatMoney(after.deposit)})`
+    }
+    return `depósito acumulado de ${formatMoney(after.deposit)}`
+  }
   if (after.overdueAmount > 0) return `quedan ${formatMoney(after.balance)} pendientes`
-  if (after.dueToday > 0) return `al día; faltan ${formatMoney(after.dueToday)} de la cuota de hoy`
+  if (after.dueToday > 0) return `al día; faltan ${formatMoney(after.dueToday)} de hoy`
   if (!after.nextDueOn) return 'sin cuotas pendientes'
   return `al día; próxima cuota el ${formatDate(after.nextDueOn)}`
 }
@@ -78,6 +94,7 @@ export function PaymentForm({ vehicleId, contractId, onDone }: PaymentFormProps)
   const unit = payable.find((u) => u.vehicle.id === selectedId)
   const account = accountOf(unit)
   const [amount, setAmount] = useState(() => suggestedAmount(account))
+  const [target, setTarget] = useState<'regular' | 'deposit'>('regular')
   const [paidOn, setPaidOn] = useState(today)
   const [method, setMethod] = useState<PaymentMethod>('cash')
   const [odometer, setOdometer] = useState<number | null>(null)
@@ -86,7 +103,9 @@ export function PaymentForm({ vehicleId, contractId, onDone }: PaymentFormProps)
   const [submitted, setSubmitted] = useState(false)
 
   const contract = account?.contract
-  const remaining = account?.finance.remaining ?? Infinity
+  const canDeposit = contract !== undefined && contract.closedOn === null
+  const isDeposit = canDeposit && target === 'deposit'
+  const remaining = isDeposit ? Infinity : (account?.finance.remaining ?? Infinity)
   const driverId = contract?.driverId ?? unit?.vehicle.driverId ?? null
 
   const errors = {
@@ -113,6 +132,7 @@ export function PaymentForm({ vehicleId, contractId, onDone }: PaymentFormProps)
           paidOn,
           method,
           reference: reference.trim() || null,
+          ...(isDeposit && { isDeposit: true }),
           ...(odometer !== null && { odometer }),
         }
       : null
@@ -128,8 +148,12 @@ export function PaymentForm({ vehicleId, contractId, onDone }: PaymentFormProps)
     const saved = { ...payment, id: newId() }
     dispatch({ type: 'payment/added', payment: saved })
     attach(saved.id, files)
-    toast.success(`Pago de ${formatMoney(saved.amount)} registrado`, {
-      description: `${unit.vehicle.plate} · ${resultText(after)}`,
+    toast.success(
+      isDeposit
+        ? `Abono al depósito de ${formatMoney(saved.amount)} registrado`
+        : `Pago de ${formatMoney(saved.amount)} registrado`,
+      {
+        description: `${unit.vehicle.plate} · ${resultText(after, isDeposit)}`,
       action: {
         label: 'Deshacer',
         onClick: () =>
@@ -155,6 +179,7 @@ export function PaymentForm({ vehicleId, contractId, onDone }: PaymentFormProps)
               value={selectedId}
               onChange={(id) => {
                 setSelectedId(id)
+                setTarget('regular')
                 setOdometer(null)
                 setAmount(suggestedAmount(accountOf(payable.find((u) => u.vehicle.id === id))))
               }}
@@ -179,6 +204,28 @@ export function PaymentForm({ vehicleId, contractId, onDone }: PaymentFormProps)
           </div>
         )}
 
+        {canDeposit && account && (
+          <div className="space-y-1.5">
+            <p className="text-xs font-medium text-ink-secondary">Aplicar a</p>
+            <SegmentedControl
+              label="Aplicar a"
+              value={target}
+              onChange={(next) => {
+                setTarget(next)
+                setAmount(
+                  next === 'deposit'
+                    ? account.finance.depositRemaining || null
+                    : suggestedAmount(account),
+                )
+              }}
+              options={[
+                { value: 'regular', label: 'Cuotas y cobros' },
+                { value: 'deposit', label: 'Depósito' },
+              ]}
+            />
+          </div>
+        )}
+
         <Field label="Valor" error={submitted && errors.amount}>
           {(control) => (
             <NumberInput
@@ -191,9 +238,9 @@ export function PaymentForm({ vehicleId, contractId, onDone }: PaymentFormProps)
             />
           )}
         </Field>
-        {account && (
+        {account && quickAmounts(account, isDeposit).length > 0 && (
           <div className="flex flex-wrap gap-2">
-            {quickAmounts(account).map((quick) => (
+            {quickAmounts(account, isDeposit).map((quick) => (
               <button
                 key={quick.label}
                 type="button"
@@ -273,10 +320,10 @@ export function PaymentForm({ vehicleId, contractId, onDone }: PaymentFormProps)
           onDiscard={(file) => setFiles(files.filter((f) => f !== file))}
         />
       </div>
-      <FormFooter submit="Registrar pago">
+      <FormFooter submit={isDeposit ? 'Registrar abono al depósito' : 'Registrar pago'}>
         {after && (
           <p className="text-xs tabular-nums text-ink-secondary" aria-live="polite">
-            Después del pago: <span className="text-ink">{resultText(after)}</span>
+            Después del pago: <span className="text-ink">{resultText(after, isDeposit)}</span>
           </p>
         )}
       </FormFooter>

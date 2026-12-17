@@ -63,7 +63,7 @@ python -X utf8 scripts/mantalia_api.py resumen
 | `GET` | `/api/v1/health` | Verifica la clave y devuelve cuenta, miembro, perfil, permisos y fecha local. |
 | `GET` | `/api/v1/summary` | Resumen compacto: conteos, vehículos activos, alertas (documentos y planes vencidos/próximos) y totales del mes. |
 | `GET` | `/api/v1/fleet` | Snapshot completo de la flota (vehículos, conductores, contratos, pagos, gastos, repostajes, mantenimiento, planes, documentos, lecturas, rutas, catálogos y adjuntos). |
-| `POST` | `/api/v1/actions` | Lote atómico (todo o nada) con cualquiera de las acciones de `POST /api/fleet/actions`, con `Idempotency-Key`. |
+| `POST` | `/api/v1/actions` | Lote atómico (todo o nada) con cualquiera de las acciones de `POST /api/fleet/actions` (incluye `contract/started` con `charges`/`depositTarget`, `contracts/updated`, `charge/saved` y `charge/removed`), con `Idempotency-Key`. |
 
 ### Vehículos
 
@@ -85,9 +85,11 @@ python -X utf8 scripts/mantalia_api.py resumen
 | `PATCH` | `/api/v1/drivers/{id}` | Edición parcial del conductor. |
 | `DELETE` | `/api/v1/drivers/{id}` | Elimina el miembro/conductor (si no tiene contratos). |
 | `GET` | `/api/v1/contracts` | Lista contratos (`?vehicleId=...&driverId=...&status=open\|closed\|all`). |
-| `POST` | `/api/v1/contracts` | Abre contrato (`vehicleId`, `driverId`, `kind`: `daily_rental\|rent_to_own\|lease`, `frequency`: `daily\|weekly\|biweekly\|monthly`, `startsOn`, `rates`, opcionales `endsOn`, `totalInstallments`, `exceptions`, `deposit`). |
+| `POST` | `/api/v1/contracts` | Abre contrato (`vehicleId`, `driverId`, `kind`: `daily_rental\|rent_to_own\|lease`, `frequency`: `daily\|weekly\|biweekly\|monthly`, `startsOn`, `rates`, opcionales `endsOn`, `totalInstallments`, `exceptions`, `charges`, `depositTarget`, `deposit`). |
 | `GET` | `/api/v1/contracts/{id}` | Detalle del contrato y sus pagos. |
-| `PATCH` | `/api/v1/contracts/{id}` | Actualiza `rates`/`exceptions` y/o cierra el contrato con `closeOn: "AAAA-MM-DD"`. |
+| `PATCH` | `/api/v1/contracts/{id}` | Actualiza `rates`, `exceptions`, `charges`, `depositTarget` y/o cierra el contrato con `closeOn: "AAAA-MM-DD"`. |
+| `POST` | `/api/v1/contracts/{id}/charges` | Agrega o corrige un cobro adicional (`date`, `amount`, `reason`, opcional `id`) en un contrato abierto o cerrado. Acepta fechas anteriores al inicio del contrato. |
+| `DELETE` | `/api/v1/contracts/{id}/charges/{charge_id}` | Elimina un cobro adicional de un contrato (abierto o cerrado). |
 
 ### Finanzas, combustible y operación
 
@@ -132,7 +134,92 @@ python -X utf8 scripts/mantalia_api.py resumen
 | `GET` | `/api/v1/files` | Uso de almacenamiento y lista de adjuntos (solo admin). |
 | `GET` | `/api/v1/changes` | Últimos 300 cambios de auditoría (solo admin). |
 
-## 5. Formato de errores
+## 5. Cobros adicionales y depósito acordado en contratos
+
+Los contratos admiten dos campos adicionales (opcionales para compatibilidad con lotes existentes):
+
+- **`charges`**: lista de cobros adicionales fuera de la tarifa (daños, patios, multas, repuestos, etc.).
+  - Cada elemento tiene `id` (texto único dentro del contrato, máx. 120 caracteres), `date` (`AAAA-MM-DD`), `amount` (`> 0`) y `reason` (obligatorio, máx. 200 caracteres).
+  - Se suman a la deuda del conductor desde su fecha (`date <= hoy`) **sin alterar las cuotas esperadas de tarifa ni contar como ingreso hasta que se paguen**.
+  - **Aceptan fechas anteriores al inicio del contrato** (`date < startsOn`) y se pueden crear, editar o borrar tanto en contratos **abiertos como cerrados**.
+- **`depositTarget`**: valor opcional (`> 0` o `null`) del depósito acordado como garantía reembolsable.
+  - Los abonos al depósito se registran como pagos normales con `"isDeposit": true` (`payment/added` o `POST /api/v1/payments`).
+  - Mientras el contrato está abierto, el depósito se muestra con su avance (`abonado` / `faltante`) sin generar mora; al cerrar el contrato se descuenta de la deuda final (o queda a favor del conductor).
+
+### Uso en `POST /api/v1/actions`
+
+Dentro de `contract/started` (o `contracts/updated`):
+
+```json
+[
+  {
+    "type": "contract/started",
+    "deposit": null,
+    "contract": {
+      "id": "018f0000-0000-7000-8000-000000000010",
+      "vehicleId": "018f0000-0000-7000-8000-000000000001",
+      "driverId": "018f0000-0000-7000-8000-000000000002",
+      "kind": "daily_rental",
+      "frequency": "daily",
+      "startsOn": "2026-06-01",
+      "endsOn": null,
+      "closedOn": null,
+      "totalInstallments": null,
+      "rates": [{ "from": "2026-06-01", "amount": 22000, "byWeekday": { "0": 11000 } }],
+      "exceptions": [],
+      "charges": [
+        { "id": "patios-2026-04-16", "date": "2026-04-16", "amount": 127000, "reason": "Patios" },
+        { "id": "direccional-2026-11-04", "date": "2026-11-04", "amount": 12000, "reason": "Direccional partido" }
+      ],
+      "depositTarget": 50000
+    }
+  }
+]
+```
+
+Acciones incrementales sobre un contrato existente (abierto o cerrado):
+
+```json
+[
+  {
+    "type": "charge/saved",
+    "contractId": "018f0000-0000-7000-8000-000000000010",
+    "charge": {
+      "id": "patios-2026-04-16",
+      "date": "2026-04-16",
+      "amount": 127000,
+      "reason": "Patios"
+    }
+  },
+  {
+    "type": "charge/removed",
+    "contractId": "018f0000-0000-7000-8000-000000000010",
+    "chargeId": "patios-2026-04-16"
+  }
+]
+```
+
+> `charge/saved` crea el cobro si `charge.id` no existe en el contrato o lo actualiza si ya existe.
+
+### Uso en endpoints REST y CLI
+
+```http
+POST /api/v1/contracts/{id}/charges
+Content-Type: application/json
+
+{ "id": "patios-2026-04-16", "date": "2026-04-16", "amount": 127000, "reason": "Patios" }
+```
+
+```http
+DELETE /api/v1/contracts/{id}/charges/{charge_id}
+```
+
+```powershell
+python -X utf8 scripts/mantalia_api.py contratos cobro-agregar <contract_id> --fecha 2026-04-16 --monto 127000 --motivo "Patios" --cobro-id patios-2026-04-16
+python -X utf8 scripts/mantalia_api.py contratos cobro-borrar <contract_id> patios-2026-04-16
+```
+
+## 6. Formato de errores
 
 Todas las respuestas de error de `/api/v1/*` siguen el formato:
 

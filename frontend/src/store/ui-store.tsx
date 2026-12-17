@@ -45,6 +45,10 @@ export type ModalState =
   | { kind: 'contract-close'; vehicleId: string }
   | { kind: 'rate'; vehicleId: string }
   | { kind: 'day-rate'; vehicleId?: string; date?: ISODate }
+  /** Con `chargeId` se corrige o elimina uno que ya existe. Funciona en contratos abiertos o cerrados. */
+  | { kind: 'extra-charge'; contractId: string; chargeId?: string }
+  /** Define o ajusta el depósito acordado en un contrato. */
+  | { kind: 'deposit-target'; contractId: string }
 
 interface UiStore {
   /** Texto del buscador global: filtra la vista actual por placa o conductor. */

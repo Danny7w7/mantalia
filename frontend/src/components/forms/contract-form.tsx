@@ -37,6 +37,7 @@ export function ContractForm({ vehicleId, onDone }: { vehicleId?: string; onDone
   const [name, setName] = useState('')
   const [phone, setPhone] = useState('')
   const [draft, setDraft] = useState(() => newContractDraft(today))
+  const [depositTarget, setDepositTarget] = useState<number | null>(null)
   const [deposit, setDeposit] = useState<number | null>(null)
   const [submitted, setSubmitted] = useState(false)
 
@@ -66,6 +67,7 @@ export function ContractForm({ vehicleId, onDone }: { vehicleId?: string; onDone
     if (!driver) return
     const contract: Contract = {
       ...buildTerms(draft),
+      depositTarget: depositTarget && depositTarget > 0 ? depositTarget : null,
       id: newId(),
       vehicleId: unit.vehicle.id,
       driverId: driver.id,
@@ -160,14 +162,29 @@ export function ContractForm({ vehicleId, onDone }: { vehicleId?: string; onDone
           )}
         </div>
         <ContractFields draft={draft} onChange={setDraft} errors={shown} />
-        <Field
-          label="Depósito (opcional)"
-          hint="Queda como garantía y se descuenta de la deuda al cerrar el contrato."
-        >
-          {(control) => (
-            <NumberInput {...control} unit="money" value={deposit} onChange={setDeposit} />
-          )}
-        </Field>
+        <div className="space-y-1.5">
+          <div className="grid grid-cols-2 gap-3">
+            <Field label="Depósito acordado (opcional)">
+              {(control) => (
+                <NumberInput
+                  {...control}
+                  unit="money"
+                  value={depositTarget}
+                  onChange={setDepositTarget}
+                />
+              )}
+            </Field>
+            <Field label="Abono inicial (opcional)">
+              {(control) => (
+                <NumberInput {...control} unit="money" value={deposit} onChange={setDeposit} />
+              )}
+            </Field>
+          </div>
+          <p className="text-xs text-ink-secondary">
+            Garantía reembolsable: se descuenta de la deuda al cerrar. Puedes registrar más abonos
+            después.
+          </p>
+        </div>
       </div>
       <FormFooter submit="Asignar conductor">
         {owed > 0 && (
