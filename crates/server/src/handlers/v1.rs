@@ -357,21 +357,26 @@ pub async fn summary(State(state): State<AppState>, ctx: Result<Ctx, AppError>) 
     }
 
     let in_month = |d: NaiveDate| d.year() == today.year() && d.month() == today.month();
-    let payments_month: f64 = data.payments.iter().filter(|p| in_month(p.paid_on)).map(|p| p.amount).sum();
+    let payments_month: f64 =
+        data.payments.iter().filter(|p| in_month(p.paid_on)).map(|p| p.amount).fold(0.0, |a, b| a + b);
     let expenses_month: f64 = data
         .expenses
         .iter()
         .filter(|e| in_month(e.spent_on))
-        .map(|e| (e.items.iter().map(|i| i.amount).sum::<f64>() - e.details.discount).max(0.0))
-        .sum();
+        .map(|e| (e.items.iter().map(|i| i.amount).fold(0.0, |a, b| a + b) - e.details.discount).max(0.0))
+        .fold(0.0, |a, b| a + b);
     let refuels_month: f64 = data
         .refuels
         .iter()
         .filter(|r| in_month(r.filled_on))
-        .map(|r| (r.lines.iter().map(|l| l.total).sum::<f64>() - r.details.discount).max(0.0))
-        .sum();
-    let maintenance_month: f64 =
-        data.maintenance_logs.iter().filter(|m| in_month(m.performed_on)).map(|m| m.cost).sum();
+        .map(|r| (r.lines.iter().map(|l| l.total).fold(0.0, |a, b| a + b) - r.details.discount).max(0.0))
+        .fold(0.0, |a, b| a + b);
+    let maintenance_month: f64 = data
+        .maintenance_logs
+        .iter()
+        .filter(|m| in_month(m.performed_on))
+        .map(|m| m.cost)
+        .fold(0.0, |a, b| a + b);
 
     Ok(Json(json!({
         "today": today,

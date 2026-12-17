@@ -281,6 +281,8 @@ export interface FleetKpis {
   contracts: number
   today: Collection
   month: Collection
+  dueTodayAmount: number
+  dueTodayCount: number
   overdueAmount: number
   overdueDrivers: number
   status: Record<OperationalStatus, number>
@@ -314,8 +316,18 @@ export function overdueAccounts(
     .sort((a, b) => b.account.finance.overdueDays - a.account.finance.overdueDays)
 }
 
+/** Quién tiene parte de la cuota de hoy sin cubrir, aunque además esté en mora. */
+export function dueTodayAccounts(
+  units: FleetUnit[],
+): { unit: FleetUnit; account: ContractAccount }[] {
+  return units
+    .flatMap((unit) => unitAccounts(unit).map((account) => ({ unit, account })))
+    .filter(({ account }) => account.finance.dueToday > 0)
+}
+
 export function fleetKpis(units: FleetUnit[], today: ISODate): FleetKpis {
   const overdue = overdueAccounts(units)
+  const dueToday = dueTodayAccounts(units)
   const documents = units.flatMap((u) => u.documents)
   const plans = units.flatMap((u) => u.plans)
   const count = (items: { tone: StatusTone }[], tone: StatusTone) =>
@@ -328,6 +340,8 @@ export function fleetKpis(units: FleetUnit[], today: ISODate): FleetKpis {
     contracts: units.flatMap(unitAccounts).length,
     today: collection(units, today, today),
     month: collection(units, startOfMonth(today), today),
+    dueTodayAmount: dueToday.reduce((sum, { account }) => sum + account.finance.dueToday, 0),
+    dueTodayCount: dueToday.length,
     overdueAmount: overdue.reduce((sum, { account }) => sum + account.finance.overdueAmount, 0),
     overdueDrivers: new Set(overdue.map(({ account }) => account.contract.driverId)).size,
     status,
@@ -352,7 +366,7 @@ export interface Radar {
   critical: RadarItem[]
   /** Lo que vence antes primero. */
   upcoming: RadarItem[]
-  /** Cuotas de hoy sin cubrir. Los conductores en mora ya salen en `critical`. */
+  /** Cuotas de hoy sin cubrir, también de conductores con cuotas anteriores en mora. */
   chargesToday: RadarItem[]
   /** Cuotas de hoy ya cubiertas. */
   chargesDone: number
@@ -374,20 +388,22 @@ export function buildRadar(units: FleetUnit[]): Radar {
   let chargesDone = 0
 
   for (const unit of units) {
-    const { vehicle, driver, finance, documents, plans } = unit
-    if (finance?.status === 'current' && finance.chargedToday > 0) {
-      if (finance.dueToday > 0) {
-        chargesToday.push({
-          id: `charge-${vehicle.id}`,
-          kind: 'payment',
-          unit,
-          driver,
-          title: 'Cuota de hoy',
-          amount: finance.dueToday,
-          days: 0,
-        })
-      } else {
-        chargesDone++
+    const { documents, plans } = unit
+    for (const { contract, driver, finance } of unitAccounts(unit)) {
+      if (finance.chargedToday > 0) {
+        if (finance.dueToday > 0) {
+          chargesToday.push({
+            id: `charge-${contract.id}`,
+            kind: 'payment',
+            unit,
+            driver,
+            title: 'Cuota de hoy',
+            amount: finance.dueToday,
+            days: 0,
+          })
+        } else {
+          chargesDone++
+        }
       }
     }
     for (const status of documents.filter(needsAttention)) {

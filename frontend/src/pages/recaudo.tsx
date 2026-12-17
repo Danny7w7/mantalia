@@ -244,7 +244,6 @@ export default function Recaudo() {
   const { query } = useUi()
   const kpis = fleetKpis(units, today)
   const found = units.filter((unit) => unitMatchesQuery(unit, query))
-  const pending = units.filter((u) => u.finance?.status === 'current' && u.finance.dueToday > 0)
 
   return (
     <div className="space-y-5">
@@ -264,20 +263,14 @@ export default function Recaudo() {
         <KpiCard
           label="Por cobrar hoy"
           icon={CalendarCheck}
-          value={
-            kpis.contracts === 0 ? (
-              '—'
-            ) : (
-              <CurrencyText
-                value={pending.reduce((sum, u) => sum + (u.finance?.dueToday ?? 0), 0)}
-              />
-            )
-          }
+          value={kpis.contracts === 0 ? '—' : <CurrencyText value={kpis.dueTodayAmount} />}
         >
-          {pending.length > 0 ? (
-            `${plural(pending.length, 'cuota', 'cuotas')} de hoy sin registrar`
+          {kpis.dueTodayCount > 0 ? (
+            `${plural(kpis.dueTodayCount, 'cuota', 'cuotas')} de hoy sin registrar`
           ) : kpis.contracts === 0 ? (
             'Sin cuotas definidas no se puede calcular'
+          ) : kpis.today.expected === 0 ? (
+            'Sin cuotas programadas para hoy'
           ) : (
             <span className="text-active">Todas las cuotas de hoy están cubiertas</span>
           )}

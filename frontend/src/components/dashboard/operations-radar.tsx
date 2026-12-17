@@ -140,7 +140,11 @@ export function OperationsRadar({ radar, showCharges }: OperationsRadarProps) {
           title="Cobros de hoy"
           tone="active"
           items={radar.chargesToday}
-          empty="No queda ningún cobro de hoy"
+          empty={
+            radar.chargesDone > 0
+              ? 'No queda ningún cobro de hoy'
+              : 'Sin cuotas programadas para hoy'
+          }
           footer={
             radar.chargesDone > 0 &&
             `${plural(radar.chargesDone, 'cuota de hoy ya está cubierta', 'cuotas de hoy ya están cubiertas')}`

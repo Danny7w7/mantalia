@@ -392,10 +392,37 @@ describe('tablero', () => {
 
       const radar = buildRadar(units)
       expect(radar.critical).toHaveLength(5)
-      expect(radar.chargesToday).toHaveLength(2)
+      expect(radar.chargesToday).toHaveLength(4)
       expect(radar.chargesDone).toBeGreaterThan(0)
+      expect(kpis.dueTodayCount).toBe(4)
+      expect(kpis.dueTodayAmount).toBe(255_000)
     },
   )
+
+  it('cuenta la cuota de hoy en por cobrar y en el radar aunque el conductor esté en mora', () => {
+    const base = buildSeed(TODAY)
+    const debtor = unit(base, 'TRQ-915')
+    const single: FleetData = {
+      ...base,
+      vehicles: [debtor.vehicle],
+      drivers: debtor.driver ? [debtor.driver] : [],
+      contracts: debtor.contract ? [debtor.contract] : [],
+      payments: debtor.payments,
+      maintenanceLogs: [],
+      maintenancePlans: [],
+      documents: [],
+    }
+    const units = buildUnits(single, TODAY)
+    const kpis = fleetKpis(units, TODAY)
+    expect(kpis.overdueAmount).toBe(225_000)
+    expect(kpis.dueTodayAmount).toBe(75_000)
+    expect(kpis.dueTodayCount).toBe(1)
+
+    const radar = buildRadar(units)
+    expect(radar.critical).toMatchObject([{ kind: 'payment', amount: 225_000 }])
+    expect(radar.chargesToday).toMatchObject([{ kind: 'payment', amount: 75_000 }])
+    expect(radar.chargesDone).toBe(0)
+  })
 
   it('busca por placa sin guion y por nombre sin tildes', () => {
     const units = buildUnits(buildSeed(TODAY), TODAY)

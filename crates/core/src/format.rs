@@ -219,11 +219,13 @@ impl MoneyFormat {
         self.format_with(value, decimals)
     }
     pub fn format_with(&self, value: Decimal, decimals: u32) -> String {
-        let n = number(value, decimals, self.number);
+        let rounded = value.round_dp_with_strategy(decimals, RoundingStrategy::MidpointAwayFromZero);
+        let sign = if rounded.is_sign_negative() && !rounded.is_zero() { "-" } else { "" };
+        let n = number(rounded.abs(), decimals, self.number);
         match self.display {
-            CurrencyDisplay::CodeAfter => format!("{n}\u{a0}{}", self.currency),
-            CurrencyDisplay::CodeBefore => format!("{}\u{a0}{n}", self.currency),
-            CurrencyDisplay::SymbolBefore => format!("{}\u{a0}{n}", currency_symbol(&self.currency)),
+            CurrencyDisplay::CodeAfter => format!("{sign}{n}\u{a0}{}", self.currency),
+            CurrencyDisplay::CodeBefore => format!("{sign}{}\u{a0}{n}", self.currency),
+            CurrencyDisplay::SymbolBefore => format!("{sign}{}\u{a0}{n}", currency_symbol(&self.currency)),
         }
     }
     pub fn format_f64(&self, value: f64) -> String {
@@ -330,6 +332,7 @@ mod tests {
             show_decimals: false,
         };
         assert_eq!(f.format(dec!(134000)), "134.000\u{a0}COP");
+        assert_eq!(f.format(dec!(-134000)), "-134.000\u{a0}COP");
         let usd = MoneyFormat {
             currency: "USD".into(),
             number: NumberFormat::CommaDot,
@@ -337,6 +340,15 @@ mod tests {
             show_decimals: true,
         };
         assert_eq!(usd.format(dec!(1500.5)), "$\u{a0}1,500.50");
+        assert_eq!(usd.format(dec!(-1500.5)), "-$\u{a0}1,500.50");
+        assert_eq!(usd.format(dec!(-0.001)), "$\u{a0}0.00");
+        let code_before = MoneyFormat {
+            currency: "COP".into(),
+            number: NumberFormat::DotComma,
+            display: CurrencyDisplay::CodeBefore,
+            show_decimals: false,
+        };
+        assert_eq!(code_before.format(dec!(-27)), "-COP\u{a0}27");
     }
 
     #[test]

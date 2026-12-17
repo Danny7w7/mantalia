@@ -44,6 +44,10 @@ fn card(label: &str, value: impl Into<String>, hint: impl Into<String>) -> Card 
     Card { label: label.to_string(), value: value.into(), hint: hint.into() }
 }
 
+fn count_label(n: usize, one: &str, many: &str) -> String {
+    format!("{n} {}", if n == 1 { one } else { many })
+}
+
 #[derive(Serialize)]
 pub struct Cell {
     pub text: String,
@@ -552,7 +556,7 @@ fn refuel(ctx: &Ctx, p: &Params, d: &Data, all_refuels: &[Entry]) -> Report {
     }
     let main_fuel = fuel_use.iter().max_by_key(|(_, x)| x.2).map(|(id, _)| *id);
 
-    r.cards.push(card("Total en repostajes", fmt.money(&total), format!("{count} repostajes")));
+    r.cards.push(card("Total en repostajes", fmt.money(&total), count_label(count, "repostaje", "repostajes")));
     if count > 0 {
         r.cards.push(card("Promedio por repostaje", fmt.money(&(total / Decimal::from(count))), ""));
     }
@@ -595,7 +599,7 @@ fn refuel(ctx: &Ctx, p: &Params, d: &Data, all_refuels: &[Entry]) -> Report {
     if let Some(group) = stats::main_group(&cycles) {
         let main: Vec<&CycleView> = cycles.iter().filter(|c| c.group == group).collect();
         if let Some(avg) = stats::average(&main, d.unit, fmt) {
-            r.cards.push(card("Consumo promedio", fmt.consumption_text(&avg), format!("{} ciclos de tanque lleno", main.len())));
+            r.cards.push(card("Consumo promedio", fmt.consumption_text(&avg), count_label(main.len(), "ciclo de tanque lleno", "ciclos de tanque lleno")));
         }
         let best = main.iter().max_by(|a, b| a.cycle.distance_per_unit().total_cmp(&b.cycle.distance_per_unit()));
         let worst = main.iter().min_by(|a, b| a.cycle.distance_per_unit().total_cmp(&b.cycle.distance_per_unit()));
@@ -833,7 +837,7 @@ fn costs(ctx: &Ctx, p: &Params, d: &Data, kind: EntryKind) -> Report {
     let distance = d.distance(ctx, p.from, p.to);
     let u = d.unit.label();
     let name = kind.plural();
-    r.cards.push(card(&format!("Total en {}", name.to_lowercase()), fmt.money(&total), format!("{} registros", entries.len())));
+    r.cards.push(card(&format!("Total en {}", name.to_lowercase()), fmt.money(&total), count_label(entries.len(), "registro", "registros")));
     if paid != total {
         r.cards.push(card("Cuotas del periodo", fmt.money(&paid), "Lo que vence en estas fechas"));
     }
@@ -890,7 +894,7 @@ fn routes(ctx: &Ctx, p: &Params, d: &Data) -> Report {
         r.cards.push(card("Valor de rutas", fmt.money(&refund_total), "Reembolsos (no son ingreso)"));
     }
     if !freight.is_empty() {
-        r.cards.push(card("Fletes", fmt.money(&freight_total), format!("{} fletes", freight.len())));
+        r.cards.push(card("Fletes", fmt.money(&freight_total), count_label(freight.len(), "flete", "fletes")));
     }
     if p.group == "month" {
         let mut by: BTreeMap<(i32, u32), f64> = BTreeMap::new();
