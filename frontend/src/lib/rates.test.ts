@@ -7,7 +7,7 @@ import {
   extraChargeCoverage,
   summarizeFinance,
 } from '@/lib/finance'
-import { buildRadar, buildUnits, fleetKpis } from '@/lib/fleet'
+import { buildRadar, buildUnits, fleetKpis, overdueAccounts } from '@/lib/fleet'
 import {
   chargeAmount,
   describeRate,
@@ -140,6 +140,7 @@ describe('contratos', () => {
       brand: '',
       model: '',
       year: 2021,
+      color: null,
       status: 'idle',
       odometer: 0,
       averageDailyKm: 0,
@@ -165,13 +166,28 @@ describe('contratos', () => {
       overdueAmount: 50_000,
       overdueDrivers: 1,
     })
-    expect(buildRadar(buildUnits(closed, today)).critical).toMatchObject([{ amount: 50_000 }])
+    expect(fleetKpis(buildUnits(closed, today), today, { includeClosed: false })).toMatchObject({
+      contracts: 0,
+      overdueAmount: 0,
+      overdueDrivers: 0,
+    })
+    expect(buildRadar(buildUnits(closed, today)).critical).toEqual([])
 
     const next: Contract = { ...contract, id: 'c2', driverId: 'd2', startsOn: today }
     const again = reduce(closed, { type: 'contract/started', contract: next, deposit: null })
     const [busy] = buildUnits(again, today)
     expect(busy).toMatchObject({ contract: { id: 'c2' }, vehicle: { driverId: 'd2' } })
     expect(busy?.closed).toHaveLength(1)
+    expect(fleetKpis(buildUnits(again, today), today, { includeClosed: false })).toMatchObject({
+      contracts: 1,
+      overdueAmount: 0,
+      overdueDrivers: 0,
+      dueTodayAmount: 25_000,
+      dueTodayCount: 1,
+    })
+    expect(buildRadar(buildUnits(again, today)).critical).toEqual([])
+    expect(buildRadar(buildUnits(again, today)).chargesToday).toMatchObject([{ amount: 25_000 }])
+    expect(overdueAccounts(buildUnits(again, today))).toHaveLength(1)
   })
 
   it('reparte los pagos importados entre los contratos según la fecha', () => {
@@ -185,6 +201,7 @@ describe('contratos', () => {
           brand: '',
           model: '',
           year: 2021,
+          color: null,
           status: 'active',
           odometer: 0,
           averageDailyKm: 0,

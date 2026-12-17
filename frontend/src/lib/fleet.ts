@@ -209,7 +209,7 @@ export function unitAccounts({
 export const openAccount = (unit: FleetUnit): ContractAccount | undefined =>
   unitAccounts(unit).find((account) => account.contract.closedOn === null)
 
-/** El peor estado manda: es el color del borde de la placa. */
+/** El peor estado manda: ordena las unidades por urgencia. */
 function unitTone(unit: Omit<FleetUnit, 'tone'>): StatusTone {
   const tones = [...unit.plans, ...unit.documents].map((item) => item.tone)
   if (unit.finance?.status === 'overdue' || tones.includes('danger')) return 'danger'
@@ -277,7 +277,7 @@ export interface Collection {
 }
 
 export interface FleetKpis {
-  /** Contratos abiertos y cerrados. Sin ninguno, no hay meta ni mora que calcular. */
+  /** Contratos considerados en el cálculo. Sin ninguno, no hay meta ni mora que calcular. */
   contracts: number
   today: Collection
   month: Collection
@@ -306,12 +306,24 @@ function collection(units: FleetUnit[], from: ISODate, today: ISODate): Collecti
   return { collected, expected, compliance: expected === 0 ? 1 : covered / expected }
 }
 
-/** Quién debe cuotas de días anteriores, también de contratos ya cerrados. */
+export interface AccountsScope {
+  /** Si es `false`, ignora contratos cerrados (deudas viejas de conductores inactivos). */
+  includeClosed?: boolean
+}
+
+function scopedAccounts(unit: FleetUnit, includeClosed: boolean): ContractAccount[] {
+  if (includeClosed) return unitAccounts(unit)
+  const open = openAccount(unit)
+  return open ? [open] : []
+}
+
+/** Quién debe cuotas de días anteriores; por defecto incluye también contratos cerrados. */
 export function overdueAccounts(
   units: FleetUnit[],
+  { includeClosed = true }: AccountsScope = {},
 ): { unit: FleetUnit; account: ContractAccount }[] {
   return units
-    .flatMap((unit) => unitAccounts(unit).map((account) => ({ unit, account })))
+    .flatMap((unit) => scopedAccounts(unit, includeClosed).map((account) => ({ unit, account })))
     .filter(({ account }) => account.finance.status === 'overdue')
     .sort((a, b) => b.account.finance.overdueDays - a.account.finance.overdueDays)
 }
@@ -319,15 +331,20 @@ export function overdueAccounts(
 /** Quién tiene parte de la cuota de hoy sin cubrir, aunque además esté en mora. */
 export function dueTodayAccounts(
   units: FleetUnit[],
+  { includeClosed = true }: AccountsScope = {},
 ): { unit: FleetUnit; account: ContractAccount }[] {
   return units
-    .flatMap((unit) => unitAccounts(unit).map((account) => ({ unit, account })))
+    .flatMap((unit) => scopedAccounts(unit, includeClosed).map((account) => ({ unit, account })))
     .filter(({ account }) => account.finance.dueToday > 0)
 }
 
-export function fleetKpis(units: FleetUnit[], today: ISODate): FleetKpis {
-  const overdue = overdueAccounts(units)
-  const dueToday = dueTodayAccounts(units)
+export function fleetKpis(
+  units: FleetUnit[],
+  today: ISODate,
+  { includeClosed = true }: AccountsScope = {},
+): FleetKpis {
+  const overdue = overdueAccounts(units, { includeClosed })
+  const dueToday = dueTodayAccounts(units, { includeClosed })
   const documents = units.flatMap((u) => u.documents)
   const plans = units.flatMap((u) => u.plans)
   const count = (items: { tone: StatusTone }[], tone: StatusTone) =>
@@ -337,7 +354,7 @@ export function fleetKpis(units: FleetUnit[], today: ISODate): FleetKpis {
   for (const { vehicle } of units) status[vehicle.status]++
 
   return {
-    contracts: units.flatMap(unitAccounts).length,
+    contracts: units.flatMap((u) => scopedAccounts(u, includeClosed)).length,
     today: collection(units, today, today),
     month: collection(units, startOfMonth(today), today),
     dueTodayAmount: dueToday.reduce((sum, { account }) => sum + account.finance.dueToday, 0),
@@ -372,8 +389,9 @@ export interface Radar {
   chargesDone: number
 }
 
+/** Radar operativo del panel principal: solo considera contratos activos. */
 export function buildRadar(units: FleetUnit[]): Radar {
-  const dated: RadarItem[] = overdueAccounts(units).map(
+  const dated: RadarItem[] = overdueAccounts(units, { includeClosed: false }).map(
     ({ unit, account: { contract, driver, finance } }) => ({
       id: `payment-${contract.id}`,
       kind: 'payment',
@@ -394,7 +412,9 @@ export function buildRadar(units: FleetUnit[]): Radar {
 
   for (const unit of units) {
     const { documents, plans } = unit
-    for (const { contract, driver, finance } of unitAccounts(unit)) {
+    const active = openAccount(unit)
+    if (active) {
+      const { contract, driver, finance } = active
       if (finance.chargedToday + finance.extraToday > 0) {
         if (finance.dueToday > 0) {
           chargesToday.push({

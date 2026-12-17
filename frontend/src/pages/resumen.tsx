@@ -7,7 +7,7 @@ import { useFleet } from '@/store/fleet-store'
 
 export function Resumen() {
   const { units, today } = useFleet()
-  const kpis = fleetKpis(units, today)
+  const kpis = fleetKpis(units, today, { includeClosed: false })
   return (
     <div className="space-y-5">
       <Onboarding />
