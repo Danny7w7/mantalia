@@ -9,6 +9,7 @@ Tu trabajo es consultar y modificar la flota de Mantalia a través de su API v1 
 
 ## Reglas obligatorias
 
+0. **Para probar, usa siempre `--local`** (`python -X utf8 scripts/mantalia_api.py --local …`): apunta a la copia de datos reales de este equipo, que enciende `scripts/entorno_local.py`. Sin `--local` estás en producción.
 1. **Nunca imprimas ni leas en pantalla `.local/api.env` ni `MANTALIA_API_TOKEN`.** El script `scripts/mantalia_api.py` lo carga automáticamente.
 2. **Verifica primero la conexión y los IDs reales** antes de crear o modificar nada:
    ```powershell

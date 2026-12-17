@@ -32,6 +32,8 @@ DEFAULT_ENV_FILES = (
     REPO_ROOT / ".local" / "api.env",
     REPO_ROOT / ".env.api",
 )
+# El servidor de este equipo: lo crea scripts/entorno_local.py.
+LOCAL_ENV_FILE = REPO_ROOT / ".local" / "local.env"
 
 
 def load_local_env(paths: tuple[Path, ...] = DEFAULT_ENV_FILES) -> dict[str, str]:
@@ -54,7 +56,13 @@ def load_local_env(paths: tuple[Path, ...] = DEFAULT_ENV_FILES) -> dict[str, str
     return loaded
 
 
-def resolve_config(base_override: str | None = None) -> tuple[str, str]:
+def resolve_config(base_override: str | None = None, local: bool = False) -> tuple[str, str]:
+    if local:
+        # Sin mirar el entorno ni api.env: con --local nunca se llega a producción.
+        env = load_local_env((LOCAL_ENV_FILE,))
+        if not env.get("MANTALIA_API_URL") or not env.get("MANTALIA_API_TOKEN"):
+            sys.exit("Falta .local/local.env. Enciende el entorno con scripts/entorno_local.py.")
+        return env["MANTALIA_API_URL"].rstrip("/"), env["MANTALIA_API_TOKEN"]
     file_env = load_local_env()
     base = (
         base_override
@@ -235,7 +243,9 @@ def format_summary_text(data: dict[str, Any]) -> str:
 
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description="Cliente CLI para la API v1 de Mantalia")
-    p.add_argument("--base", help="URL base del servidor (por defecto MANTALIA_API_URL o .local/api.env)")
+    target = p.add_mutually_exclusive_group()
+    target.add_argument("--local", action="store_true", help="Usa el servidor de este equipo (.local/local.env)")
+    target.add_argument("--base", help="URL base del servidor (por defecto MANTALIA_API_URL o .local/api.env)")
     p.add_argument("--idempotency-key", help="UUID explícito para encabezado Idempotency-Key en POST")
     sub = p.add_subparsers(dest="cmd", required=True)
 
@@ -554,7 +564,7 @@ def main(argv: list[str] | None = None) -> None:
             print(f"  {idx}. {item['type']}")
         return
 
-    base, token = resolve_config(args.base)
+    base, token = resolve_config(args.base, args.local)
 
     def req(method: str, path: str, *, query: dict[str, Any] | None = None, payload: Any = None) -> Any:
         _, body = api_request(base, token, method, path, query=query, payload=payload, idempotency_key=idem)

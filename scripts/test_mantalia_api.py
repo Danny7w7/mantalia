@@ -37,6 +37,23 @@ class MantaliaApiCliTests(unittest.TestCase):
             self.assertEqual(parsed["MANTALIA_API_URL"], "https://mantalia.example.com/")
             self.assertEqual(parsed["MANTALIA_API_TOKEN"], "mnt_" + "a" * 64)
 
+    def test_local_ignores_production_credentials(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            env_file = Path(tmp) / "local.env"
+            production = {"MANTALIA_API_URL": "https://mantalia.example.com", "MANTALIA_API_TOKEN": "mnt_prod"}
+            with (
+                mock.patch.object(mantalia_api, "LOCAL_ENV_FILE", env_file),
+                mock.patch.dict("os.environ", production),
+            ):
+                with self.assertRaises(SystemExit):
+                    mantalia_api.resolve_config(local=True)
+                env_file.write_text(
+                    "MANTALIA_API_URL=http://localhost:3000\nMANTALIA_API_TOKEN=mnt_local\n", encoding="utf-8"
+                )
+                self.assertEqual(
+                    mantalia_api.resolve_config(local=True), ("http://localhost:3000", "mnt_local")
+                )
+
     def test_api_request_sends_bearer_and_idempotency_key_on_post(self):
         captured = {}
 
