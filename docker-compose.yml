@@ -25,6 +25,41 @@ services:
     networks:
       - soplax_db
 
+  gpsec-sync:
+    # Sincronizador opcional de odómetros diarios desde GPSEC (sin navegador ni dependencias).
+    # Actívalo con `docker compose --profile gpsec up -d` o definiendo COMPOSE_PROFILES=gpsec en .env.
+    # Requiere .local/api.env (MANTALIA_API_TOKEN) y .local/gpsec.env (GPSEC_USER, GPSEC_PASSWORD).
+    image: python:3.12-slim
+    container_name: mantalia-gpsec-sync
+    profiles: ["gpsec"]
+    restart: unless-stopped
+    working_dir: /app
+    volumes:
+      - ./scripts:/app/scripts:ro
+      - ./.local:/app/.local:ro
+    environment:
+      MANTALIA_API_URL: http://mantalia:3000
+      PYTHONUNBUFFERED: "1"
+      TZ: America/Bogota
+    command:
+      [
+        "python3",
+        "-X",
+        "utf8",
+        "scripts/gpsec_sync.py",
+        "demonio",
+        "--hora",
+        "01:05",
+        "--zona",
+        "America/Bogota",
+        "--max-dias",
+        "3",
+      ]
+    depends_on:
+      - mantalia
+    networks:
+      - soplax_db
+
 volumes:
   mantalia_uploads:
 

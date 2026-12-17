@@ -159,3 +159,9 @@ docker compose up -d
 ```
 
 Los archivos adjuntos viven en el volumen persistente `mantalia_uploads` (`/app/uploads`) y no se pierden al actualizar el contenedor.
+
+---
+
+## 9. Sincronización automática de odómetros (GPSEC)
+
+Si tus vehículos usan la plataforma GPSEC, puedes activar la actualización diaria automática de odómetros por cron o con el perfil Docker `gpsec` siguiendo [docs/gpsec.md](gpsec.md).
