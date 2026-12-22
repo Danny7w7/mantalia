@@ -14,16 +14,16 @@ import { ServicePicker } from '@/components/forms/service-picker'
 import { VehiclePicker } from '@/components/forms/vehicle-picker'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { planKey, serviceKey, serviceLabel, SERVICES } from '@/lib/catalog'
+import { planKey, serviceKey, serviceLabel } from '@/lib/catalog'
 import { currentTime, isValidISODate } from '@/lib/dates'
 import { hasMouse } from '@/lib/device'
-import { findVisit, vehicleName, type FleetUnit } from '@/lib/fleet'
+import { findVisit, vehicleName } from '@/lib/fleet'
 import { formatMoney } from '@/lib/format'
 import { newId } from '@/lib/id'
 import { odometerError, odometerWarning } from '@/lib/odometer'
 import { emptyDetails, pickDetails } from '@/lib/refuel'
 import { serviceChoices } from '@/lib/services'
-import { lastService } from '@/lib/upkeep'
+import { lastCost } from '@/lib/upkeep'
 import { useFleet } from '@/store/fleet-store'
 import { useUi } from '@/store/ui-store'
 import type { MaintenanceLog, ServiceRef, VisitDetails } from '@/types/fleet'
@@ -33,18 +33,12 @@ interface Line {
   id: string
   /** Clave del servicio; vacía mientras no se elige. */
   service: string
-  cost: number | null
+  /** Lo que se escribió; sin definir mientras se use el de la última vez. */
+  cost?: number | null
   /** El registro que se está editando. */
   log?: MaintenanceLog
   /** Nota propia del servicio, si ya traía una. */
   note?: string
-}
-
-/** Lo que costó la última vez; si no hay historial, la tarifa estándar del catálogo. */
-function suggestedCost(unit: FleetUnit | undefined, ref: ServiceRef | undefined): number | null {
-  if (!ref) return null
-  const last = unit && lastService(ref, unit.logs)
-  return last?.price ?? last?.cost ?? (ref.name ? null : SERVICES[ref.service].standardCost || null)
 }
 
 const lineError = ({ service, cost }: Line) =>
@@ -82,9 +76,7 @@ export function MaintenanceForm({
   const [installments, setInstallments] = useState(own?.installments ?? null)
   const [files, setFiles] = useState<File[]>([])
   const choices = serviceChoices(data.services)
-  const suggest = (target: FleetUnit | undefined, service: string) =>
-    suggestedCost(target, choices.get(service))
-  const [lines, setLines] = useState((): Line[] => {
+  const [entered, setEntered] = useState((): Line[] => {
     if (visit) {
       return visit.items.map((log) => ({
         id: log.id,
@@ -96,16 +88,24 @@ export function MaintenanceForm({
     }
     const next = unit?.plans.find((p) => p.plan.target === 'service')
     const service = initial ?? (next ? serviceKey(next.plan) : 'oil_change')
-    return [{ id: newId(), service, cost: suggest(unit, service) }]
+    return [{ id: newId(), service }]
+  })
+  // Lo sugerido se calcula aparte: cambiar de vehículo o de servicio no borra lo escrito.
+  const lines = entered.map((line) => {
+    if (line.cost !== undefined) return { ...line, cost: line.cost }
+    const ref = choices.get(line.service)
+    return { ...line, cost: unit && ref ? lastCost(ref, unit.logs) : null }
   })
   const [performedOn, setPerformedOn] = useState(visit?.performedOn ?? today)
-  const [odometer, setOdometer] = useState(visit?.odometer ?? unit?.vehicle.odometer ?? null)
-  const [workshop, setWorkshop] = useState(visit?.workshop ?? unit?.logs[0]?.workshop ?? '')
+  const [typedOdometer, setOdometer] = useState<number | null | undefined>(visit?.odometer)
+  const odometer = typedOdometer === undefined ? (unit?.vehicle.odometer ?? null) : typedOdometer
+  const [typedWorkshop, setWorkshop] = useState(visit?.workshop)
+  const workshop = typedWorkshop ?? unit?.logs[0]?.workshop ?? ''
   const [notes, setNotes] = useState('')
   const [submitted, setSubmitted] = useState(false)
 
   const changeLine = (id: string, change: Partial<Line>) =>
-    setLines(lines.map((line) => (line.id === id ? { ...line, ...change } : line)))
+    setEntered(entered.map((line) => (line.id === id ? { ...line, ...change } : line)))
   /** Las notas que ya existían se editan junto a su servicio. */
   const hasOwnNotes = lines.some((line) => line.note !== undefined)
   const refOf = ({ service, log }: Line): ServiceRef | undefined =>
@@ -223,13 +223,7 @@ export function MaintenanceForm({
                 units={units}
                 data-autofocus={!vehicleId || undefined}
                 value={selectedId}
-                onChange={(id) => {
-                  const next = units.find((u) => u.vehicle.id === id)
-                  setSelectedId(id)
-                  setOdometer(next?.vehicle.odometer ?? null)
-                  setWorkshop(next?.logs[0]?.workshop ?? '')
-                  setLines(lines.map((line) => ({ ...line, cost: suggest(next, line.service) })))
-                }}
+                onChange={setSelectedId}
               />
             )}
           </Field>
@@ -250,9 +244,7 @@ export function MaintenanceForm({
                       aria-label={`Servicio ${i + 1}`}
                       aria-invalid={Boolean(error) && !line.service}
                       value={line.service}
-                      onChange={(service) =>
-                        changeLine(line.id, { service, cost: suggest(unit, service) })
-                      }
+                      onChange={(service) => changeLine(line.id, { service })}
                     />
                   </div>
                   <div className="w-32 shrink-0">
@@ -270,7 +262,7 @@ export function MaintenanceForm({
                       variant="ghost"
                       size="icon"
                       aria-label={`Quitar el servicio ${i + 1}`}
-                      onClick={() => setLines(lines.filter((other) => other.id !== line.id))}
+                      onClick={() => setEntered(entered.filter((other) => other.id !== line.id))}
                     >
                       <Trash2 />
                     </Button>
@@ -304,7 +296,7 @@ export function MaintenanceForm({
             variant="ghost"
             size="sm"
             className="-ml-3 text-cyan hover:text-cyan"
-            onClick={() => setLines([...lines, { id: newId(), service: '', cost: null }])}
+            onClick={() => setEntered([...entered, { id: newId(), service: '' }])}
           >
             <Plus /> Agregar otro servicio
           </Button>

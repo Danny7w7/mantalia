@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { expenseTotal, typeAmount, type FuelAmounts } from '@/lib/refuel'
+import { expenseTotal, suggestPrice, typeAmount, type FuelAmounts } from '@/lib/refuel'
 
 const empty: FuelAmounts = { price: 16_000, total: null, quantity: null, typed: ['price'] }
 
@@ -12,6 +12,14 @@ describe('repostajes y gastos', () => {
     const line = typeAmount(typeAmount(empty, 'total', 40_000), 'quantity', 2)
     expect(line).toMatchObject({ total: 40_000, quantity: 2, price: 20_000 })
     expect(typeAmount(line, 'price', 15_000)).toMatchObject({ total: 30_000, quantity: 2 })
+  })
+
+  it('un precio sugerido no pisa el total ni la cantidad escritos', () => {
+    const total = suggestPrice(typeAmount(empty, 'total', 40_000), 20_000)
+    expect(total).toMatchObject({ total: 40_000, quantity: 2, price: 20_000 })
+    const both = typeAmount(total, 'quantity', 4)
+    expect(both).toMatchObject({ total: 40_000, quantity: 4, price: 10_000 })
+    expect(suggestPrice(both, 16_000)).toEqual(both)
   })
 
   it('no divide por cero', () => {

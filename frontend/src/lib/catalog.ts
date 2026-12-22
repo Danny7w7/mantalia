@@ -137,18 +137,16 @@ export const PAYMENT_METHOD_LABEL: Record<PaymentMethod, string> = {
 
 interface ServiceInfo {
   label: string
-  /** Costo con el que se llena el formulario si el vehículo no tiene historial. */
-  standardCost: number
 }
 
 export const SERVICES: Record<ServiceType, ServiceInfo> = {
-  oil_change: { label: 'Cambio de aceite', standardCost: 165_000 },
-  brakes: { label: 'Frenos', standardCost: 240_000 },
-  tires: { label: 'Llantas', standardCost: 720_000 },
-  drivetrain: { label: 'Kit de arrastre', standardCost: 185_000 },
-  battery: { label: 'Batería', standardCost: 390_000 },
-  general_inspection: { label: 'Revisión general', standardCost: 120_000 },
-  other: { label: 'Otro servicio', standardCost: 0 },
+  oil_change: { label: 'Cambio de aceite' },
+  brakes: { label: 'Frenos' },
+  tires: { label: 'Llantas' },
+  drivetrain: { label: 'Kit de arrastre' },
+  battery: { label: 'Batería' },
+  general_inspection: { label: 'Revisión general' },
+  other: { label: 'Otro servicio' },
 }
 
 export const serviceLabel = ({ service, name }: ServiceRef) => name ?? SERVICES[service].label
@@ -168,15 +166,14 @@ export const planKey = (plan: MaintenancePlan) =>
 
 interface DocumentInfo {
   label: string
-  standardCost: number
   validityMonths: number
 }
 
 export const DOCUMENTS: Record<DocumentType, DocumentInfo> = {
-  soat: { label: 'SOAT', standardCost: 610_000, validityMonths: 12 },
-  technical_inspection: { label: 'Tecnomecánica', standardCost: 305_000, validityMonths: 12 },
-  insurance: { label: 'Póliza todo riesgo', standardCost: 1_980_000, validityMonths: 12 },
-  operation_card: { label: 'Tarjeta de operación', standardCost: 95_000, validityMonths: 24 },
+  soat: { label: 'SOAT', validityMonths: 12 },
+  technical_inspection: { label: 'Tecnomecánica', validityMonths: 12 },
+  insurance: { label: 'Póliza todo riesgo', validityMonths: 12 },
+  operation_card: { label: 'Tarjeta de operación', validityMonths: 24 },
 }
 
 /** Los pares `[código, etiqueta]` de un catálogo, listos para un selector. */

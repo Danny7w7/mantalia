@@ -66,6 +66,12 @@ export const lastService = (ref: ServiceRef, logs: MaintenanceLog[]) =>
       null,
     )
 
+/** Lo que costó la última vez, antes del descuento; `null` si nunca se ha hecho. */
+export function lastCost(ref: ServiceRef, logs: MaintenanceLog[]): number | null {
+  const last = lastService(ref, logs)
+  return last?.price ?? last?.cost ?? null
+}
+
 export function planStatus(
   plan: MaintenancePlan,
   vehicle: Vehicle,

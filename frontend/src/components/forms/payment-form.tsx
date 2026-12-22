@@ -28,9 +28,10 @@ const sum = (charges: Charge[]) => charges.reduce((total, c) => total + c.amount
 const nextCharges = ({ contract, finance }: ContractAccount, count: number) =>
   uncoveredCharges(contract, finance.feeCovered, count)
 
-/** Lo pendiente o, si está al día, la próxima cuota. */
-function suggestedAmount(account: ContractAccount | undefined): number | null {
+/** Lo pendiente o, si está al día, la próxima cuota; en un depósito, lo que le falta. */
+function suggestedAmount(account: ContractAccount | undefined, isDeposit: boolean): number | null {
   if (!account) return null
+  if (isDeposit) return account.finance.depositRemaining || null
   return account.finance.balance || sum(nextCharges(account, 1)) || null
 }
 
@@ -93,7 +94,9 @@ export function PaymentForm({ vehicleId, contractId, onDone }: PaymentFormProps)
   const [selectedId, setSelectedId] = useState(vehicleId ?? null)
   const unit = payable.find((u) => u.vehicle.id === selectedId)
   const account = accountOf(unit)
-  const [amount, setAmount] = useState(() => suggestedAmount(account))
+  // Lo escrito se conserva al cambiar de vehículo; un valor rápido es de ese contrato.
+  const [entered, setEntered] = useState<{ amount: number | null; quick: boolean }>()
+  const forgetQuick = () => setEntered((last) => (last?.quick ? undefined : last))
   const [target, setTarget] = useState<'regular' | 'deposit'>('regular')
   const [paidOn, setPaidOn] = useState(today)
   const [method, setMethod] = useState<PaymentMethod>('cash')
@@ -105,6 +108,7 @@ export function PaymentForm({ vehicleId, contractId, onDone }: PaymentFormProps)
   const contract = account?.contract
   const canDeposit = contract !== undefined && contract.closedOn === null
   const isDeposit = canDeposit && target === 'deposit'
+  const amount = entered ? entered.amount : suggestedAmount(account, isDeposit)
   const remaining = isDeposit ? Infinity : (account?.finance.remaining ?? Infinity)
   const driverId = contract?.driverId ?? unit?.vehicle.driverId ?? null
 
@@ -179,9 +183,7 @@ export function PaymentForm({ vehicleId, contractId, onDone }: PaymentFormProps)
               value={selectedId}
               onChange={(id) => {
                 setSelectedId(id)
-                setTarget('regular')
-                setOdometer(null)
-                setAmount(suggestedAmount(accountOf(payable.find((u) => u.vehicle.id === id))))
+                forgetQuick()
               }}
             />
           )}
@@ -212,11 +214,7 @@ export function PaymentForm({ vehicleId, contractId, onDone }: PaymentFormProps)
               value={target}
               onChange={(next) => {
                 setTarget(next)
-                setAmount(
-                  next === 'deposit'
-                    ? account.finance.depositRemaining || null
-                    : suggestedAmount(account),
-                )
+                forgetQuick()
               }}
               options={[
                 { value: 'regular', label: 'Cuotas y cobros' },
@@ -233,7 +231,7 @@ export function PaymentForm({ vehicleId, contractId, onDone }: PaymentFormProps)
               unit="money"
               data-autofocus={(vehicleId && hasMouse()) || undefined}
               value={amount}
-              onChange={setAmount}
+              onChange={(value) => setEntered({ amount: value, quick: false })}
               className="h-12 font-mono text-lg font-semibold"
             />
           )}
@@ -245,7 +243,7 @@ export function PaymentForm({ vehicleId, contractId, onDone }: PaymentFormProps)
                 key={quick.label}
                 type="button"
                 aria-pressed={quick.amount === amount}
-                onClick={() => setAmount(quick.amount)}
+                onClick={() => setEntered({ amount: quick.amount, quick: true })}
                 className={cn(
                   'h-8 rounded-full border px-3 text-xs font-medium tabular-nums transition-colors',
                   quick.amount === amount

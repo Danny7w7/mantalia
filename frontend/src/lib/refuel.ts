@@ -53,3 +53,7 @@ export function typeAmount(line: FuelAmounts, field: FuelField, value: number | 
   }
   return next
 }
+
+/** Cambia el precio sugerido sin que cuente como escrito ni pise el total o la cantidad. */
+export const suggestPrice = (line: FuelAmounts, price: number | null): FuelAmounts =>
+  line.typed.includes('price') ? { ...typeAmount(line, 'price', price), typed: line.typed } : line

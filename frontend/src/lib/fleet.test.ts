@@ -14,6 +14,7 @@ import {
   unitMatchesQuery,
 } from '@/lib/fleet'
 import { namedService, serviceChoices } from '@/lib/services'
+import { lastCost } from '@/lib/upkeep'
 import { fleetReducer } from '@/store/fleet-reducer'
 import type {
   Contract,
@@ -431,5 +432,20 @@ describe('tablero', () => {
     expect(plates('klm48')).toEqual(['KLM-482'])
     expect(plates('oscar')).toEqual(['JXR-308'])
     expect(plates(' ')).toHaveLength(14)
+  })
+})
+
+describe('costo sugerido de un servicio', () => {
+  it('es el de la última vez, antes del descuento', () => {
+    const logs = [
+      service({ id: 'nuevo', performedOn: '2026-12-01', cost: 45_000, price: 50_000 }),
+      service({ id: 'viejo', performedOn: '2026-10-01', cost: 40_000 }),
+      service({ id: 'otro', service: 'brakes', cost: 90_000 }),
+    ]
+    expect(lastCost({ service: 'oil_change' }, logs)).toBe(50_000)
+  })
+
+  it('queda vacío si el vehículo nunca lo ha tenido', () => {
+    expect(lastCost({ service: 'battery' }, [service({ cost: 40_000 })])).toBeNull()
   })
 })

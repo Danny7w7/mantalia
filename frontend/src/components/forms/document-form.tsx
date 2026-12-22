@@ -23,7 +23,7 @@ function suggestion(unit: FleetUnit | undefined, type: DocumentType, today: ISOD
   const from = current && current.daysLeft >= 0 ? current.document.expiresOn : today
   return {
     issuer: current?.document.issuer ?? '',
-    cost: current?.document.cost ?? DOCUMENTS[type].standardCost,
+    cost: current?.document.cost ?? null,
     expiresOn: addMonths(from, DOCUMENTS[type].validityMonths),
   }
 }
@@ -41,18 +41,16 @@ export function DocumentForm({ vehicleId, documentType, onDone }: DocumentFormPr
   const [type, setType] = useState<DocumentType>(
     () => documentType ?? unit?.documents[0]?.document.type ?? 'soat',
   )
-  const [issuer, setIssuer] = useState(() => suggestion(unit, type, today).issuer)
-  const [cost, setCost] = useState<number | null>(() => suggestion(unit, type, today).cost)
+  // Lo sugerido se calcula aparte: cambiar de vehículo o de documento no borra lo escrito.
+  const suggested = suggestion(unit, type, today)
+  const [typedIssuer, setIssuer] = useState<string>()
+  const issuer = typedIssuer ?? suggested.issuer
+  const [typedCost, setCost] = useState<number | null>()
+  const cost = typedCost === undefined ? suggested.cost : typedCost
   const [issuedOn, setIssuedOn] = useState(today)
-  const [expiresOn, setExpiresOn] = useState(() => suggestion(unit, type, today).expiresOn)
+  const [typedExpiresOn, setExpiresOn] = useState<ISODate>()
+  const expiresOn = typedExpiresOn ?? suggested.expiresOn
   const [submitted, setSubmitted] = useState(false)
-
-  const fill = (nextUnit: FleetUnit | undefined, nextType: DocumentType) => {
-    const suggested = suggestion(nextUnit, nextType, today)
-    setIssuer(suggested.issuer)
-    setCost(suggested.cost)
-    setExpiresOn(suggested.expiresOn)
-  }
 
   const current = currentOf(unit, type)
   const errors = {
@@ -102,13 +100,7 @@ export function DocumentForm({ vehicleId, documentType, onDone }: DocumentFormPr
               units={units}
               data-autofocus={!vehicleId || undefined}
               value={selectedId}
-              onChange={(id) => {
-                setSelectedId(id)
-                fill(
-                  units.find((u) => u.vehicle.id === id),
-                  type,
-                )
-              }}
+              onChange={setSelectedId}
             />
           )}
         </Field>
@@ -120,15 +112,7 @@ export function DocumentForm({ vehicleId, documentType, onDone }: DocumentFormPr
           }
         >
           {({ id }) => (
-            <Select
-              id={id}
-              value={type}
-              options={options(DOCUMENTS)}
-              onValueChange={(next) => {
-                setType(next)
-                fill(unit, next)
-              }}
-            />
+            <Select id={id} value={type} options={options(DOCUMENTS)} onValueChange={setType} />
           )}
         </Field>
         <div className="grid grid-cols-2 gap-3">

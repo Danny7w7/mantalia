@@ -74,7 +74,7 @@ empezó en su fecha o antes; si la nota dice «depósito», cuenta como depósit
 | `src/types/fleet.ts` | Modelo de datos |
 | `src/lib/` | Reglas y cálculos, sin React: cuotas, mora, vencimientos, indicadores |
 | `src/lib/account.ts` | Formatos, zona horaria, anticipación de avisos y permisos de la cuenta |
-| `src/lib/catalog.ts` | Modalidades, servicios, documentos y tarifas estándar |
+| `src/lib/catalog.ts` | Modalidades, servicios y documentos |
 | `src/store/` | Estado: `fleet-reducer` aplica cada registro; `ui-store`, ficha y modales |
 | `src/lib/rates.ts` | Cuánto vale la cuota de cada fecha: tarifas, días de la semana y excepciones |
 | `src/lib/drivvo.ts` | Convierte la exportación de Drivvo a los datos de la flota |

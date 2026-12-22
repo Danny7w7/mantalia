@@ -21,6 +21,7 @@ import {
   emptyDetails,
   pickDetails,
   refuelTotal,
+  suggestPrice,
   typeAmount,
   type FuelAmounts,
   type FuelField,
@@ -46,6 +47,9 @@ interface Tank extends FuelAmounts {
   fuelId: string
   full: boolean
   battery: Battery
+  /** Si el combustible o el precio los puso la persona y no la última vez. */
+  ownFuel?: boolean
+  ownPrice?: boolean
   /** Unidad con la que se guardó, mientras no cambie el combustible. */
   saved?: RefuelLine
 }
@@ -78,6 +82,20 @@ function emptyTanks({ fuels, refuels }: FleetData, unit: FleetUnit | undefined):
     }
   })
 }
+
+/** Los tanques de otro vehículo, con lo que ya se había escrito. */
+const moveTanks = (tanks: Tank[], data: FleetData, unit: FleetUnit | undefined): Tank[] =>
+  emptyTanks(data, unit).map((next) => {
+    const old = tanks.find((t) => t.tank === next.tank)
+    if (!old) return next
+    const fuelId = old.ownFuel ? old.fuelId : next.fuelId
+    const last = unit && latest(data.refuels, unit.vehicle.id, (l) => l.fuelId === fuelId)
+    return {
+      ...old,
+      ...(!old.ownPrice && suggestPrice(old, last?.unitPrice ?? null)),
+      fuelId,
+    }
+  })
 
 const savedTank = (line: RefuelLine): Tank => ({
   tank: line.tank,
@@ -135,7 +153,10 @@ export function RefuelForm({ vehicleId, refuelId, onDone }: RefuelFormProps) {
   const changeTank = (tank: number, change: Partial<Tank>) =>
     setTanks(tanks.map((t) => (t.tank === tank ? { ...t, ...change } : t)))
   const type = (tank: Tank, field: FuelField) => (value: number | null) =>
-    changeTank(tank.tank, typeAmount(tank, field, value))
+    changeTank(tank.tank, {
+      ...typeAmount(tank, field, value),
+      ...(field === 'price' && { ownPrice: value !== null }),
+    })
 
   const unitOf = ({ saved, fuelId }: Tank) =>
     saved?.fuelId === fuelId ? saved.unit : (data.fuels.find((f) => f.id === fuelId)?.unit ?? '')
@@ -232,7 +253,8 @@ export function RefuelForm({ vehicleId, refuelId, onDone }: RefuelFormProps) {
                 onChange={(next) => {
                   setSelectedId(next)
                   setTanks(
-                    emptyTanks(
+                    moveTanks(
+                      tanks,
                       data,
                       units.find((u) => u.vehicle.id === next),
                     ),
@@ -297,8 +319,12 @@ export function RefuelForm({ vehicleId, refuelId, onDone }: RefuelFormProps) {
                             unit &&
                             latest(data.refuels, unit.vehicle.id, (l) => l.fuelId === fuelId)
                           changeTank(tank.tank, {
-                            ...(last && !tank.saved && typeAmount(tank, 'price', last.unitPrice)),
+                            ...(last &&
+                              !tank.saved &&
+                              !tank.ownPrice &&
+                              suggestPrice(tank, last.unitPrice)),
                             fuelId,
+                            ownFuel: true,
                           })
                         }}
                       />
