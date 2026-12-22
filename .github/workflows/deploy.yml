@@ -126,5 +126,9 @@ jobs:
             git pull --ff-only origin main
             docker compose pull
             docker compose up -d --wait --remove-orphans
+            # Lee scripts/ montado del repo: sin reiniciarlo seguiría con el código anterior.
+            if docker ps --format '{{.Names}}' | grep -qx mantalia-gpsec-sync; then
+              docker restart mantalia-gpsec-sync
+            fi
             docker image prune -f
           EOF

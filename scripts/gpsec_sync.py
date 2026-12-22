@@ -3,9 +3,11 @@
 Se conecta al panel web de GPSEC (`https://gpsec.app:91`), consulta el reporte
 "Resumen de operación" (en modo plano, sin mapa), redondea al alza (`ceil`) la
 distancia recorrida del día y actualiza el odómetro en Mantalia:
-- Si existe un registro de pago ese día, actualiza su campo `odometer` mediante
+- Si ese día hay mantenimientos, actualiza su odómetro (y el del pago del día, si
+  también hay) en una sola transacción mediante `POST /api/v1/actions`.
+- Si solo hay un registro de pago, actualiza su campo `odometer` mediante
   `PATCH /api/v1/payments/{id}`.
-- Si no existe un registro de pago ese día, crea una lectura de odómetro mediante
+- Si no hay pago ni mantenimiento, crea una lectura de odómetro mediante
   `POST /api/v1/readings` con `Idempotency-Key` determinística por `(vehículo, fecha)`.
 
 Configuración (variables de entorno o `.local/gpsec.env`, ignorado por Git):
@@ -101,9 +103,10 @@ class SyncItem:
     added_km: int
     previous_odometer: float | None = None
     new_odometer: float | None = None
-    action: str | None = None  # "patch_payment" | "create_reading"
+    action: str | None = None  # "update_records" | "patch_payment" | "create_reading"
     payment_id: str | None = None
     reading_id: str | None = None
+    visit_ids: tuple[str, ...] = ()
 
 
 def ceil_km(distance_km: float) -> int:
@@ -611,6 +614,58 @@ def find_payment_for_day(
     return pool[-1]
 
 
+def find_visits_for_day(logs: list[dict[str, Any]], vehicle_id: str, day: date) -> tuple[str, ...]:
+    """Ids de los registros de mantenimiento del día, sin repetir y en orden."""
+    day_iso = day.isoformat()
+    return tuple(
+        dict.fromkeys(
+            str(log["entryId"])
+            for log in logs
+            if str(log.get("vehicleId") or "") == vehicle_id
+            and str(log.get("performedOn") or "")[:10] == day_iso
+            and log.get("entryId")
+        )
+    )
+
+
+def build_record_actions(
+    visit_ids: tuple[str, ...],
+    payment_id: str | None,
+    logs: list[dict[str, Any]],
+    payments: list[dict[str, Any]],
+    odometer: float,
+) -> list[dict[str, Any]]:
+    """Acciones que ponen el odómetro en los registros del día sin cambiar nada más."""
+    actions: list[dict[str, Any]] = []
+    for visit_id in visit_ids:
+        replaced = [log for log in logs if str(log.get("entryId") or "") == visit_id]
+        actions.append(
+            {
+                "type": "visit/updated",
+                "replaced": replaced,
+                "logs": [{**log, "odometer": odometer} for log in replaced],
+            }
+        )
+    if payment_id:
+        payment = next(p for p in payments if str(p["id"]) == payment_id)
+        actions.append({"type": "income/saved", "income": {**payment, "odometer": odometer}})
+    return actions
+
+
+def last_advance_day(entries: list[tuple[date, float]]) -> date | None:
+    """Último día en que subió el odómetro.
+
+    Un registro que solo repite el valor anterior (Mantalia muestra la última
+    lectura en los mantenimientos sin odómetro) no cuenta como día al día.
+    """
+    last: date | None = None
+    highest: float | None = None
+    for day, odometer in sorted(entries):
+        if highest is None or odometer > highest:
+            last, highest = day, odometer
+    return last
+
+
 def plan_day_sync(
     day: date,
     gpsec_rows: list[GpsecDailyRow],
@@ -624,8 +679,9 @@ def plan_day_sync(
     include_zero: bool = False,
     max_daily_km: float = DEFAULT_MAX_DAILY_KM,
     force: bool = False,
+    maintenance_logs: list[dict[str, Any]] | None = None,
 ) -> list[SyncItem]:
-    """Calcula qué pagos actualizar con odómetro y cuáles omitir para un día dado."""
+    """Calcula qué registros actualizar con odómetro y cuáles omitir para un día dado."""
     vehicles_by_plate = {
         normalize_plate(str(v.get("plate") or "")): v
         for v in vehicles
@@ -674,10 +730,13 @@ def plan_day_sync(
         vid = str(vehicle["id"])
         prev_odo = running_odometers.get(vid, float(vehicle.get("odometer") or 0.0))
         existing_entries = odo_dates_by_vehicle.get(vid, [])
-        on_day = [d for d, _ in existing_entries if d == day]
+        on_day = [odo for d, odo in existing_entries if d == day]
+        before_day = [odo for d, odo in existing_entries if d < day]
         after_day = [d for d, _ in existing_entries if d > day]
 
-        if on_day:
+        # Un valor mayor que el de los días anteriores es una lectura real y se respeta.
+        # Si solo repite el anterior, falta sumarle el recorrido del día.
+        if on_day and (not before_day or max(on_day) > max(before_day)):
             items.append(
                 SyncItem(
                     day=day_iso,
@@ -749,7 +808,26 @@ def plan_day_sync(
             new_odo = float(int(new_odo))
 
         payment = find_payment_for_day(payments, vid, day)
-        if payment is not None:
+        visit_ids = find_visits_for_day(maintenance_logs or [], vid, day)
+        if visit_ids:
+            items.append(
+                SyncItem(
+                    day=day_iso,
+                    device=row.device,
+                    plate=plate,
+                    vehicle_id=vid,
+                    status="dry_run",
+                    reason="actualizará odómetro del mantenimiento" + (" y del pago del día" if payment else " del día"),
+                    distance_km=row.distance_km,
+                    added_km=added_km,
+                    previous_odometer=prev_odo,
+                    new_odometer=new_odo,
+                    action="update_records",
+                    payment_id=str(payment["id"]) if payment else None,
+                    visit_ids=visit_ids,
+                )
+            )
+        elif payment is not None:
             items.append(
                 SyncItem(
                     day=day_iso,
@@ -774,7 +852,7 @@ def plan_day_sync(
                     plate=plate,
                     vehicle_id=vid,
                     status="dry_run",
-                    reason="creará lectura de odómetro (sin pago ese día)",
+                    reason="creará lectura de odómetro (sin pago ni mantenimiento ese día)",
                     distance_km=row.distance_km,
                     added_km=added_km,
                     previous_odometer=prev_odo,
@@ -827,7 +905,7 @@ def resolve_target_days(
             for v in vehicles:
                 vid = str(v.get("id") or "")
                 entries = odo_dates_by_vehicle.get(vid, [])
-                last_day = max((d for d, _ in entries), default=None)
+                last_day = last_advance_day(entries)
                 candidate = (last_day + timedelta(days=1)) if last_day else yesterday
                 if candidate < window_start:
                     candidate = window_start
@@ -868,6 +946,7 @@ def run_sync(
 
     vehicles: list[dict[str, Any]] = list(fleet.get("vehicles") or [])
     payments: list[dict[str, Any]] = list(fleet.get("payments") or [])
+    maintenance_logs: list[dict[str, Any]] = list(fleet.get("maintenanceLogs") or [])
     odo_dates = extract_odometer_dates_by_vehicle(fleet)
     running_odos: dict[str, float] = {
         str(v["id"]): float(v.get("odometer") or 0.0) for v in vehicles
@@ -918,6 +997,7 @@ def run_sync(
                 include_zero=include_zero,
                 max_daily_km=max_daily_km,
                 force=force,
+                maintenance_logs=maintenance_logs,
             )
             for item in planned:
                 if item.status != "dry_run" or not item.vehicle_id or item.new_odometer is None or not item.action:
@@ -932,7 +1012,18 @@ def run_sync(
                     continue
 
                 try:
-                    if item.action == "patch_payment" and item.payment_id:
+                    if item.action == "update_records":
+                        mantalia_api.api_request(
+                            mantalia_base,
+                            mantalia_token,
+                            "POST",
+                            "/api/v1/actions",
+                            payload=build_record_actions(
+                                item.visit_ids, item.payment_id, maintenance_logs, payments, item.new_odometer
+                            ),
+                        )
+                        reason = "mantenimiento" + (" y pago actualizados" if item.payment_id else " actualizado") + " con odómetro"
+                    elif item.action == "patch_payment" and item.payment_id:
                         mantalia_api.api_request(
                             mantalia_base,
                             mantalia_token,
@@ -956,7 +1047,7 @@ def run_sync(
                             idempotency_key=item.reading_id,
                         )
                         repeated = bool(resp.get("repeated")) if isinstance(resp, dict) else False
-                        reason = "lectura ya registrada (idempotente)" if repeated else "lectura creada (sin pago ese día)"
+                        reason = "lectura ya registrada (idempotente)" if repeated else "lectura creada (sin pago ni mantenimiento ese día)"
                     else:
                         continue
 
@@ -977,6 +1068,7 @@ def run_sync(
                             action=item.action,
                             payment_id=item.payment_id,
                             reading_id=item.reading_id,
+                            visit_ids=item.visit_ids,
                         )
                     )
                 except SystemExit as exc:
@@ -995,6 +1087,7 @@ def run_sync(
                             action=item.action,
                             payment_id=item.payment_id,
                             reading_id=item.reading_id,
+                            visit_ids=item.visit_ids,
                         )
                     )
 

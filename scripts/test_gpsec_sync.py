@@ -267,6 +267,91 @@ class GpsecSyncUnitTests(unittest.TestCase):
             ],
         )
 
+    def _plan(self, entries, *, logs=(), payments=(), km=149.38):
+        day = date(2026, 12, 19)
+        return gpsec_sync.plan_day_sync(
+            day,
+            [gpsec_sync.GpsecDailyRow("ABC123", "", "", km, None, None, "")],
+            [{"id": "v1", "plate": "ABC123", "odometer": max(o for _, o in entries)}],
+            list(payments),
+            {"v1": entries},
+            {},
+            gpsec_sync.GpsecConfig(url="", user="u", password="p"),
+            maintenance_logs=list(logs),
+        )[0]
+
+    def test_maintenance_repeating_previous_odometer_is_updated_with_payment(self):
+        logs = [
+            {"id": "s1", "entryId": "e1", "vehicleId": "v1", "performedOn": "2026-12-19", "odometer": 1000.0, "cost": 5, "notes": "n"},
+            {"id": "s2", "entryId": "e1", "vehicleId": "v1", "performedOn": "2026-12-19", "odometer": 1000.0, "cost": 7, "notes": None},
+        ]
+        payments = [{"id": "p1", "vehicleId": "v1", "paidOn": "2026-12-19", "odometer": None, "amount": 9}]
+        entries = [(date(2026, 12, 18), 1000.0), (date(2026, 12, 19), 1000.0)]
+        item = self._plan(entries, logs=logs, payments=payments)
+        self.assertEqual((item.status, item.action), ("dry_run", "update_records"))
+        self.assertEqual(item.new_odometer, 1150.0)
+        self.assertEqual(item.visit_ids, ("e1",))
+        self.assertIsNone(item.reading_id)
+
+        actions = gpsec_sync.build_record_actions(item.visit_ids, item.payment_id, logs, payments, item.new_odometer)
+        self.assertEqual([a["type"] for a in actions], ["visit/updated", "income/saved"])
+        self.assertEqual(actions[0]["replaced"], logs)
+        self.assertEqual(actions[0]["logs"], [{**log, "odometer": 1150.0} for log in logs])
+        self.assertEqual(actions[1]["income"], {**payments[0], "odometer": 1150.0})
+        self.assertEqual(self._plan(entries, logs=logs).payment_id, None)
+
+    def test_real_odometer_on_maintenance_is_respected(self):
+        logs = [{"id": "s1", "entryId": "e1", "vehicleId": "v1", "performedOn": "2026-12-19", "odometer": 1080.0}]
+        item = self._plan([(date(2026, 12, 18), 1000.0), (date(2026, 12, 19), 1080.0)], logs=logs)
+        self.assertEqual(item.status, "skipped")
+        self.assertIn("ya existe odómetro", item.reason)
+
+    def test_pending_includes_day_whose_odometer_only_repeats(self):
+        days = gpsec_sync.resolve_target_days(
+            date(2026, 12, 22),
+            pending=True,
+            vehicles=[{"id": "v1"}],
+            odo_dates_by_vehicle={"v1": [(date(2026, 12, 20), 1000.0), (date(2026, 12, 21), 1000.0)]},
+        )
+        self.assertEqual(days, [date(2026, 12, 21)])
+
+    def test_run_sync_updates_maintenance_without_creating_reading(self):
+        log = {"id": "s1", "entryId": "e1", "vehicleId": "v1", "performedOn": "2026-12-19", "odometer": 1000.0, "cost": 5}
+        fleet = {
+            "vehicles": [{"id": "v1", "plate": "ABC123", "odometer": 1000.0}],
+            "readings": [{"id": "r0", "vehicleId": "v1", "readOn": "2026-12-18", "odometer": 1000.0}],
+            "maintenanceLogs": [log],
+        }
+        calls = []
+
+        def fake_api(base, token, method, path, *, payload=None, **kw):
+            if method == "GET":
+                return 200, fleet if path.endswith("/fleet") else {"today": "2026-12-20"}
+            calls.append((method, path, payload))
+            return 200, {"ok": True}
+
+        client = mock.MagicMock()
+        client.return_value.__enter__.return_value.query_daily_summary.return_value = [
+            gpsec_sync.GpsecDailyRow("ABC123", "", "", 149.38, None, None, "")
+        ]
+        cfg = gpsec_sync.GpsecConfig(url="", user="u", password="p")
+        with (
+            mock.patch.object(gpsec_sync.mantalia_api, "api_request", side_effect=fake_api),
+            mock.patch.object(gpsec_sync, "GpsecClient", client),
+        ):
+            report = gpsec_sync.run_sync(cfg, "http://x", "t", pending=True)
+        self.assertEqual((report["synced"], report["errors"]), (1, 0))
+        self.assertEqual(
+            calls,
+            [
+                (
+                    "POST",
+                    "/api/v1/actions",
+                    [{"type": "visit/updated", "replaced": [log], "logs": [{**log, "odometer": 1150.0}]}],
+                )
+            ],
+        )
+
     def test_seconds_until_next_run_rolls_over_midnight(self):
         # 2026-12-17 02:00 UTC-5 -> next 01:05 is tomorrow (23h 05m = 83100s)
         now = datetime(2026, 12, 17, 7, 0, 0, tzinfo=timezone.utc)

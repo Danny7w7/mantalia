@@ -1,18 +1,20 @@
 # Sincronización automática de odómetros desde GPSEC
 
-`scripts/gpsec_sync.py` se conecta directamente al panel web de GPSEC (`https://gpsec.app:91`) usando solo la biblioteca estándar de Python 3 (**sin navegador, sin Selenium/Playwright y sin dependencias externas**), consulta el reporte **Resumen de operación** en modo plano y actualiza el odómetro de cada vehículo activo en Mantalia: si existe un registro de pago ese día actualiza su campo `odometer` (`PATCH /api/v1/payments/{id}`), y si no existe pago crea una lectura de odómetro (`POST /api/v1/readings`).
+`scripts/gpsec_sync.py` se conecta directamente al panel web de GPSEC (`https://gpsec.app:91`) usando solo la biblioteca estándar de Python 3 (**sin navegador, sin Selenium/Playwright y sin dependencias externas**), consulta el reporte **Resumen de operación** en modo plano y actualiza el odómetro de cada vehículo activo en Mantalia: si ese día hay un mantenimiento o un pago actualiza el odómetro de esos registros, y si no hay ninguno crea una lectura de odómetro (`POST /api/v1/readings`).
 
 ## Cómo funciona
 
 1. Consulta en GPSEC la distancia recorrida de cada dispositivo para el día completo (`00:00:00` a `23:59:59`, aplicando automáticamente la compensación de `+5h` que requiere el filtro web de GPSEC para devolver exactamente el día local de Colombia).
 2. Empareja cada dispositivo con los vehículos activos de Mantalia por **placa exacta normalizada** (sin guiones ni espacios). Dispositivos secundarios como `RAS-PWR27I` se omiten automáticamente o pueden listarse en `GPSEC_EXCLUDE`.
 3. Para cada vehículo y día:
-   - Si ya existe un odómetro registrado en Mantalia **en esa misma fecha** o **en una fecha posterior** (por ejemplo, un mantenimiento registrado en taller), lo omite para no duplicar ni chocar con el odómetro real.
+   - Si ese día ya hay un odómetro **mayor que el de los días anteriores**, es una lectura real y lo omite. Si solo repite el anterior (es lo que Mantalia muestra en un mantenimiento sin odómetro), le suma el recorrido.
+   - Si hay un odómetro en una **fecha posterior**, lo omite para no chocar con él.
    - Si el recorrido del día es `0 km`, lo omite (salvo que uses `--incluir-cero`).
    - Si el salto diario supera `1200 km`, lo omite como protección anti-error (salvo `--forzar`).
    - Redondea **siempre al alza (`math.ceil`)** la distancia del día (ej. `132.30 km` → `133 km`, `182.73 km` → `183 km`) y la suma al odómetro actual del vehículo:
-     - **Si existe un registro de pago/ingreso ese día** (prefiere pago regular sobre depósito e ignora fletes), actualiza su campo `odometer` con `PATCH /api/v1/payments/{id}`.
-     - **Si no existe registro de pago ese día**, crea una lectura de odómetro con `POST /api/v1/readings` y `Idempotency-Key` determinística por `(vehículo, fecha)`.
+     - **Si hay mantenimientos ese día**, actualiza su odómetro y el del pago del día, si también hay, con `POST /api/v1/actions` en una sola transacción.
+     - **Si solo existe un registro de pago/ingreso ese día** (prefiere pago regular sobre depósito e ignora fletes), actualiza su campo `odometer` con `PATCH /api/v1/payments/{id}`.
+     - **Si no hay pago ni mantenimiento ese día**, crea una lectura de odómetro con `POST /api/v1/readings` y `Idempotency-Key` determinística por `(vehículo, fecha)`.
 
 Así puedes registrar pagos/ingresos en Mantalia a cualquier hora sin ingresar odómetro manualmente: cada madrugada el sincronizador deja los odómetros y recordatorios al día.
 
