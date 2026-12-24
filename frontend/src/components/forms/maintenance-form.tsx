@@ -15,12 +15,12 @@ import { VehiclePicker } from '@/components/forms/vehicle-picker'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { planKey, serviceKey, serviceLabel } from '@/lib/catalog'
-import { currentTime, isValidISODate } from '@/lib/dates'
+import { currentTime, formatDate, isValidISODate } from '@/lib/dates'
 import { hasMouse } from '@/lib/device'
 import { findVisit, vehicleName } from '@/lib/fleet'
-import { formatMoney } from '@/lib/format'
+import { formatDistance, formatMoney } from '@/lib/format'
 import { newId } from '@/lib/id'
-import { odometerError, odometerWarning } from '@/lib/odometer'
+import { odometerError, odometerOn, odometerWarning } from '@/lib/odometer'
 import { emptyDetails, pickDetails } from '@/lib/refuel'
 import { serviceChoices } from '@/lib/services'
 import { lastCost } from '@/lib/upkeep'
@@ -98,7 +98,11 @@ export function MaintenanceForm({
   })
   const [performedOn, setPerformedOn] = useState(visit?.performedOn ?? today)
   const [typedOdometer, setOdometer] = useState<number | null | undefined>(visit?.odometer)
-  const odometer = typedOdometer === undefined ? (unit?.vehicle.odometer ?? null) : typedOdometer
+  // En un día anterior se propone lo que marcaba al terminar ese día, no lo que marca hoy.
+  const isPast = !visit && isValidISODate(performedOn) && performedOn < today
+  const past = isPast && unit ? odometerOn(data, unit.vehicle.id, performedOn) : null
+  const suggested = isPast ? past?.odometer : unit?.vehicle.odometer
+  const odometer = typedOdometer === undefined ? (suggested ?? null) : typedOdometer
   const [typedWorkshop, setWorkshop] = useState(visit?.workshop)
   const workshop = typedWorkshop ?? unit?.logs[0]?.workshop ?? ''
   const [notes, setNotes] = useState('')
@@ -306,6 +310,10 @@ export function MaintenanceForm({
             label="Odómetro"
             error={submitted && errors.odometer}
             warning={odometerWarning(odometer, unit?.vehicle)}
+            hint={
+              past &&
+              `${past.on === performedOn ? 'Al cierre del' : 'Sin lectura ese día. La anterior, del'} ${formatDate(past.on)}: ${formatDistance(past.odometer, unit?.vehicle.distanceUnit ?? 'km')}`
+            }
           >
             {(control) => (
               <OdometerInput
