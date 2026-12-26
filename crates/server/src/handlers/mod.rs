@@ -1,6 +1,7 @@
 pub mod accounts;
 pub mod api;
 pub mod api_keys;
+pub mod changes;
 pub mod checklists;
 pub mod entries;
 pub mod history;

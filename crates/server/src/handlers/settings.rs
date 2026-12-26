@@ -11,6 +11,7 @@ use rust_decimal_macros::dec;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use super::changes::FieldChange;
 use super::api::{body, required, ApiError};
 use crate::auth::Ctx;
 use crate::error::{AppError, AppResult};
@@ -267,6 +268,8 @@ pub struct Change {
     action: String,
     what: String,
     detail: String,
+    /// En una edición, el valor anterior y el nuevo de cada dato.
+    fields: Vec<FieldChange>,
 }
 
 #[derive(sqlx::FromRow)]
@@ -310,11 +313,13 @@ pub async fn changes(State(state): State<AppState>, ctx: Result<Ctx, AppError>) 
     let rows = sqlx::query_as::<_, AuditDb>(
         "SELECT l.id, l.created_at, u.name AS user_name, l.table_name, l.action, l.old_data, l.new_data
          FROM audit_log l LEFT JOIN users u ON u.id = l.user_id
-         WHERE l.account_id = $1 ORDER BY l.id DESC LIMIT 300",
+         WHERE l.account_id = $1 AND l.old_data IS DISTINCT FROM l.new_data -- Guardar puede tocar la fila sin cambiarla.
+         ORDER BY l.id DESC LIMIT 300",
     )
     .bind(ctx.account.id)
     .fetch_all(&mut *tx)
     .await?;
+    let names = super::changes::names(&mut tx, ctx.account.id).await?;
     tx.commit().await?;
     let changes = rows
         .into_iter()
@@ -334,6 +339,10 @@ pub async fn changes(State(state): State<AppState>, ctx: Result<Ctx, AppError>) 
                 other => other,
             }
             .to_string();
+            let fields = match (&r.old_data, &r.new_data) {
+                (Some(old), Some(new)) => super::changes::between(&ctx.fmt, &names, &r.table_name, old, new),
+                _ => Vec::new(),
+            };
             let data = r.new_data.as_ref().or(r.old_data.as_ref());
             Change {
                 id: r.id,
@@ -342,6 +351,7 @@ pub async fn changes(State(state): State<AppState>, ctx: Result<Ctx, AppError>) 
                 action: r.action,
                 what,
                 detail: data.map(|d| audit_detail(&ctx.fmt, &r.table_name, d)).unwrap_or_default(),
+                fields,
             }
         })
         .collect();

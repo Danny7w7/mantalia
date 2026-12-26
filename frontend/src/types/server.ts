@@ -378,6 +378,8 @@ export interface AccountChange {
   action: 'INSERT' | 'UPDATE' | 'DELETE'
   what: string
   detail: string
+  /** En una edición, lo que cambió. Sin valores si es muy largo para mostrarlo. */
+  fields: { field: string; before: string | null; after: string | null }[]
 }
 
 export interface ApiKeyItem {
