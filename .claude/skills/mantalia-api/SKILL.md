@@ -1,6 +1,6 @@
 ---
 name: mantalia-api
-description: Consultar y modificar datos reales de Mantalia (vehículos, conductores, contratos, pagos, gastos, repostajes, mantenimiento, planes, documentos, lecturas, rutas, listas y configuración) mediante la API v1 y el cliente local `scripts/mantalia_api.py` usando `.local/api.env`. Úsala cuando el usuario pida registrar, consultar, editar, exportar o auditar datos en Mantalia desde la terminal.
+description: Consultar y modificar datos reales de Mantalia (vehículos, conductores, contratos, pagos, gastos, repostajes, mantenimiento, planes, documentos, lecturas, rutas, checklists, usuarios, perfiles, listas y configuración) mediante la API v1 y el cliente local `scripts/mantalia_api.py` usando `.local/api.env`. Úsala cuando el usuario pida registrar, consultar, editar, exportar o auditar datos en Mantalia desde la terminal.
 ---
 
 # Operación de Mantalia vía API v1
@@ -22,7 +22,7 @@ Tu trabajo es consultar y modificar la flota de Mantalia a través de su API v1 
    python -X utf8 scripts/mantalia_api.py acciones .local/cambios.json --dry-run
    python -X utf8 scripts/mantalia_api.py acciones .local/cambios.json
    ```
-5. **No borres registros (`borrar` / `DELETE`) ni cierres contratos** sin confirmación explícita del usuario.
+5. **No borres registros (`borrar` / `DELETE`), ni cierres o reabras contratos, ni envíes invitaciones (`usuarios invitar`)** sin confirmación explícita del usuario.
 6. **Usa `Idempotency-Key`** (el script lo envía automáticamente en cada `POST`) para que cualquier reintento de red sea seguro y nunca duplique pagos, gastos o vehículos.
 7. **Si falla con `401`**, indica al usuario que cree o revise su clave en **Mantalia → Configuración → API** y la guarde en `.local/api.env`. Si falla con `403`, indica qué permiso le falta al perfil del usuario asociado a la clave.
 
@@ -55,8 +55,26 @@ python -X utf8 scripts/mantalia_api.py mantenimiento crear --vehiculo <id> --odo
 python -X utf8 scripts/mantalia_api.py documentos crear --vehiculo <id> --tipo soat --vence 2027-12-16 --numero 998877 --entidad SURA --costo 280000
 python -X utf8 scripts/mantalia_api.py lecturas crear --vehiculo <id> --odometro 15800
 
+# Corregir: se envía solo lo que cambia. Casi todos los comandos tienen `ver`, `editar` y `borrar`
+python -X utf8 scripts/mantalia_api.py documentos editar <id> --costo 261200   # corrige o crea su gasto; no agregues otro aparte
+python -X utf8 scripts/mantalia_api.py documentos borrar <id>                  # y su gasto, salvo con --conservar-gasto
+python -X utf8 scripts/mantalia_api.py lecturas editar <id> --odometro 15810
+python -X utf8 scripts/mantalia_api.py mantenimiento editar <entry_id> --taller "Taller Norte" --fecha 2026-12-15
+python -X utf8 scripts/mantalia_api.py gastos editar <id> --json '{"odometer": null}'   # null vacía el campo
+python -X utf8 scripts/mantalia_api.py contratos editar <id> --json '{"driverId": "<id>", "startsOn": "2026-12-12"}'
+python -X utf8 scripts/mantalia_api.py contratos reabrir <id>
+python -X utf8 scripts/mantalia_api.py contratos borrar <id>                   # solo si no tiene pagos
+python -X utf8 scripts/mantalia_api.py pagos mover <id> --contrato <contract_id>
+
+# Checklists, plantillas, usuarios y perfiles: listar, ver, crear, editar y borrar (con --json o --file)
+python -X utf8 scripts/mantalia_api.py checklists listar --vehiculo <id>
+python -X utf8 scripts/mantalia_api.py usuarios editar <id> --json '{"phone": "3001234567"}'
+python -X utf8 scripts/mantalia_api.py usuarios invitar <id>
+
 # Adjuntos (facturas, fotos, PDF)
 python -X utf8 scripts/mantalia_api.py adjunto subir <entry_id> .local/factura.pdf
+python -X utf8 scripts/mantalia_api.py adjunto descargar <id> .local/factura.pdf
+python -X utf8 scripts/mantalia_api.py archivos
 
 # Consultas de informes, histórico y auditoría
 python -X utf8 scripts/mantalia_api.py informe general

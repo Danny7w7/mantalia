@@ -68,18 +68,21 @@ pub struct FormBody {
 }
 
 pub async fn forms(State(state): State<AppState>, ctx: Result<Ctx, AppError>) -> Result<Json<FormsPage>, ApiError> {
-    let ctx = ctx?;
+    Ok(Json(page(&state, &ctx?).await?))
+}
+
+pub(crate) async fn page(state: &AppState, ctx: &Ctx) -> AppResult<FormsPage> {
     ctx.require(Module::Forms, Action::View)?;
     let mut tx = ctx.tx(&state.db).await?;
     let forms = form::list(&mut tx, false).await?;
     tx.commit().await?;
-    Ok(Json(FormsPage {
+    Ok(FormsPage {
         kinds: FieldKind::ALL.iter().map(|k| Opt::new(k.as_str(), k.label())).collect(),
         forms: forms.into_iter().map(FormView::from).collect(),
         can_create: ctx.can(Module::Forms, Action::Create),
         can_edit: ctx.can(Module::Forms, Action::Edit),
         can_delete: ctx.can(Module::Forms, Action::Delete),
-    }))
+    })
 }
 
 /// Las preguntas sin espacios ni opciones repetidas, cada una con su id.

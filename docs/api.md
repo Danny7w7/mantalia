@@ -56,6 +56,8 @@ python -X utf8 scripts/mantalia_api.py resumen
 
 ## 4. Referencia de endpoints (`/api/v1/*`)
 
+**Correcciones (`PATCH`):** envía solo lo que cambia. Lo que no se envía se conserva y `null` vacía un campo opcional (`{"odometer": null}`).
+
 ### Estado y operación general
 
 | Método | Ruta | Descripción |
@@ -63,7 +65,7 @@ python -X utf8 scripts/mantalia_api.py resumen
 | `GET` | `/api/v1/health` | Verifica la clave y devuelve cuenta, miembro, perfil, permisos y fecha local. |
 | `GET` | `/api/v1/summary` | Resumen compacto: conteos, vehículos activos, alertas (documentos y planes vencidos/próximos) y totales del mes. |
 | `GET` | `/api/v1/fleet` | Snapshot completo de la flota (vehículos, conductores, contratos, pagos, gastos, repostajes, mantenimiento, planes, documentos, lecturas, rutas, catálogos y adjuntos). |
-| `POST` | `/api/v1/actions` | Lote atómico (todo o nada) con cualquiera de las acciones de `POST /api/fleet/actions` (incluye `contract/started` con `charges`/`depositTarget`, `contracts/updated`, `charge/saved` y `charge/removed`), con `Idempotency-Key`. |
+| `POST` | `/api/v1/actions` | Lote atómico (todo o nada) con cualquiera de las acciones de `POST /api/fleet/actions` (incluye `contract/started` con `charges`/`depositTarget`, `contracts/updated`, `contract/corrected`, `contract/removed`, `charge/saved`, `charge/removed`, `payment/moved`, `document/updated`, `document/removed` y `reading/updated`), con `Idempotency-Key`. |
 
 ### Vehículos
 
@@ -87,7 +89,8 @@ python -X utf8 scripts/mantalia_api.py resumen
 | `GET` | `/api/v1/contracts` | Lista contratos (`?vehicleId=...&driverId=...&status=open\|closed\|all`). |
 | `POST` | `/api/v1/contracts` | Abre contrato (`vehicleId`, `driverId`, `kind`: `daily_rental\|rent_to_own\|lease`, `frequency`: `daily\|weekly\|biweekly\|monthly`, `startsOn`, `rates`, opcionales `endsOn`, `totalInstallments`, `exceptions`, `charges`, `depositTarget`, `deposit`). |
 | `GET` | `/api/v1/contracts/{id}` | Detalle del contrato y sus pagos. |
-| `PATCH` | `/api/v1/contracts/{id}` | Actualiza `rates`, `exceptions`, `charges`, `depositTarget` y/o cierra el contrato con `closeOn: "AAAA-MM-DD"`. |
+| `PATCH` | `/api/v1/contracts/{id}` | Corrige cualquier dato menos el vehículo: `driverId` (sus pagos pasan al conductor nuevo), `kind`, `frequency`, `startsOn`, `endsOn`, `totalInstallments`, `rates`, `exceptions`, `charges` y `depositTarget`. `closeOn: "AAAA-MM-DD"` lo cierra; `closedOn` corrige la fecha de cierre o, con `null`, lo reabre. No puede cruzarse con otro contrato del vehículo. |
+| `DELETE` | `/api/v1/contracts/{id}` | Elimina un contrato sin pagos. |
 | `POST` | `/api/v1/contracts/{id}/charges` | Agrega o corrige un cobro adicional (`date`, `amount`, `reason`, opcional `id`) en un contrato abierto o cerrado. Acepta fechas anteriores al inicio del contrato. |
 | `DELETE` | `/api/v1/contracts/{id}/charges/{charge_id}` | Elimina un cobro adicional de un contrato (abierto o cerrado). |
 
@@ -96,29 +99,30 @@ python -X utf8 scripts/mantalia_api.py resumen
 | Método | Ruta | Descripción |
 | --- | --- | --- |
 | `GET` / `POST` | `/api/v1/payments` | Lista (`?vehicleId&contractId&from&to`) o registra un pago de contrato o ingreso general. |
-| `PATCH` / `DELETE` | `/api/v1/payments/{id}` | Corrige parcialmente o elimina un pago/ingreso. |
+| `GET` / `PATCH` / `DELETE` | `/api/v1/payments/{id}` | Consulta, corrige o elimina un pago/ingreso. `contractId` lo pasa a otro contrato del mismo vehículo (`null` lo deja sin contrato) e `isDeposit` lo marca como abono al depósito. |
 | `GET` / `POST` | `/api/v1/expenses` | Lista (`?vehicleId&from&to`) o registra un gasto con 1..50 conceptos (`items: [{ name, amount }]`). |
-| `PATCH` / `DELETE` | `/api/v1/expenses/{id}` | Corrige parcialmente o elimina un gasto. |
+| `GET` / `PATCH` / `DELETE` | `/api/v1/expenses/{id}` | Consulta, corrige o elimina un gasto. |
 | `GET` / `POST` | `/api/v1/refuels` | Lista (`?vehicleId&from&to`) o registra un repostaje (`lines` calcula automáticamente el campo que falte entre `unitPrice`, `total` y `quantity`). |
-| `PATCH` / `DELETE` | `/api/v1/refuels/{id}` | Corrige parcialmente o elimina un repostaje. |
+| `GET` / `PATCH` / `DELETE` | `/api/v1/refuels/{id}` | Consulta, corrige o elimina un repostaje. |
 | `GET` / `POST` | `/api/v1/maintenance` | Lista visitas/servicios o registra una visita al taller con uno o más servicios (`items`). |
-| `DELETE` | `/api/v1/maintenance/{entry_id}` | Elimina una visita de mantenimiento y recalcula recordatorios. |
+| `GET` / `PATCH` / `DELETE` | `/api/v1/maintenance/{entry_id}` | Consulta, corrige o elimina una visita y recalcula recordatorios. Acepta `performedOn`, `odometer`, `workshop`, `time`, `driverId`, `reason`, `paymentMethod`, `discount`, `installments` e `items`: la lista completa de servicios, donde los que llevan su `id` conservan lo que no se envíe. |
 | `GET` / `POST` | `/api/v1/plans` | Lista o crea planes/recordatorios de mantenimiento o gasto. |
-| `PATCH` / `DELETE` | `/api/v1/plans/{id}` | Edita parcialmente o elimina un plan. |
+| `GET` / `PATCH` / `DELETE` | `/api/v1/plans/{id}` | Consulta, edita o elimina un plan. |
 | `GET` / `POST` | `/api/v1/documents` | Lista (`?vehicleId&type=soat\|technical_inspection\|insurance\|operation_card`) o registra un documento vehicular (si `cost > 0`, crea también el gasto). |
+| `GET` / `PATCH` / `DELETE` | `/api/v1/documents/{id}` | Consulta, corrige (`type`, `number`, `issuer`, `issuedOn`, `expiresOn`, `cost`) o elimina un documento. `cost` corrige su gasto, lo crea si no tenía y en `0` lo borra. Al eliminar el documento se borra su gasto, salvo con `?keepExpense=true`. |
 | `GET` / `POST` | `/api/v1/readings` | Lista o agrega lecturas sueltas de odómetro/horómetro. |
-| `DELETE` | `/api/v1/readings/{id}` | Elimina una lectura. |
+| `GET` / `PATCH` / `DELETE` | `/api/v1/readings/{id}` | Consulta, corrige (`readOn`, `odometer`) o elimina una lectura. |
 | `GET` / `POST` | `/api/v1/trips` | Lista o registra rutas recorridas (se suman al odómetro). |
-| `PATCH` / `DELETE` | `/api/v1/trips/{id}` | Corrige o elimina una ruta. |
+| `GET` / `PATCH` / `DELETE` | `/api/v1/trips/{id}` | Consulta, corrige o elimina una ruta. |
 
 ### Checklists, registros, adjuntos, listas y administración
 
 | Método | Ruta | Descripción |
 | --- | --- | --- |
 | `GET` / `POST` | `/api/v1/checklist-forms` | Lista o crea plantillas de checklist. |
-| `PUT` / `DELETE` | `/api/v1/checklist-forms/{id}` | Actualiza o borra una plantilla de checklist. |
-| `POST` | `/api/v1/checklists` | Registra un checklist diligenciado (`vehicleId`, `formId`, `answers`, etc.). |
-| `GET` / `DELETE` | `/api/v1/checklists/{id}` | Consulta o borra un checklist diligenciado. |
+| `GET` / `PUT` / `PATCH` / `DELETE` | `/api/v1/checklist-forms/{id}` | Consulta, reemplaza (`PUT`), corrige o borra una plantilla de checklist. |
+| `GET` / `POST` | `/api/v1/checklists` | Lista (`?vehicleId&from&to`) o registra checklists diligenciados (`vehicleId`, `formId`, `answers`, etc.). |
+| `GET` / `PATCH` / `DELETE` | `/api/v1/checklists/{id}` | Consulta, corrige o borra un checklist diligenciado. `answers` reemplaza todas las respuestas. |
 | `GET` / `DELETE` | `/api/v1/entries/{id}` | Ver detalle o eliminar cualquier registro del histórico. |
 | `POST` | `/api/v1/entries/{id}/attachments` | Sube archivos adjuntos (`multipart/form-data`, campo `files`, hasta 25 MiB por solicitud, 10 MiB por archivo). |
 | `GET` / `DELETE` | `/api/v1/attachments/{id}` | Descarga o elimina un archivo adjunto. |
@@ -127,12 +131,13 @@ python -X utf8 scripts/mantalia_api.py resumen
 | `GET` | `/api/v1/history` | Histórico paginado por mes (mismos filtros que el panel). |
 | `GET` | `/api/v1/reports/{tab}` | Informes (`general`, `refuels`, `expenses`, `services`, `income`, `routes`, `readings`, `checklists`, `reminders`). En `general`, `purchases=1` cuenta como costo los gastos de tipo «Compra del vehículo». |
 | `GET` / `POST` | `/api/v1/members` | Lista o crea usuarios/miembros completos. |
-| `PUT` / `DELETE` | `/api/v1/members/{id}` | Actualiza o elimina un miembro. |
+| `GET` / `PUT` / `PATCH` / `DELETE` | `/api/v1/members/{id}` | Consulta, reemplaza (`PUT`), corrige o elimina un miembro. |
+| `POST` | `/api/v1/members/{id}/invite` | Le envía el acceso al correo. |
 | `GET` / `POST` | `/api/v1/profiles` | Lista o crea perfiles de permisos. |
-| `PUT` / `DELETE` | `/api/v1/profiles/{id}` | Actualiza o elimina un perfil personalizado. |
+| `GET` / `PUT` / `PATCH` / `DELETE` | `/api/v1/profiles/{id}` | Consulta, reemplaza (`PUT`), corrige o elimina un perfil personalizado. |
 | `GET` / `PATCH` | `/api/v1/settings` | Consulta o actualiza parcialmente la configuración de la cuenta (solo admin). |
 | `GET` | `/api/v1/files` | Uso de almacenamiento y lista de adjuntos (solo admin). |
-| `GET` | `/api/v1/changes` | Últimos 300 cambios de auditoría (solo admin). |
+| `GET` | `/api/v1/changes` | Últimos 300 cambios de auditoría (solo admin). En las ediciones, `fields` trae `field`, `before` y `after` de cada dato que cambió (`null` si es muy largo para mostrarlo). |
 
 ## 5. Cobros adicionales y depósito acordado en contratos
 

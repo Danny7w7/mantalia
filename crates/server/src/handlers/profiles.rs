@@ -55,7 +55,10 @@ pub struct Page {
 }
 
 pub async fn list(State(state): State<AppState>, ctx: Result<Ctx, AppError>) -> Result<Json<Page>, ApiError> {
-    let ctx = ctx?;
+    Ok(Json(page(&state, &ctx?).await?))
+}
+
+pub(crate) async fn page(state: &AppState, ctx: &Ctx) -> AppResult<Page> {
     ctx.require(Module::Profiles, Action::View)?;
     let mut tx = ctx.tx(&state.db).await?;
     let rows = member::profiles(&mut tx).await?;
@@ -92,7 +95,7 @@ pub async fn list(State(state): State<AppState>, ctx: Result<Ctx, AppError>) -> 
             }
         })
         .collect();
-    Ok(Json(Page { groups, profiles, can_create: ctx.can(Module::Profiles, Action::Create) }))
+    Ok(Page { groups, profiles, can_create: ctx.can(Module::Profiles, Action::Create) })
 }
 
 #[derive(Deserialize)]

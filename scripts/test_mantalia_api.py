@@ -184,6 +184,57 @@ class MantaliaApiCliTests(unittest.TestCase):
         self.assertEqual(calls[0][2], {"id": "ch-1", "date": "2026-04-16", "amount": 127000.0, "reason": "Patios"})
         self.assertEqual(calls[1], ("DELETE", "/api/v1/contracts/c-1/charges/ch-1", None))
 
+    def run_cli(self, *argv):
+        """Lo que el comando pide al servidor, sin red."""
+        calls = []
+
+        def fake_req(base, token, method, path, payload=None, query=None, idempotency_key=None):
+            calls.append((method, path, payload if payload is not None else query))
+            return 200, {}
+
+        with (
+            mock.patch.object(mantalia_api, "resolve_config", return_value=("https://mantalia.example.com", "mnt_x")),
+            mock.patch.object(mantalia_api, "api_request", side_effect=fake_req),
+            mock.patch("sys.stdout", io.StringIO()),
+        ):
+            mantalia_api.main(list(argv))
+        return calls[0]
+
+    def test_corrections_send_only_what_changed(self):
+        self.assertEqual(
+            self.run_cli("documentos", "editar", "d-1", "--costo", "261200"),
+            ("PATCH", "/api/v1/documents/d-1", {"cost": 261200.0}),
+        )
+        # 0 y vacío también son cambios.
+        self.assertEqual(
+            self.run_cli("documentos", "editar", "d-1", "--costo", "0", "--entidad", ""),
+            ("PATCH", "/api/v1/documents/d-1", {"issuer": "", "cost": 0.0}),
+        )
+        self.assertEqual(
+            self.run_cli("mantenimiento", "editar", "e-1", "--taller", "Centro", "--json", '{"driverId": null}'),
+            ("PATCH", "/api/v1/maintenance/e-1", {"driverId": None, "workshop": "Centro"}),
+        )
+        with self.assertRaises(SystemExit):
+            self.run_cli("lecturas", "editar", "r-1")
+
+    def test_contracts_and_payments_can_be_reorganized(self):
+        self.assertEqual(
+            self.run_cli("contratos", "reabrir", "c-1"), ("PATCH", "/api/v1/contracts/c-1", {"closedOn": None})
+        )
+        self.assertEqual(self.run_cli("contratos", "borrar", "c-1"), ("DELETE", "/api/v1/contracts/c-1", None))
+        self.assertEqual(
+            self.run_cli("pagos", "mover", "p-1", "--sin-contrato"),
+            ("PATCH", "/api/v1/payments/p-1", {"contractId": None, "isDeposit": False}),
+        )
+
+    def test_json_resources_share_the_same_commands(self):
+        self.assertEqual(
+            self.run_cli("usuarios", "editar", "m-1", "--json", '{"phone": "300"}'),
+            ("PATCH", "/api/v1/members/m-1", {"phone": "300"}),
+        )
+        self.assertEqual(self.run_cli("usuarios", "invitar", "m-1"), ("POST", "/api/v1/members/m-1/invite", None))
+        self.assertEqual(self.run_cli("formularios", "listar"), ("GET", "/api/v1/checklist-forms", None))
+
 
 if __name__ == "__main__":
     unittest.main()

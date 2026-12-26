@@ -150,28 +150,41 @@ fn router(state: AppState) -> Router {
         .route("/api/v1/drivers", get(v1::list_drivers).post(v1::create_driver))
         .route("/api/v1/drivers/{id}", get(v1::get_driver).patch(v1::patch_driver).delete(members::delete))
         .route("/api/v1/contracts", get(v1::list_contracts).post(v1::create_contract))
-        .route("/api/v1/contracts/{id}", get(v1::get_contract).patch(v1::patch_contract))
+        .route("/api/v1/contracts/{id}", get(v1::get_contract).patch(v1::patch_contract).delete(v1::delete_contract))
         .route("/api/v1/contracts/{id}/charges", post(v1::create_contract_charge))
         .route("/api/v1/contracts/{id}/charges/{charge_id}", delete(v1::delete_contract_charge))
         .route("/api/v1/payments", get(v1::list_payments).post(v1::create_payment))
-        .route("/api/v1/payments/{id}", patch(v1::patch_payment).delete(v1::delete_payment))
+        .route("/api/v1/payments/{id}", get(v1::get_payment).patch(v1::patch_payment).delete(v1::delete_payment))
         .route("/api/v1/expenses", get(v1::list_expenses).post(v1::create_expense))
-        .route("/api/v1/expenses/{id}", patch(v1::patch_expense).delete(v1::delete_expense))
+        .route("/api/v1/expenses/{id}", get(v1::get_expense).patch(v1::patch_expense).delete(v1::delete_expense))
         .route("/api/v1/refuels", get(v1::list_refuels).post(v1::create_refuel))
-        .route("/api/v1/refuels/{id}", patch(v1::patch_refuel).delete(v1::delete_refuel))
+        .route("/api/v1/refuels/{id}", get(v1::get_refuel).patch(v1::patch_refuel).delete(v1::delete_refuel))
         .route("/api/v1/maintenance", get(v1::list_maintenance).post(v1::create_maintenance))
-        .route("/api/v1/maintenance/{id}", delete(v1::delete_maintenance))
+        .route(
+            "/api/v1/maintenance/{id}",
+            get(v1::get_maintenance).patch(v1::patch_maintenance).delete(v1::delete_maintenance),
+        )
         .route("/api/v1/plans", get(v1::list_plans).post(v1::create_plan))
-        .route("/api/v1/plans/{id}", patch(v1::patch_plan).delete(v1::delete_plan))
+        .route("/api/v1/plans/{id}", get(v1::get_plan).patch(v1::patch_plan).delete(v1::delete_plan))
         .route("/api/v1/documents", get(v1::list_documents).post(v1::create_document))
+        .route(
+            "/api/v1/documents/{id}",
+            get(v1::get_document).patch(v1::patch_document).delete(v1::delete_document),
+        )
         .route("/api/v1/readings", get(v1::list_readings).post(v1::create_reading))
-        .route("/api/v1/readings/{id}", delete(v1::delete_reading))
+        .route("/api/v1/readings/{id}", get(v1::get_reading).patch(v1::patch_reading).delete(v1::delete_reading))
         .route("/api/v1/trips", get(v1::list_trips).post(v1::create_trip))
-        .route("/api/v1/trips/{id}", patch(v1::patch_trip).delete(v1::delete_trip))
+        .route("/api/v1/trips/{id}", get(v1::get_trip).patch(v1::patch_trip).delete(v1::delete_trip))
         .route("/api/v1/checklist-forms", get(checklists::forms).post(checklists::create_form))
-        .route("/api/v1/checklist-forms/{id}", put(checklists::update_form).delete(checklists::delete_form))
-        .route("/api/v1/checklists", post(v1::create_checklist))
-        .route("/api/v1/checklists/{id}", get(checklists::show).delete(v1::delete_checklist))
+        .route(
+            "/api/v1/checklist-forms/{id}",
+            get(v1::get_form).put(checklists::update_form).patch(v1::patch_form).delete(checklists::delete_form),
+        )
+        .route("/api/v1/checklists", get(v1::list_checklists).post(v1::create_checklist))
+        .route(
+            "/api/v1/checklists/{id}",
+            get(checklists::show).patch(v1::patch_checklist).delete(v1::delete_checklist),
+        )
         .route("/api/v1/entries/{id}", get(entries::show).delete(entries::delete))
         .route("/api/v1/entries/{id}/attachments", post(v1::upload_attachment).layer(uploads.clone()))
         .route("/api/v1/attachments/{id}", get(entries::download).delete(v1::delete_attachment))
@@ -180,9 +193,16 @@ fn router(state: AppState) -> Router {
         .route("/api/v1/history", get(history::page))
         .route("/api/v1/reports/{tab}", get(reports::page))
         .route("/api/v1/members", get(members::list).post(members::create))
-        .route("/api/v1/members/{id}", put(members::update).delete(members::delete))
+        .route(
+            "/api/v1/members/{id}",
+            get(v1::get_member).put(members::update).patch(v1::patch_member).delete(members::delete),
+        )
+        .route("/api/v1/members/{id}/invite", post(members::invite))
         .route("/api/v1/profiles", get(profiles::list).post(profiles::create))
-        .route("/api/v1/profiles/{id}", put(profiles::update).delete(profiles::delete))
+        .route(
+            "/api/v1/profiles/{id}",
+            get(v1::get_profile).put(profiles::update).patch(v1::patch_profile).delete(profiles::delete),
+        )
         .route("/api/v1/settings", get(settings::show).patch(v1::patch_settings))
         .route("/api/v1/files", get(settings::files))
         .route("/api/v1/changes", get(settings::changes))

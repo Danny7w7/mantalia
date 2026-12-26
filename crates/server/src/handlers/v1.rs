@@ -14,22 +14,27 @@ use axum::response::{IntoResponse, Response};
 use axum::Json;
 use chrono::{Datelike, NaiveDate};
 use mantalia_core::checklist::Answers;
-use mantalia_core::permissions::Action as Can;
+use mantalia_core::permissions::{Action as Can, Module};
 use mantalia_core::units::FuelKind;
-use serde::{Deserialize, Serialize};
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use sqlx::types::Json as SqlJson;
 use uuid::Uuid;
 
-use super::api::{self, apply_actions, apply_in_tx, distance_unit, fleet_data, optional, required, Action};
+use super::api::{
+    self, apply_actions, apply_in_tx, distance_unit, fleet_data, optional, required, Action, ApiError, DocumentChanges,
+};
 use super::entries::remove_files;
 use super::settings::Values as SettingsValues;
+use super::{checklists, members, profiles};
 use crate::auth::Ctx;
 use crate::error::{in_use_error, sentence, AppError, AppResult};
 use crate::models::account;
 use crate::models::api_key;
 use crate::models::catalog::{self, CatalogKind, NewItem};
+use crate::models::entry::{self, EntryKind};
 use crate::models::fleet::{
     Checklist, Contract, ContractKind, CostDetails, Document, DocumentType, Driver, Expense, ExpenseItem, ExtraCharge,
     FleetData, Frequency, Installments, MaintenanceLog, MaintenancePlan, Payment, PaymentMethod, Period as Every,
@@ -100,6 +105,15 @@ fn parse_json<T>(sent: Result<Json<T>, JsonRejection>) -> AppResult<T> {
         tracing::warn!(error = %e.body_text(), "api v1 recibió JSON inválido");
         AppError::BadRequest(format!("cuerpo JSON inválido: {}", e.body_text()))
     })
+}
+
+/// En un `PATCH`, `null` vacía el campo y no enviarlo lo conserva.
+fn nullable<'de, D, T>(de: D) -> Result<Option<Option<T>>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Option::deserialize(de).map(Some)
 }
 
 fn parse_idempotency_key(headers: &HeaderMap) -> AppResult<Option<Uuid>> {
@@ -184,6 +198,17 @@ async fn run_idempotent_actions<Req: Serialize>(
     tx.commit().await?;
     remove_files(state, &files).await;
     Ok(json_response(status, stored, location.as_deref()))
+}
+
+/// Un solo elemento de la flota, como `{ "<key>": … }`.
+async fn show_one<T: Serialize>(
+    state: &AppState,
+    ctx: Result<Ctx, AppError>,
+    key: &str,
+    pick: impl FnOnce(FleetData) -> Option<T>,
+) -> Result<Json<Value>, V1Error> {
+    let item = pick(load_fleet(state, &ctx?).await?).ok_or(AppError::NotFound)?;
+    Ok(Json(json!({ key: item })))
 }
 
 async fn load_fleet(state: &AppState, ctx: &Ctx) -> AppResult<FleetData> {
@@ -625,6 +650,7 @@ pub struct PatchVehicle {
     pub vehicle_type: Option<String>,
     pub brand: Option<String>,
     pub model: Option<String>,
+    #[serde(default, deserialize_with = "nullable")]
     pub year: Option<Option<i32>>,
     /// `#rrggbb`; vacío lo quita.
     pub color: Option<String>,
@@ -634,10 +660,15 @@ pub struct PatchVehicle {
     pub owner_name: Option<String>,
     pub chassis: Option<String>,
     pub vin: Option<String>,
+    #[serde(default, deserialize_with = "nullable")]
     pub tank_capacity: Option<Option<f64>>,
+    #[serde(default, deserialize_with = "nullable")]
     pub second_tank_capacity: Option<Option<f64>>,
+    #[serde(default, deserialize_with = "nullable")]
     pub purchase_price: Option<Option<f64>>,
+    #[serde(default, deserialize_with = "nullable")]
     pub sale_price: Option<Option<f64>>,
+    #[serde(default, deserialize_with = "nullable")]
     pub speed_limit: Option<Option<i32>>,
     pub custom_fields: Option<Vec<CustomField>>,
     pub notes: Option<String>,
@@ -841,6 +872,7 @@ pub struct PatchDriver {
     pub document_id: Option<String>,
     pub phone: Option<String>,
     pub license_category: Option<String>,
+    #[serde(default, deserialize_with = "nullable")]
     pub license_expires_on: Option<Option<NaiveDate>>,
 }
 
@@ -1009,9 +1041,21 @@ pub async fn create_contract(
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PatchContract {
+    pub driver_id: Option<Uuid>,
+    pub kind: Option<ContractKind>,
+    pub frequency: Option<Frequency>,
+    pub starts_on: Option<NaiveDate>,
+    #[serde(default, deserialize_with = "nullable")]
+    pub ends_on: Option<Option<NaiveDate>>,
+    #[serde(default, deserialize_with = "nullable")]
+    pub total_installments: Option<Option<i32>>,
+    /// Corrige la fecha de cierre; `null` lo vuelve a abrir.
+    #[serde(default, deserialize_with = "nullable")]
+    pub closed_on: Option<Option<NaiveDate>>,
     pub rates: Option<Vec<Rate>>,
     pub exceptions: Option<Vec<RateException>>,
     pub charges: Option<Vec<ExtraCharge>>,
+    #[serde(default, deserialize_with = "nullable")]
     pub deposit_target: Option<Option<f64>>,
     pub close_on: Option<NaiveDate>,
 }
@@ -1026,24 +1070,57 @@ pub async fn patch_contract(
     let patch = parse_json(sent)?;
     let data = load_fleet(&state, &ctx).await?;
     let mut contract = data.contracts.into_iter().find(|c| c.id == id).ok_or(AppError::NotFound)?;
+    if patch.close_on.is_some() && patch.closed_on.is_some() {
+        return Err(AppError::BadRequest("envía closeOn o closedOn, no los dos".into()).into());
+    }
     let mut actions = Vec::new();
-    if patch.rates.is_some()
+    let corrected = patch.driver_id.is_some()
+        || patch.kind.is_some()
+        || patch.frequency.is_some()
+        || patch.starts_on.is_some()
+        || patch.ends_on.is_some()
+        || patch.total_installments.is_some()
+        || patch.closed_on.is_some();
+    let updated = patch.rates.is_some()
         || patch.exceptions.is_some()
         || patch.charges.is_some()
-        || patch.deposit_target.is_some()
-    {
-        if let Some(rates) = patch.rates {
-            contract.rates = SqlJson(rates);
-        }
-        if let Some(exceptions) = patch.exceptions {
-            contract.exceptions = SqlJson(exceptions);
-        }
-        if let Some(charges) = patch.charges {
-            contract.charges = SqlJson(charges);
-        }
-        if let Some(deposit_target) = patch.deposit_target {
-            contract.deposit_target = deposit_target;
-        }
+        || patch.deposit_target.is_some();
+    if let Some(v) = patch.driver_id {
+        contract.driver_id = v;
+    }
+    if let Some(v) = patch.kind {
+        contract.kind = v;
+    }
+    if let Some(v) = patch.frequency {
+        contract.frequency = v;
+    }
+    if let Some(v) = patch.starts_on {
+        contract.starts_on = v;
+    }
+    if let Some(v) = patch.ends_on {
+        contract.ends_on = v;
+    }
+    if let Some(v) = patch.total_installments {
+        contract.total_installments = v;
+    }
+    if let Some(v) = patch.closed_on {
+        contract.closed_on = v;
+    }
+    if let Some(v) = patch.rates {
+        contract.rates = SqlJson(v);
+    }
+    if let Some(v) = patch.exceptions {
+        contract.exceptions = SqlJson(v);
+    }
+    if let Some(v) = patch.charges {
+        contract.charges = SqlJson(v);
+    }
+    if let Some(v) = patch.deposit_target {
+        contract.deposit_target = v;
+    }
+    if corrected {
+        actions.push(Action::ContractCorrected { contract: contract.clone() });
+    } else if updated {
         actions.push(Action::ContractsUpdated { contracts: vec![contract.clone()] });
     }
     if let Some(on) = patch.close_on {
@@ -1052,12 +1129,23 @@ pub async fn patch_contract(
     }
     if actions.is_empty() {
         return Err(AppError::BadRequest(
-            "envía rates, exceptions, charges, depositTarget o closeOn para actualizar el contrato".into(),
+            "envía al menos un dato del contrato para corregirlo".into(),
         )
         .into());
     }
     apply_actions(&state, &ctx, actions).await?;
     Ok(Json(json!({ "id": id, "contract": contract })))
+}
+
+/// Solo si no tiene pagos.
+pub async fn delete_contract(
+    State(state): State<AppState>,
+    ctx: Result<Ctx, AppError>,
+    Path(id): Path<Uuid>,
+) -> Result<StatusCode, V1Error> {
+    let ctx = ctx?;
+    apply_actions(&state, &ctx, vec![Action::ContractRemoved { contract_id: id }]).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -1141,6 +1229,14 @@ pub async fn list_payments(
     Ok(Json(json!({ "total": payments.len(), "payments": payments })))
 }
 
+pub async fn get_payment(
+    State(state): State<AppState>,
+    ctx: Result<Ctx, AppError>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<Value>, V1Error> {
+    show_one(&state, ctx, "payment", |d| d.payments.into_iter().find(|x| x.id == id)).await
+}
+
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CreatePayment {
@@ -1219,15 +1315,25 @@ pub async fn create_payment(
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PatchPayment {
+    /// Pasarlo a otro contrato del mismo vehículo; `null` lo deja sin contrato.
+    #[serde(default, deserialize_with = "nullable")]
+    pub contract_id: Option<Option<Uuid>>,
+    pub is_deposit: Option<bool>,
     pub amount: Option<f64>,
     pub paid_on: Option<NaiveDate>,
+    #[serde(default, deserialize_with = "nullable")]
     pub driver_id: Option<Option<Uuid>>,
+    #[serde(default, deserialize_with = "nullable")]
     pub reference: Option<Option<String>>,
+    #[serde(default, deserialize_with = "nullable")]
     pub note: Option<Option<String>>,
+    #[serde(default, deserialize_with = "nullable")]
     pub odometer: Option<Option<f64>>,
     pub income_type: Option<String>,
     pub payment_method: Option<String>,
+    #[serde(default, deserialize_with = "nullable")]
     pub time: Option<Option<String>>,
+    #[serde(default, deserialize_with = "nullable")]
     pub installments: Option<Option<Installments>>,
 }
 
@@ -1241,6 +1347,12 @@ pub async fn patch_payment(
     let patch = parse_json(sent)?;
     let data = load_fleet(&state, &ctx).await?;
     let mut p = data.payments.into_iter().find(|p| p.id == id).ok_or(AppError::NotFound)?;
+    let mut actions = Vec::new();
+    let target = (patch.contract_id.unwrap_or(p.contract_id), patch.is_deposit.unwrap_or(p.is_deposit));
+    if target != (p.contract_id, p.is_deposit) {
+        (p.contract_id, p.is_deposit) = target;
+        actions.push(Action::PaymentMoved { payment_id: id, contract_id: p.contract_id, is_deposit: p.is_deposit });
+    }
     if let Some(v) = patch.amount {
         p.amount = v;
     }
@@ -1271,7 +1383,11 @@ pub async fn patch_payment(
     if let Some(v) = patch.installments {
         p.installments = v;
     }
-    apply_actions(&state, &ctx, vec![Action::IncomeSaved { income: p.clone() }]).await?;
+    if let Some(k) = data.contracts.iter().find(|k| Some(k.id) == p.contract_id) {
+        p.driver_id = Some(k.driver_id);
+    }
+    actions.push(Action::IncomeSaved { income: p.clone() });
+    apply_actions(&state, &ctx, actions).await?;
     Ok(Json(json!({ "id": id, "payment": p })))
 }
 
@@ -1304,6 +1420,14 @@ pub async fn list_expenses(
         .filter(|e| q.to.is_none_or(|d| e.spent_on <= d))
         .collect();
     Ok(Json(json!({ "total": expenses.len(), "expenses": expenses })))
+}
+
+pub async fn get_expense(
+    State(state): State<AppState>,
+    ctx: Result<Ctx, AppError>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<Value>, V1Error> {
+    show_one(&state, ctx, "expense", |d| d.expenses.into_iter().find(|x| x.id == id)).await
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -1374,11 +1498,16 @@ pub async fn create_expense(
 pub struct PatchExpense {
     pub spent_on: Option<NaiveDate>,
     pub items: Option<Vec<ExpenseItem>>,
+    #[serde(default, deserialize_with = "nullable")]
     pub odometer: Option<Option<f64>>,
     pub place: Option<String>,
+    #[serde(default, deserialize_with = "nullable")]
     pub note: Option<Option<String>>,
+    #[serde(default, deserialize_with = "nullable")]
     pub installments: Option<Option<Installments>>,
+    #[serde(default, deserialize_with = "nullable")]
     pub time: Option<Option<String>>,
+    #[serde(default, deserialize_with = "nullable")]
     pub driver_id: Option<Option<Uuid>>,
     pub reason: Option<String>,
     pub payment_method: Option<String>,
@@ -1461,6 +1590,14 @@ pub async fn list_refuels(
         .filter(|r| q.to.is_none_or(|d| r.filled_on <= d))
         .collect();
     Ok(Json(json!({ "total": refuels.len(), "refuels": refuels })))
+}
+
+pub async fn get_refuel(
+    State(state): State<AppState>,
+    ctx: Result<Ctx, AppError>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<Value>, V1Error> {
+    show_one(&state, ctx, "refuel", |d| d.refuels.into_iter().find(|x| x.id == id)).await
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -1572,8 +1709,11 @@ pub struct PatchRefuel {
     pub lines: Option<Vec<RefuelLineInput>>,
     pub station: Option<String>,
     pub missed_previous: Option<bool>,
+    #[serde(default, deserialize_with = "nullable")]
     pub note: Option<Option<String>>,
+    #[serde(default, deserialize_with = "nullable")]
     pub time: Option<Option<String>>,
+    #[serde(default, deserialize_with = "nullable")]
     pub driver_id: Option<Option<Uuid>>,
     pub reason: Option<String>,
     pub payment_method: Option<String>,
@@ -1727,6 +1867,151 @@ pub async fn create_maintenance(
     .await
 }
 
+/// Los servicios de una visita y sus detalles.
+fn visit(data: FleetData, entry_id: Uuid) -> AppResult<(Vec<MaintenanceLog>, VisitDetails)> {
+    let logs: Vec<_> = data.maintenance_logs.into_iter().filter(|l| l.entry_id == Some(entry_id)).collect();
+    let details = data.visits.into_iter().find(|v| v.entry_id == entry_id).map(|v| v.details);
+    match details {
+        Some(details) if !logs.is_empty() => Ok((logs, details)),
+        _ => Err(AppError::NotFound),
+    }
+}
+
+pub async fn get_maintenance(
+    State(state): State<AppState>,
+    ctx: Result<Ctx, AppError>,
+    Path(entry_id): Path<Uuid>,
+) -> Result<Json<Value>, V1Error> {
+    let ctx = ctx?;
+    let (logs, details) = visit(load_fleet(&state, &ctx).await?, entry_id)?;
+    Ok(Json(json!({ "entryId": entry_id, "logs": logs, "details": details })))
+}
+
+/// Un servicio de la visita. Con el `id` de uno que ya tenía, conserva lo que no se envíe.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PatchMaintenanceItem {
+    pub id: Option<Uuid>,
+    pub service: Option<ServiceType>,
+    #[serde(default, deserialize_with = "nullable")]
+    pub name: Option<Option<String>>,
+    /// Antes del descuento de la visita. `price` es lo mismo.
+    pub cost: Option<f64>,
+    pub price: Option<f64>,
+    #[serde(default, deserialize_with = "nullable")]
+    pub notes: Option<Option<String>>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PatchMaintenance {
+    pub performed_on: Option<NaiveDate>,
+    pub odometer: Option<f64>,
+    pub workshop: Option<String>,
+    /// La lista completa: el servicio que no esté se quita de la visita.
+    pub items: Option<Vec<PatchMaintenanceItem>>,
+    #[serde(default, deserialize_with = "nullable")]
+    pub time: Option<Option<String>>,
+    #[serde(default, deserialize_with = "nullable")]
+    pub driver_id: Option<Option<Uuid>>,
+    pub reason: Option<String>,
+    pub payment_method: Option<String>,
+    pub discount: Option<f64>,
+    #[serde(default, deserialize_with = "nullable")]
+    pub installments: Option<Option<Installments>>,
+}
+
+fn patched_logs(old: &[MaintenanceLog], items: Vec<PatchMaintenanceItem>) -> AppResult<Vec<MaintenanceLog>> {
+    let Some(first) = old.first().filter(|_| !items.is_empty()) else {
+        return Err(AppError::BadRequest("agrega al menos un servicio en items".into()));
+    };
+    items
+        .into_iter()
+        .map(|item| {
+            let mut log = match item.id {
+                Some(id) => old
+                    .iter()
+                    .find(|l| l.id == id)
+                    .cloned()
+                    .ok_or_else(|| AppError::BadRequest(format!("el servicio {id} no es de esta visita")))?,
+                None => MaintenanceLog {
+                    id: Uuid::now_v7(),
+                    service: ServiceRef { service: ServiceType::Other, name: None },
+                    cost: 0.0,
+                    price: None,
+                    notes: None,
+                    ..first.clone()
+                },
+            };
+            if let Some(service) = item.service {
+                log.service = ServiceRef { service, name: None };
+            }
+            if let Some(name) = item.name {
+                log.service.name = name;
+            }
+            match item.price.or(item.cost) {
+                Some(price) => (log.cost, log.price) = (price, Some(price)),
+                None if item.id.is_none() => {
+                    return Err(AppError::BadRequest("cada servicio nuevo necesita su cost".into()));
+                }
+                None => {}
+            }
+            if let Some(notes) = item.notes {
+                log.notes = notes;
+            }
+            Ok(log)
+        })
+        .collect()
+}
+
+pub async fn patch_maintenance(
+    State(state): State<AppState>,
+    ctx: Result<Ctx, AppError>,
+    Path(entry_id): Path<Uuid>,
+    sent: Result<Json<PatchMaintenance>, JsonRejection>,
+) -> Result<Json<Value>, V1Error> {
+    let ctx = ctx?;
+    let patch = parse_json(sent)?;
+    let (replaced, mut details) = visit(load_fleet(&state, &ctx).await?, entry_id)?;
+    let mut logs = match patch.items {
+        Some(items) => patched_logs(&replaced, items)?,
+        None => replaced.clone(),
+    };
+    for log in &mut logs {
+        if let Some(v) = patch.performed_on {
+            log.performed_on = v;
+        }
+        if let Some(v) = patch.odometer {
+            log.odometer = v;
+        }
+        if let Some(v) = &patch.workshop {
+            log.workshop = v.clone();
+        }
+    }
+    if let Some(v) = patch.time {
+        details.cost.time = v;
+    }
+    if let Some(v) = patch.driver_id {
+        details.cost.driver_id = v;
+    }
+    if let Some(v) = patch.reason {
+        details.cost.reason = v;
+    }
+    if let Some(v) = patch.payment_method {
+        details.cost.payment_method = v;
+    }
+    if let Some(v) = patch.discount {
+        details.cost.discount = v;
+    }
+    if let Some(v) = patch.installments {
+        details.installments = v;
+    }
+    apply_actions(&state, &ctx, vec![Action::VisitUpdated { replaced, logs, details: Some(details) }]).await?;
+    // El descuento se reparte entre los servicios: se devuelve como quedó.
+    let (logs, details) = visit(load_fleet(&state, &ctx).await?, entry_id)?;
+    Ok(Json(json!({ "entryId": entry_id, "logs": logs, "details": details })))
+}
+
 pub async fn delete_maintenance(
     State(state): State<AppState>,
     ctx: Result<Ctx, AppError>,
@@ -1754,6 +2039,14 @@ pub async fn list_plans(
         .filter(|p| q.vehicle_id.is_none_or(|v| p.vehicle_id == v))
         .collect();
     Ok(Json(json!({ "total": plans.len(), "plans": plans })))
+}
+
+pub async fn get_plan(
+    State(state): State<AppState>,
+    ctx: Result<Ctx, AppError>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<Value>, V1Error> {
+    show_one(&state, ctx, "plan", |d| d.maintenance_plans.into_iter().find(|x| x.id == id)).await
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -1814,13 +2107,19 @@ pub async fn create_plan(
 pub struct PatchPlan {
     pub target: Option<PlanTarget>,
     pub service: Option<ServiceType>,
+    #[serde(default, deserialize_with = "nullable")]
     pub name: Option<Option<String>>,
+    #[serde(default, deserialize_with = "nullable")]
     pub every_km: Option<Option<f64>>,
+    #[serde(default, deserialize_with = "nullable")]
     pub every: Option<Option<Every>>,
+    #[serde(default, deserialize_with = "nullable")]
     pub due_km: Option<Option<f64>>,
+    #[serde(default, deserialize_with = "nullable")]
     pub due_on: Option<Option<NaiveDate>>,
     pub baseline_km: Option<f64>,
     pub baseline_on: Option<NaiveDate>,
+    #[serde(default, deserialize_with = "nullable")]
     pub note: Option<Option<String>>,
 }
 
@@ -1906,6 +2205,14 @@ pub async fn list_documents(
     Ok(Json(json!({ "total": docs.len(), "documents": docs })))
 }
 
+pub async fn get_document(
+    State(state): State<AppState>,
+    ctx: Result<Ctx, AppError>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<Value>, V1Error> {
+    show_one(&state, ctx, "document", |d| d.documents.into_iter().find(|x| x.id == id)).await
+}
+
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CreateDocument {
@@ -1956,6 +2263,40 @@ pub async fn create_document(
     .await
 }
 
+/// Corregir el costo corrige también su gasto; en 0 lo borra y, si no tenía, lo crea.
+pub async fn patch_document(
+    State(state): State<AppState>,
+    ctx: Result<Ctx, AppError>,
+    Path(id): Path<Uuid>,
+    sent: Result<Json<DocumentChanges>, JsonRejection>,
+) -> Result<Json<Value>, V1Error> {
+    let ctx = ctx?;
+    let changes = parse_json(sent)?;
+    apply_actions(&state, &ctx, vec![Action::DocumentUpdated { document_id: id, changes }]).await?;
+    let document = load_fleet(&state, &ctx).await?.documents.into_iter().find(|d| d.id == id);
+    Ok(Json(json!({ "id": id, "document": document })))
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct DeleteDocumentQuery {
+    #[serde(default)]
+    keep_expense: bool,
+}
+
+/// Borra también el gasto con lo que costó, salvo con `?keepExpense=true`.
+pub async fn delete_document(
+    State(state): State<AppState>,
+    ctx: Result<Ctx, AppError>,
+    Path(id): Path<Uuid>,
+    Query(q): Query<DeleteDocumentQuery>,
+) -> Result<StatusCode, V1Error> {
+    let ctx = ctx?;
+    let action = Action::DocumentRemoved { document_id: id, keep_expense: q.keep_expense };
+    apply_actions(&state, &ctx, vec![action]).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 // ---------------------------------------------------------------------------
 // Lecturas de odómetro
 // ---------------------------------------------------------------------------
@@ -1975,6 +2316,14 @@ pub async fn list_readings(
         .filter(|r| q.to.is_none_or(|d| r.read_on <= d))
         .collect();
     Ok(Json(json!({ "total": readings.len(), "readings": readings })))
+}
+
+pub async fn get_reading(
+    State(state): State<AppState>,
+    ctx: Result<Ctx, AppError>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<Value>, V1Error> {
+    show_one(&state, ctx, "reading", |d| d.readings.into_iter().find(|x| x.id == id)).await
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -2015,6 +2364,33 @@ pub async fn create_reading(
     .await
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PatchReading {
+    pub read_on: Option<NaiveDate>,
+    pub odometer: Option<f64>,
+}
+
+pub async fn patch_reading(
+    State(state): State<AppState>,
+    ctx: Result<Ctx, AppError>,
+    Path(id): Path<Uuid>,
+    sent: Result<Json<PatchReading>, JsonRejection>,
+) -> Result<Json<Value>, V1Error> {
+    let ctx = ctx?;
+    let patch = parse_json(sent)?;
+    let data = load_fleet(&state, &ctx).await?;
+    let mut reading = data.readings.into_iter().find(|r| r.id == id).ok_or(AppError::NotFound)?;
+    if let Some(v) = patch.read_on {
+        reading.read_on = v;
+    }
+    if let Some(v) = patch.odometer {
+        reading.odometer = v;
+    }
+    apply_actions(&state, &ctx, vec![Action::ReadingUpdated { reading: reading.clone() }]).await?;
+    Ok(Json(json!({ "id": id, "reading": reading })))
+}
+
 pub async fn delete_reading(
     State(state): State<AppState>,
     ctx: Result<Ctx, AppError>,
@@ -2044,6 +2420,14 @@ pub async fn list_trips(
         .filter(|t| q.to.is_none_or(|d| t.made_on <= d))
         .collect();
     Ok(Json(json!({ "total": trips.len(), "trips": trips })))
+}
+
+pub async fn get_trip(
+    State(state): State<AppState>,
+    ctx: Result<Ctx, AppError>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<Value>, V1Error> {
+    show_one(&state, ctx, "trip", |d| d.trips.into_iter().find(|x| x.id == id)).await
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -2092,6 +2476,7 @@ pub async fn create_trip(
 pub struct PatchTrip {
     pub made_on: Option<NaiveDate>,
     pub distance: Option<f64>,
+    #[serde(default, deserialize_with = "nullable")]
     pub note: Option<Option<String>>,
 }
 
@@ -2131,6 +2516,80 @@ pub async fn delete_trip(
 // ---------------------------------------------------------------------------
 // Checklists
 // ---------------------------------------------------------------------------
+
+pub async fn list_checklists(
+    State(state): State<AppState>,
+    ctx: Result<Ctx, AppError>,
+    Query(q): Query<EntryFilterQuery>,
+) -> Result<Json<Value>, V1Error> {
+    let ctx = ctx?;
+    ctx.require(Module::Checklist, Can::View)?;
+    let vehicles: Vec<Uuid> =
+        ctx.active_vehicles().iter().map(|v| v.id).filter(|id| q.vehicle_id.is_none_or(|v| *id == v)).collect();
+    let mut tx = ctx.tx(&state.db).await?;
+    let entries = entry::list(&mut tx, &api::costs(&vehicles, EntryKind::Checklist, ctx.own_scope())).await?;
+    tx.commit().await?;
+    let checklists: Vec<Checklist> = entries
+        .iter()
+        .map(|e| Checklist::from_entry(e, &ctx.fmt))
+        .filter(|c| q.from.is_none_or(|d| c.done_on >= d))
+        .filter(|c| q.to.is_none_or(|d| c.done_on <= d))
+        .collect();
+    Ok(Json(json!({ "total": checklists.len(), "checklists": checklists })))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PatchChecklist {
+    pub done_on: Option<NaiveDate>,
+    #[serde(default, deserialize_with = "nullable")]
+    pub time: Option<Option<String>>,
+    #[serde(default, deserialize_with = "nullable")]
+    pub odometer: Option<Option<f64>>,
+    #[serde(default, deserialize_with = "nullable")]
+    pub driver_id: Option<Option<Uuid>>,
+    #[serde(default, deserialize_with = "nullable")]
+    pub note: Option<Option<String>>,
+    /// Reemplaza todas las respuestas.
+    pub answers: Option<Answers>,
+}
+
+pub async fn patch_checklist(
+    State(state): State<AppState>,
+    ctx: Result<Ctx, AppError>,
+    Path(id): Path<Uuid>,
+    sent: Result<Json<PatchChecklist>, JsonRejection>,
+) -> Result<Json<Value>, V1Error> {
+    let ctx = ctx?;
+    let patch = parse_json(sent)?;
+    let mut tx = ctx.tx(&state.db).await?;
+    let e = entry::get(&mut tx, id).await?;
+    tx.commit().await?;
+    if e.kind() != EntryKind::Checklist {
+        return Err(AppError::NotFound.into());
+    }
+    let mut c = Checklist::from_entry(&e, &ctx.fmt);
+    if let Some(v) = patch.done_on {
+        c.done_on = v;
+    }
+    if let Some(v) = patch.time {
+        c.time = v;
+    }
+    if let Some(v) = patch.odometer {
+        c.odometer = v;
+    }
+    if let Some(v) = patch.driver_id {
+        c.driver_id = v;
+    }
+    if let Some(v) = patch.note {
+        c.note = v;
+    }
+    if let Some(v) = patch.answers {
+        c.answers = v;
+    }
+    apply_actions(&state, &ctx, vec![Action::ChecklistSaved { checklist: c.clone() }]).await?;
+    Ok(Json(json!({ "id": id, "checklist": c })))
+}
 
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -2379,6 +2838,132 @@ pub async fn delete_catalog_item(
 }
 
 // ---------------------------------------------------------------------------
+// Usuarios, perfiles y formularios: uno solo y corrección parcial
+// ---------------------------------------------------------------------------
+
+/// Lo enviado sobre lo que ya había. Los objetos se combinan y lo demás se reemplaza.
+fn merge(base: &mut Value, sent: Value) {
+    match (base, sent) {
+        (Value::Object(base), Value::Object(sent)) => {
+            for (key, value) in sent {
+                merge(base.entry(key).or_insert(Value::Null), value);
+            }
+        }
+        (base, sent) => *base = sent,
+    }
+}
+
+/// El formulario completo que espera el `PUT`, a partir de lo que hay (`current`) y lo que
+/// llega. `fields` son los campos que se pueden enviar.
+fn completed<T: DeserializeOwned>(current: &Value, fields: &[&str], sent: Value) -> AppResult<T> {
+    let Some(object) = sent.as_object().filter(|o| !o.is_empty()) else {
+        return Err(AppError::BadRequest("envía un objeto con lo que cambia".into()));
+    };
+    if let Some(unknown) = object.keys().find(|k| !fields.contains(&k.as_str())) {
+        return Err(AppError::BadRequest(format!("«{unknown}» no se puede cambiar. Campos: {}", fields.join(", "))));
+    }
+    let mut form: Value = fields.iter().filter_map(|f| Some((f.to_string(), current.get(f)?.clone()))).collect();
+    merge(&mut form, sent);
+    serde_json::from_value(form).map_err(|e| AppError::BadRequest(format!("datos inválidos: {e}")))
+}
+
+/// El elemento con ese id dentro de `page[list]`.
+fn find_in(page: impl Serialize, list: &str, id: Uuid) -> AppResult<Value> {
+    let page = serde_json::to_value(page).map_err(|e| AppError::Internal(e.into()))?;
+    page[list]
+        .as_array()
+        .and_then(|items| items.iter().find(|i| i["id"] == json!(id)))
+        .cloned()
+        .ok_or(AppError::NotFound)
+}
+
+async fn member_value(state: &AppState, ctx: &Ctx, id: Uuid) -> AppResult<Value> {
+    find_in(members::page(state, ctx).await?, "members", id)
+}
+
+pub async fn get_member(
+    State(state): State<AppState>,
+    ctx: Result<Ctx, AppError>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<Value>, V1Error> {
+    Ok(Json(json!({ "member": member_value(&state, &ctx?, id).await? })))
+}
+
+pub async fn patch_member(
+    State(state): State<AppState>,
+    ctx: Result<Ctx, AppError>,
+    Path(id): Path<Uuid>,
+    sent: Result<Json<Value>, JsonRejection>,
+) -> Result<Json<members::Saved>, V1Error> {
+    const FIELDS: [&str; 11] = [
+        "name", "documentId", "email", "phone", "licenseNumber", "licenseCategory", "licenseExpiresOn", "profileId",
+        "vehicles", "active", "invite",
+    ];
+    let ctx = ctx?;
+    ctx.require(Module::Members, Can::Edit)?;
+    let sent = parse_json(sent)?;
+    let mut current = member_value(&state, &ctx, id).await?;
+    // Solo se le escribe si se pide.
+    current["invite"] = json!(false);
+    let form = completed(&current, &FIELDS, sent)?;
+    members::update(State(state), Ok(ctx), Path(id), Ok(Json(form))).await.map_err(|e| ApiError::into_inner(e).into())
+}
+
+async fn profile_value(state: &AppState, ctx: &Ctx, id: Uuid) -> AppResult<Value> {
+    find_in(profiles::page(state, ctx).await?, "profiles", id)
+}
+
+pub async fn get_profile(
+    State(state): State<AppState>,
+    ctx: Result<Ctx, AppError>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<Value>, V1Error> {
+    Ok(Json(json!({ "profile": profile_value(&state, &ctx?, id).await? })))
+}
+
+pub async fn patch_profile(
+    State(state): State<AppState>,
+    ctx: Result<Ctx, AppError>,
+    Path(id): Path<Uuid>,
+    sent: Result<Json<Value>, JsonRejection>,
+) -> Result<StatusCode, V1Error> {
+    let ctx = ctx?;
+    ctx.require(Module::Profiles, Can::Edit)?;
+    let sent = parse_json(sent)?;
+    let current = profile_value(&state, &ctx, id).await?;
+    let form = completed(&current, &["name", "vehicleScope", "dataScope", "permissions"], sent)?;
+    profiles::update(State(state), Ok(ctx), Path(id), Ok(Json(form))).await.map_err(|e| ApiError::into_inner(e).into())
+}
+
+async fn form_value(state: &AppState, ctx: &Ctx, id: Uuid) -> AppResult<Value> {
+    find_in(checklists::page(state, ctx).await?, "forms", id)
+}
+
+pub async fn get_form(
+    State(state): State<AppState>,
+    ctx: Result<Ctx, AppError>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<Value>, V1Error> {
+    Ok(Json(json!({ "form": form_value(&state, &ctx?, id).await? })))
+}
+
+pub async fn patch_form(
+    State(state): State<AppState>,
+    ctx: Result<Ctx, AppError>,
+    Path(id): Path<Uuid>,
+    sent: Result<Json<Value>, JsonRejection>,
+) -> Result<StatusCode, V1Error> {
+    let ctx = ctx?;
+    ctx.require(Module::Forms, Can::Edit)?;
+    let sent = parse_json(sent)?;
+    let current = form_value(&state, &ctx, id).await?;
+    let form = completed(&current, &["title", "description", "questions", "active"], sent)?;
+    checklists::update_form(State(state), Ok(ctx), Path(id), Ok(Json(form)))
+        .await
+        .map_err(|e| ApiError::into_inner(e).into())
+}
+
+// ---------------------------------------------------------------------------
 // Configuración de cuenta (PATCH parcial)
 // ---------------------------------------------------------------------------
 
@@ -2490,6 +3075,57 @@ mod tests {
             duration_minutes: None,
         });
         assert!(missing.is_err());
+    }
+
+    #[test]
+    fn null_clears_a_field_and_leaving_it_out_keeps_it() {
+        let patch: PatchExpense = serde_json::from_str(r#"{"odometer":null}"#).unwrap();
+        assert_eq!(patch.odometer, Some(None));
+        assert!(patch.note.is_none());
+        let patch: PatchContract = serde_json::from_str(r#"{"closedOn":null,"endsOn":"2027-01-31"}"#).unwrap();
+        assert_eq!(patch.closed_on, Some(None));
+        assert!(matches!(patch.ends_on, Some(Some(_))));
+        assert!(patch.total_installments.is_none());
+    }
+
+    #[test]
+    fn a_patch_completes_what_was_there() {
+        let current = json!({ "name": "Taller", "permissions": { "refuel": { "view": true, "edit": false } }, "mine": true });
+        let fields = ["name", "permissions"];
+        let sent = json!({ "permissions": { "refuel": { "edit": true } } });
+        let form: Value = completed(&current, &fields, sent).unwrap();
+        assert_eq!(form, json!({ "name": "Taller", "permissions": { "refuel": { "view": true, "edit": true } } }));
+        assert!(completed::<Value>(&current, &fields, json!({ "mine": false })).is_err());
+        assert!(completed::<Value>(&current, &fields, json!({})).is_err());
+    }
+
+    #[test]
+    fn a_visit_keeps_what_is_not_sent_of_its_services() {
+        let log = MaintenanceLog {
+            id: Uuid::now_v7(),
+            entry_id: Some(Uuid::now_v7()),
+            vehicle_id: Uuid::now_v7(),
+            service: ServiceRef { service: ServiceType::OilChange, name: None },
+            performed_on: NaiveDate::from_ymd_opt(2026, 12, 1).unwrap(),
+            odometer: 1000.0,
+            cost: 90.0,
+            price: Some(100.0),
+            workshop: "Centro".into(),
+            notes: Some("10W-40".into()),
+        };
+        let old = std::slice::from_ref(&log);
+        let items = |v: Value| serde_json::from_value::<Vec<PatchMaintenanceItem>>(v).unwrap();
+        let logs =
+            patched_logs(old, items(json!([{ "id": log.id, "cost": 120 }, { "service": "brakes", "cost": 50 }]))).unwrap();
+        assert_eq!((logs[0].service.service, logs[0].price), (ServiceType::OilChange, Some(120.0)));
+        assert_eq!(logs[0].notes.as_deref(), Some("10W-40"));
+        assert_eq!((logs[1].service.service, logs[1].notes.as_deref()), (ServiceType::Brakes, None));
+        assert!(logs[1].same_visit(&log));
+        // Sin precio nuevo, conserva el de antes del descuento.
+        assert_eq!(patched_logs(old, items(json!([{ "id": log.id }]))).unwrap()[0].price, Some(100.0));
+        assert!(patched_logs(old, items(json!([{ "id": Uuid::now_v7(), "cost": 1 }]))).is_err());
+        assert!(patched_logs(old, items(json!([{ "service": "brakes" }]))).is_err());
+        assert!(patched_logs(old, items(json!([]))).is_err());
     }
 
     #[test]

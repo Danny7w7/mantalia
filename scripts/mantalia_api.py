@@ -109,6 +109,7 @@ def api_request(
     content_type: str | None = None,
     timeout: int = 60,
     max_retries: int = 4,
+    binary: bool = False,
 ) -> tuple[int, Any]:
     route = path if path.startswith("/") else f"/{path}"
     if query:
@@ -139,6 +140,8 @@ def api_request(
             with urllib.request.urlopen(req, timeout=timeout) as resp:
                 status = resp.status
                 raw = resp.read()
+                if binary:
+                    return status, raw
                 if not raw:
                     return status, None
                 try:
@@ -179,6 +182,27 @@ def parse_json_arg(json_str: str | None, file_path: Path | None) -> Any:
     if json_str is not None:
         return json.loads(json_str)
     return None
+
+
+def sent_fields(args: argparse.Namespace, fields: dict[str, str]) -> dict[str, Any]:
+    """El cuerpo de un PATCH: lo de --json más las opciones usadas. Un texto vacío se envía tal cual."""
+    payload = json.loads(args.raw_json) if getattr(args, "raw_json", None) else {}
+    for option, key in fields.items():
+        value = getattr(args, option)
+        if value is not None:
+            payload[key] = value
+    if not payload:
+        sys.exit("Indica al menos un cambio.")
+    return payload
+
+
+# Recursos que se manejan igual: comando → (ruta, ayuda). Se crean y corrigen con --json o --file.
+JSON_RESOURCES = {
+    "checklists": ("checklists", "Gestionar checklists diligenciados"),
+    "formularios": ("checklist-forms", "Gestionar plantillas de checklist"),
+    "usuarios": ("members", "Gestionar usuarios y su acceso"),
+    "perfiles": ("profiles", "Gestionar perfiles de permisos"),
+}
 
 
 def validate_actions_list(actions: Any) -> list[str]:
@@ -339,6 +363,10 @@ def build_parser() -> argparse.ArgumentParser:
     ccl = csub.add_parser("cerrar")
     ccl.add_argument("id")
     ccl.add_argument("--fecha", required=True, help="AAAA-MM-DD")
+    cre = csub.add_parser("reabrir", help="Vuelve a abrir un contrato cerrado")
+    cre.add_argument("id")
+    cdel = csub.add_parser("borrar", help="Elimina un contrato que no tiene pagos")
+    cdel.add_argument("id")
     ccha = csub.add_parser("cobro-agregar", help="Agrega o corrige un cobro adicional en un contrato (abierto o cerrado)")
     ccha.add_argument("id", help="UUID del contrato")
     ccha.add_argument("--fecha", required=True, help="AAAA-MM-DD (puede ser anterior al inicio del contrato)")
@@ -373,6 +401,13 @@ def build_parser() -> argparse.ArgumentParser:
     pe = psub.add_parser("editar")
     pe.add_argument("id")
     pe.add_argument("--json", dest="raw_json", required=True)
+    psub.add_parser("ver").add_argument("id")
+    pmv = psub.add_parser("mover", help="Pasa un pago a otro contrato del mismo vehículo, o lo deja sin contrato")
+    pmv.add_argument("id")
+    pmv_to = pmv.add_mutually_exclusive_group(required=True)
+    pmv_to.add_argument("--contrato")
+    pmv_to.add_argument("--sin-contrato", action="store_true")
+    pmv.add_argument("--deposito", action="store_true", help="Cuenta como abono al depósito")
     pdel = psub.add_parser("borrar")
     pdel.add_argument("id")
 
@@ -396,6 +431,7 @@ def build_parser() -> argparse.ArgumentParser:
     ee = esub.add_parser("editar")
     ee.add_argument("id")
     ee.add_argument("--json", dest="raw_json", required=True)
+    esub.add_parser("ver").add_argument("id")
     edel = esub.add_parser("borrar")
     edel.add_argument("id")
 
@@ -409,6 +445,10 @@ def build_parser() -> argparse.ArgumentParser:
     rc = rsub.add_parser("crear")
     rc.add_argument("--json", dest="raw_json")
     rc.add_argument("--file", type=Path)
+    rsub.add_parser("ver").add_argument("id")
+    red = rsub.add_parser("editar")
+    red.add_argument("id")
+    red.add_argument("--json", dest="raw_json", required=True)
     rdel = rsub.add_parser("borrar")
     rdel.add_argument("id")
 
@@ -428,6 +468,14 @@ def build_parser() -> argparse.ArgumentParser:
     mc.add_argument("--taller", default="")
     mc.add_argument("--fecha")
     mc.add_argument("--nota")
+    msub.add_parser("ver").add_argument("entry_id")
+    med = msub.add_parser("editar", help="Corrige una visita; para cambiar sus servicios, usa --json con items")
+    med.add_argument("entry_id")
+    med.add_argument("--fecha")
+    med.add_argument("--odometro", type=float)
+    med.add_argument("--taller")
+    med.add_argument("--descuento", type=float)
+    med.add_argument("--json", dest="raw_json")
     mdel = msub.add_parser("borrar")
     mdel.add_argument("entry_id")
 
@@ -442,6 +490,7 @@ def build_parser() -> argparse.ArgumentParser:
     ple = plsub.add_parser("editar")
     ple.add_argument("id")
     ple.add_argument("--json", dest="raw_json", required=True)
+    plsub.add_parser("ver").add_argument("id")
     pldel = plsub.add_parser("borrar")
     pldel.add_argument("id")
 
@@ -459,6 +508,18 @@ def build_parser() -> argparse.ArgumentParser:
     docc.add_argument("--numero", default="")
     docc.add_argument("--entidad", default="")
     docc.add_argument("--costo", type=float, default=0.0)
+    docsub.add_parser("ver").add_argument("id")
+    doce = docsub.add_parser("editar", help="Corrige un documento; el costo corrige también su gasto")
+    doce.add_argument("id")
+    doce.add_argument("--tipo", choices=("soat", "technical_inspection", "insurance", "operation_card"))
+    doce.add_argument("--vence", help="AAAA-MM-DD")
+    doce.add_argument("--expedido", help="AAAA-MM-DD")
+    doce.add_argument("--numero")
+    doce.add_argument("--entidad")
+    doce.add_argument("--costo", type=float, help="0 borra el gasto")
+    docdel = docsub.add_parser("borrar", help="Elimina el documento y su gasto")
+    docdel.add_argument("id")
+    docdel.add_argument("--conservar-gasto", action="store_true")
 
     # Lecturas
     rd = sub.add_parser("lecturas", help="Gestionar lecturas de odómetro")
@@ -469,6 +530,11 @@ def build_parser() -> argparse.ArgumentParser:
     rdc.add_argument("--vehiculo", required=True)
     rdc.add_argument("--odometro", type=float, required=True)
     rdc.add_argument("--fecha")
+    rdsub.add_parser("ver").add_argument("id")
+    rde = rdsub.add_parser("editar")
+    rde.add_argument("id")
+    rde.add_argument("--odometro", type=float)
+    rde.add_argument("--fecha")
     rddel = rdsub.add_parser("borrar")
     rddel.add_argument("id")
 
@@ -482,6 +548,12 @@ def build_parser() -> argparse.ArgumentParser:
     trc.add_argument("--distancia", type=float, required=True)
     trc.add_argument("--fecha")
     trc.add_argument("--nota")
+    trsub.add_parser("ver").add_argument("id")
+    tre = trsub.add_parser("editar")
+    tre.add_argument("id")
+    tre.add_argument("--distancia", type=float)
+    tre.add_argument("--fecha")
+    tre.add_argument("--nota")
     trdel = trsub.add_parser("borrar")
     trdel.add_argument("id")
 
@@ -504,6 +576,25 @@ def build_parser() -> argparse.ArgumentParser:
     ldel.add_argument("tipo")
     ldel.add_argument("id")
 
+    # Checklists, formularios, usuarios y perfiles
+    for name, (_, text) in JSON_RESOURCES.items():
+        res_sub = sub.add_parser(name, help=text).add_subparsers(dest="action", required=True)
+        res_list = res_sub.add_parser("listar")
+        if name == "checklists":
+            res_list.add_argument("--vehiculo")
+            res_list.add_argument("--desde")
+            res_list.add_argument("--hasta")
+        for action in ("crear", "editar"):
+            res_save = res_sub.add_parser(action)
+            if action == "editar":
+                res_save.add_argument("id")
+            res_save.add_argument("--json", dest="raw_json")
+            res_save.add_argument("--file", type=Path)
+        res_sub.add_parser("ver").add_argument("id")
+        res_sub.add_parser("borrar").add_argument("id")
+        if name == "usuarios":
+            res_sub.add_parser("invitar", help="Le envía el acceso al correo").add_argument("id")
+
     # Consultas de informes, histórico, cambios y configuración
     hist = sub.add_parser("historico", help="Consultar histórico")
     hist.add_argument("--vehiculo")
@@ -525,13 +616,18 @@ def build_parser() -> argparse.ArgumentParser:
     cfge.add_argument("--json", dest="raw_json", required=True)
 
     # Adjuntos
-    att = sub.add_parser("adjunto", help="Subir o eliminar adjuntos de registros")
+    att = sub.add_parser("adjunto", help="Subir, descargar o eliminar adjuntos de registros")
     asub = att.add_subparsers(dest="action", required=True)
     au = asub.add_parser("subir")
     au.add_argument("entry_id")
     au.add_argument("archivo", type=Path)
+    adl = asub.add_parser("descargar")
+    adl.add_argument("id")
+    adl.add_argument("archivo", type=Path, help="Dónde guardarlo")
     ad = asub.add_parser("borrar")
     ad.add_argument("id")
+
+    sub.add_parser("archivos", help="Uso de almacenamiento y lista de adjuntos")
 
     # Lote atómico de acciones
     act = sub.add_parser("acciones", help="Validar y aplicar un archivo JSON de acciones atómicas")
@@ -695,6 +791,11 @@ def main(argv: list[str] | None = None) -> None:
             print_json(req("PATCH", f"/api/v1/contracts/{args.id}", payload=body))
         elif args.action == "cerrar":
             print_json(req("PATCH", f"/api/v1/contracts/{args.id}", payload={"closeOn": args.fecha}))
+        elif args.action == "reabrir":
+            print_json(req("PATCH", f"/api/v1/contracts/{args.id}", payload={"closedOn": None}))
+        elif args.action == "borrar":
+            req("DELETE", f"/api/v1/contracts/{args.id}")
+            print(f"Contrato {args.id} eliminado.")
         elif args.action == "cobro-agregar":
             payload: dict[str, Any] = {
                 "date": args.fecha,
@@ -750,6 +851,11 @@ def main(argv: list[str] | None = None) -> None:
             print_json(req("POST", "/api/v1/payments", payload=payload))
         elif args.action == "editar":
             print_json(req("PATCH", f"/api/v1/payments/{args.id}", payload=json.loads(args.raw_json)))
+        elif args.action == "ver":
+            print_json(req("GET", f"/api/v1/payments/{args.id}"))
+        elif args.action == "mover":
+            payload = {"contractId": args.contrato, "isDeposit": args.deposito}
+            print_json(req("PATCH", f"/api/v1/payments/{args.id}", payload=payload))
         elif args.action == "borrar":
             req("DELETE", f"/api/v1/payments/{args.id}")
             print(f"Pago {args.id} eliminado.")
@@ -781,6 +887,8 @@ def main(argv: list[str] | None = None) -> None:
             print_json(req("POST", "/api/v1/expenses", payload=payload))
         elif args.action == "editar":
             print_json(req("PATCH", f"/api/v1/expenses/{args.id}", payload=json.loads(args.raw_json)))
+        elif args.action == "ver":
+            print_json(req("GET", f"/api/v1/expenses/{args.id}"))
         elif args.action == "borrar":
             req("DELETE", f"/api/v1/expenses/{args.id}")
             print(f"Gasto {args.id} eliminado.")
@@ -800,6 +908,10 @@ def main(argv: list[str] | None = None) -> None:
             if body is None:
                 sys.exit("Indica --json o --file con los datos del repostaje.")
             print_json(req("POST", "/api/v1/refuels", payload=body))
+        elif args.action == "ver":
+            print_json(req("GET", f"/api/v1/refuels/{args.id}"))
+        elif args.action == "editar":
+            print_json(req("PATCH", f"/api/v1/refuels/{args.id}", payload=json.loads(args.raw_json)))
         elif args.action == "borrar":
             req("DELETE", f"/api/v1/refuels/{args.id}")
             print(f"Repostaje {args.id} eliminado.")
@@ -829,6 +941,11 @@ def main(argv: list[str] | None = None) -> None:
             if args.fecha:
                 payload["performedOn"] = args.fecha
             print_json(req("POST", "/api/v1/maintenance", payload=payload))
+        elif args.action == "ver":
+            print_json(req("GET", f"/api/v1/maintenance/{args.entry_id}"))
+        elif args.action == "editar":
+            fields = {"fecha": "performedOn", "odometro": "odometer", "taller": "workshop", "descuento": "discount"}
+            print_json(req("PATCH", f"/api/v1/maintenance/{args.entry_id}", payload=sent_fields(args, fields)))
         elif args.action == "borrar":
             req("DELETE", f"/api/v1/maintenance/{args.entry_id}")
             print(f"Visita {args.entry_id} eliminada.")
@@ -844,6 +961,8 @@ def main(argv: list[str] | None = None) -> None:
             print_json(req("POST", "/api/v1/plans", payload=body))
         elif args.action == "editar":
             print_json(req("PATCH", f"/api/v1/plans/{args.id}", payload=json.loads(args.raw_json)))
+        elif args.action == "ver":
+            print_json(req("GET", f"/api/v1/plans/{args.id}"))
         elif args.action == "borrar":
             req("DELETE", f"/api/v1/plans/{args.id}")
             print(f"Plan {args.id} eliminado.")
@@ -864,6 +983,22 @@ def main(argv: list[str] | None = None) -> None:
             if args.expedido:
                 payload["issuedOn"] = args.expedido
             print_json(req("POST", "/api/v1/documents", payload=payload))
+        elif args.action == "ver":
+            print_json(req("GET", f"/api/v1/documents/{args.id}"))
+        elif args.action == "editar":
+            fields = {
+                "tipo": "type",
+                "vence": "expiresOn",
+                "expedido": "issuedOn",
+                "numero": "number",
+                "entidad": "issuer",
+                "costo": "cost",
+            }
+            print_json(req("PATCH", f"/api/v1/documents/{args.id}", payload=sent_fields(args, fields)))
+        elif args.action == "borrar":
+            keep = "true" if args.conservar_gasto else None
+            req("DELETE", f"/api/v1/documents/{args.id}", query={"keepExpense": keep})
+            print(f"Documento {args.id} eliminado.")
         return
 
     if args.cmd == "lecturas":
@@ -874,6 +1009,11 @@ def main(argv: list[str] | None = None) -> None:
             if args.fecha:
                 payload["readOn"] = args.fecha
             print_json(req("POST", "/api/v1/readings", payload=payload))
+        elif args.action == "ver":
+            print_json(req("GET", f"/api/v1/readings/{args.id}"))
+        elif args.action == "editar":
+            fields = {"odometro": "odometer", "fecha": "readOn"}
+            print_json(req("PATCH", f"/api/v1/readings/{args.id}", payload=sent_fields(args, fields)))
         elif args.action == "borrar":
             req("DELETE", f"/api/v1/readings/{args.id}")
             print(f"Lectura {args.id} eliminada.")
@@ -889,6 +1029,11 @@ def main(argv: list[str] | None = None) -> None:
             if args.nota:
                 payload["note"] = args.nota
             print_json(req("POST", "/api/v1/trips", payload=payload))
+        elif args.action == "ver":
+            print_json(req("GET", f"/api/v1/trips/{args.id}"))
+        elif args.action == "editar":
+            fields = {"distancia": "distance", "fecha": "madeOn", "nota": "note"}
+            print_json(req("PATCH", f"/api/v1/trips/{args.id}", payload=sent_fields(args, fields)))
         elif args.action == "borrar":
             req("DELETE", f"/api/v1/trips/{args.id}")
             print(f"Ruta {args.id} eliminada.")
@@ -907,6 +1052,33 @@ def main(argv: list[str] | None = None) -> None:
         elif args.action == "borrar":
             req("DELETE", f"/api/v1/lists/{args.tipo}/{args.id}")
             print(f"Elemento {args.id} eliminado.")
+        return
+
+    if args.cmd in JSON_RESOURCES:
+        path = f"/api/v1/{JSON_RESOURCES[args.cmd][0]}"
+        if args.action == "listar":
+            query = None
+            if args.cmd == "checklists":
+                query = {"vehicleId": args.vehiculo, "from": args.desde, "to": args.hasta}
+            print_json(req("GET", path, query=query))
+        elif args.action == "ver":
+            print_json(req("GET", f"{path}/{args.id}"))
+        elif args.action == "borrar":
+            req("DELETE", f"{path}/{args.id}")
+            print(f"{args.id} eliminado.")
+        elif args.action == "invitar":
+            print_json(req("POST", f"{path}/{args.id}/invite"))
+        else:
+            body = parse_json_arg(args.raw_json, args.file)
+            if body is None:
+                sys.exit("Indica --json o --file con los datos.")
+            crear = args.action == "crear"
+            res = req("POST" if crear else "PATCH", path if crear else f"{path}/{args.id}", payload=body)
+            print_json(res if res is not None else {"ok": True})
+        return
+
+    if args.cmd == "archivos":
+        print_json(req("GET", "/api/v1/files"))
         return
 
     if args.cmd == "historico":
@@ -949,6 +1121,12 @@ def main(argv: list[str] | None = None) -> None:
                 idempotency_key=idem,
             )
             print(f"Archivo {args.archivo.name} subido al registro {args.entry_id}.")
+        elif args.action == "descargar":
+            if args.archivo.exists():
+                sys.exit(f"Ya existe: {args.archivo}")
+            _, content = api_request(base, token, "GET", f"/api/v1/attachments/{args.id}", binary=True)
+            args.archivo.write_bytes(content)
+            print(f"Guardado en {args.archivo} ({len(content)} bytes).")
         else:
             req("DELETE", f"/api/v1/attachments/{args.id}")
             print(f"Adjunto {args.id} eliminado.")

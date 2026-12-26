@@ -975,6 +975,20 @@ pub async fn documents(c: &mut PgConnection, s: &Scope<'_>) -> sqlx::Result<Vec<
     .await
 }
 
+/// Un documento, con lo que costó, y el gasto donde quedó ese valor.
+pub async fn document(c: &mut PgConnection, id: Uuid) -> sqlx::Result<(Document, Option<Uuid>)> {
+    let document = sqlx::query_as::<_, Document>(
+        "SELECT d.id, d.vehicle_id, d.type, d.number, d.issuer, d.issued_on, d.expires_on,
+                COALESCE(e.amount, 0)::float8 AS cost
+         FROM vehicle_documents d LEFT JOIN entries e ON e.id = d.entry_id WHERE d.id = $1",
+    )
+    .bind(id)
+    .fetch_one(&mut *c)
+    .await?;
+    let entry_id = sqlx::query_scalar("SELECT entry_id FROM vehicle_documents WHERE id = $1").bind(id).fetch_one(c).await?;
+    Ok((document, entry_id))
+}
+
 #[derive(FromRow)]
 struct PlanRow {
     id: Uuid,

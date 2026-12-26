@@ -31,7 +31,7 @@ use crate::error::{sentence, AppError, AppResult};
 use crate::models::catalog::{self, CatalogKind, NewItem};
 use crate::models::entry::{Entry, EntryInput, EntryKind, LineInput, Target};
 use crate::models::fleet::{
-    self, Checklist, Contract, ContractKind, CostDetails, Document, Driver, Expense, ExtraCharge, FleetData, Frequency,
+    self, Checklist, Contract, ContractKind, CostDetails, Document, DocumentType, Driver, Expense, ExtraCharge, FleetData, Frequency,
     Fuel, Installments, MaintenanceLog, MaintenancePlan, Payment, Period as Every, PlanTarget, Rate, RateException,
     Reading, Refuel, Scope, ServiceRef, ServiceType, Trip, Vehicle, VehicleDetails, Visit, VisitDetails,
 };
@@ -88,6 +88,13 @@ impl IntoResponse for ApiError {
             res.headers_mut().insert(header::RETRY_AFTER, HeaderValue::from_static("60"));
         }
         res
+    }
+}
+
+impl ApiError {
+    /// Para responder el mismo error con el formato de `/api/v1`.
+    pub fn into_inner(self) -> AppError {
+        self.0
     }
 }
 
@@ -349,7 +356,7 @@ pub(crate) async fn fleet_data(tx: &mut Tx, ctx: &Ctx) -> AppResult<FleetData> {
     Ok(data)
 }
 
-fn costs(vehicles: &[Uuid], kind: EntryKind, own_member: Option<Uuid>) -> entry::Filter {
+pub(crate) fn costs(vehicles: &[Uuid], kind: EntryKind, own_member: Option<Uuid>) -> entry::Filter {
     entry::Filter {
         vehicle_ids: vehicles.to_vec(),
         kinds: Some(vec![kind.as_str().into()]),
@@ -431,6 +438,14 @@ pub enum Action {
     PaymentAdded { payment: Payment },
     #[serde(rename = "payment/removed")]
     PaymentRemoved { payment_id: Uuid },
+    /// Pasa un pago a otro contrato del mismo vehículo, o lo deja sin contrato.
+    #[serde(rename = "payment/moved")]
+    PaymentMoved {
+        payment_id: Uuid,
+        contract_id: Option<Uuid>,
+        #[serde(default)]
+        is_deposit: bool,
+    },
     #[serde(rename = "income/saved")]
     IncomeSaved { income: Payment },
     /// Los detalles son de la visita: se toman los del primer servicio.
@@ -449,6 +464,16 @@ pub enum Action {
     PlanRemoved { plan_id: Uuid },
     #[serde(rename = "document/added")]
     DocumentAdded { document: Document },
+    /// Corrige solo lo que llega. El costo también corrige, crea o borra su gasto.
+    #[serde(rename = "document/updated")]
+    DocumentUpdated { document_id: Uuid, changes: DocumentChanges },
+    /// Borra el documento y el gasto con lo que costó, salvo que se pida conservarlo.
+    #[serde(rename = "document/removed")]
+    DocumentRemoved {
+        document_id: Uuid,
+        #[serde(default)]
+        keep_expense: bool,
+    },
     #[serde(rename = "vehicle/added")]
     VehicleAdded { vehicle: Vehicle, plans: Vec<MaintenancePlan> },
     #[serde(rename = "vehicle/updated")]
@@ -465,6 +490,12 @@ pub enum Action {
     ContractClosed { contract_id: Uuid, on: NaiveDate },
     #[serde(rename = "contracts/updated")]
     ContractsUpdated { contracts: Vec<Contract> },
+    /// Corrige todos los datos de un contrato, menos el vehículo. Sin `closedOn`, queda abierto.
+    #[serde(rename = "contract/corrected")]
+    ContractCorrected { contract: Contract },
+    /// Elimina un contrato que no tiene pagos.
+    #[serde(rename = "contract/removed")]
+    ContractRemoved { contract_id: Uuid },
     /// Agrega o corrige un cobro adicional en un contrato (abierto o cerrado).
     #[serde(rename = "charge/saved")]
     ChargeSaved { contract_id: Uuid, charge: ExtraCharge },
@@ -481,6 +512,8 @@ pub enum Action {
     RefuelRemoved { refuel_id: Uuid },
     #[serde(rename = "reading/added")]
     ReadingAdded { reading: Reading },
+    #[serde(rename = "reading/updated")]
+    ReadingUpdated { reading: Reading },
     #[serde(rename = "reading/removed")]
     ReadingRemoved { reading_id: Uuid },
     #[serde(rename = "trip/saved")]
@@ -491,6 +524,19 @@ pub enum Action {
     ChecklistSaved { checklist: Checklist },
     #[serde(rename = "checklist/removed")]
     ChecklistRemoved { checklist_id: Uuid },
+}
+
+/// Lo que se corrige de un documento; lo que no llega se conserva.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DocumentChanges {
+    #[serde(rename = "type")]
+    pub document_type: Option<DocumentType>,
+    pub number: Option<String>,
+    pub issuer: Option<String>,
+    pub issued_on: Option<NaiveDate>,
+    pub expires_on: Option<NaiveDate>,
+    pub cost: Option<f64>,
 }
 
 pub async fn apply(
@@ -586,6 +632,9 @@ impl Change<'_> {
         match action {
             Action::PaymentAdded { payment } => self.payment_added(payment).await,
             Action::PaymentRemoved { payment_id } => self.entry_removed(payment_id, EntryKind::Income).await,
+            Action::PaymentMoved { payment_id, contract_id, is_deposit } => {
+                self.payment_moved(payment_id, contract_id, is_deposit).await
+            }
             Action::IncomeSaved { income } => self.income_saved(income).await,
             Action::MaintenanceAdded { log, details } => self.visit_added(&[log], details).await,
             Action::VisitUpdated { replaced, logs, details } => self.visit_updated(&replaced, &logs, details).await,
@@ -594,6 +643,10 @@ impl Change<'_> {
             Action::PlanSaved { plan } => self.plan_saved(plan).await,
             Action::PlanRemoved { plan_id } => self.plan_removed(plan_id).await,
             Action::DocumentAdded { document } => self.document_added(document).await,
+            Action::DocumentUpdated { document_id, changes } => self.document_updated(document_id, changes).await,
+            Action::DocumentRemoved { document_id, keep_expense } => {
+                self.document_removed(document_id, keep_expense).await
+            }
             Action::VehicleAdded { vehicle, plans } => self.vehicle_added(vehicle, plans).await,
             Action::VehicleUpdated { vehicle } => self.vehicle_updated(vehicle).await,
             Action::VehicleActivated { vehicle_id, active } => self.vehicle_activated(vehicle_id, active).await,
@@ -602,6 +655,8 @@ impl Change<'_> {
             Action::ContractStarted { contract, deposit } => self.contract_started(contract, deposit).await,
             Action::ContractClosed { contract_id, on } => self.contract_closed(contract_id, on).await,
             Action::ContractsUpdated { contracts } => self.contracts_updated(contracts).await,
+            Action::ContractCorrected { contract } => self.contract_corrected(contract).await,
+            Action::ContractRemoved { contract_id } => self.contract_removed(contract_id).await,
             Action::ChargeSaved { contract_id, charge } => self.charge_saved(contract_id, charge).await,
             Action::ChargeRemoved { contract_id, charge_id } => self.charge_removed(contract_id, charge_id).await,
             Action::ExpenseSaved { expense } => self.expense_saved(expense).await,
@@ -609,6 +664,7 @@ impl Change<'_> {
             Action::RefuelSaved { refuel } => self.refuel_saved(refuel).await,
             Action::RefuelRemoved { refuel_id } => self.entry_removed(refuel_id, EntryKind::Refuel).await,
             Action::ReadingAdded { reading } => self.reading_added(reading).await,
+            Action::ReadingUpdated { reading } => self.reading_updated(reading).await,
             Action::ReadingRemoved { reading_id } => self.entry_removed(reading_id, EntryKind::Reading).await,
             Action::TripSaved { trip } => self.trip_saved(trip).await,
             Action::TripRemoved { trip_id } => self.entry_removed(trip_id, EntryKind::Route).await,
@@ -873,6 +929,38 @@ impl Change<'_> {
         Ok(())
     }
 
+    async fn payment_moved(&mut self, id: Uuid, contract_id: Option<Uuid>, is_deposit: bool) -> AppResult<()> {
+        self.manages_contracts(Can::Edit)?;
+        let e = entry::get(&mut self.tx, id).await?;
+        self.vehicle(e.row.vehicle_id)?;
+        if e.kind() != EntryKind::Income {
+            return Err(AppError::NotFound);
+        }
+        let driver_id = match contract_id {
+            Some(contract_id) => {
+                let k = fleet::contract(&mut self.tx, contract_id).await?;
+                if k.vehicle_id != e.row.vehicle_id {
+                    return bad("ese contrato es de otro vehículo");
+                }
+                Some(k.driver_id)
+            }
+            None if is_deposit => return bad("el depósito necesita un contrato"),
+            None => None,
+        };
+        // El pago de un contrato es de su conductor.
+        sqlx::query(
+            "UPDATE entries SET contract_id = $2, is_deposit = $3, member_id = COALESCE($4, member_id), updated_at = now()
+             WHERE id = $1",
+        )
+        .bind(id)
+        .bind(contract_id)
+        .bind(is_deposit)
+        .bind(driver_id)
+        .execute(&mut *self.tx)
+        .await?;
+        Ok(())
+    }
+
     async fn entry_removed(&mut self, id: Uuid, kind: EntryKind) -> AppResult<()> {
         self.ctx.require(kind.module(), Can::Delete)?;
         let vehicles: Vec<Uuid> = self.vehicles.iter().copied().collect();
@@ -1070,7 +1158,27 @@ impl Change<'_> {
         .await
     }
 
-    /// Al corregirlo se conservan las preguntas que tenía, aunque el formulario haya cambiado.
+    async fn reading_updated(&mut self, r: Reading) -> AppResult<()> {
+        let Some(current) = self.editing(r.id, r.vehicle_id, EntryKind::Reading).await? else {
+            return Err(AppError::NotFound);
+        };
+        // Sin cambiar el día se conserva la hora.
+        let occurred_at = if self.ctx.fmt.local_date(&current.row.occurred_at) == r.read_on {
+            current.row.occurred_at
+        } else {
+            self.not_future(r.read_on)?;
+            self.moment(r.read_on)
+        };
+        self.check_odometer(r.vehicle_id, r.read_on, r.odometer, &[r.id]).await?;
+        sqlx::query("UPDATE entries SET occurred_at = $2, odometer = $3, updated_at = now() WHERE id = $1")
+            .bind(r.id)
+            .bind(occurred_at)
+            .bind(distance(r.odometer)?)
+            .execute(&mut *self.tx)
+            .await?;
+        Ok(())
+    }
+
     /// Suma lo recorrido a lo que marcaba el vehículo ese día.
     async fn trip_saved(&mut self, x: Trip) -> AppResult<()> {
         let current = self.editing(x.id, x.vehicle_id, EntryKind::Route).await?;
@@ -1127,6 +1235,7 @@ impl Change<'_> {
         self.store(x.id, current.as_ref(), &input).await
     }
 
+    /// Al corregirlo se conservan las preguntas que tenía, aunque el formulario haya cambiado.
     async fn checklist_saved(&mut self, x: Checklist) -> AppResult<()> {
         let current = self.editing(x.id, x.vehicle_id, EntryKind::Checklist).await?;
         let details = CostDetails { time: x.time, driver_id: x.driver_id, ..Default::default() };
@@ -1431,30 +1540,11 @@ impl Change<'_> {
     async fn document_added(&mut self, d: Document) -> AppResult<()> {
         self.ctx.require(Module::Expense, Can::Create)?;
         self.vehicle(d.vehicle_id)?;
-        valid_date(d.issued_on)?;
-        valid_date(d.expires_on)?;
-        if d.expires_on < d.issued_on {
-            return bad("el documento no puede vencer antes de expedirse");
-        }
+        check_document_dates(d.issued_on, d.expires_on)?;
         let cost = money(d.cost)?;
         let type_id = self.keyed_item(CatalogKind::ExpenseType, d.document_type.item()).await?;
-        let entry_id = if cost.is_zero() {
-            None
-        } else {
-            let id = Uuid::now_v7();
-            self.insert_entry(NewEntry {
-                id,
-                vehicle_id: d.vehicle_id,
-                kind: "expense",
-                occurred_at: self.moment(d.issued_on),
-                amount: cost,
-                member_id: self.ctx.own_scope(),
-                ..Default::default()
-            })
-            .await?;
-            self.insert_item(Uuid::now_v7(), id, type_id, cost, 0, None).await?;
-            Some(id)
-        };
+        let entry_id =
+            if cost.is_zero() { None } else { Some(self.document_expense(&d, type_id, cost).await?) };
         sqlx::query(
             "INSERT INTO vehicle_documents (id, account_id, vehicle_id, type, number, issuer, issued_on, expires_on,
                 entry_id, created_by)
@@ -1473,6 +1563,116 @@ impl Change<'_> {
         .execute(&mut *self.tx)
         .await?;
         reminder::fulfil(&mut self.tx, d.vehicle_id, "expense", &[type_id], None, d.issued_on).await?;
+        Ok(())
+    }
+
+    /// El gasto con lo que costó un documento.
+    async fn document_expense(&mut self, d: &Document, type_id: Uuid, cost: Decimal) -> AppResult<Uuid> {
+        let id = Uuid::now_v7();
+        self.insert_entry(NewEntry {
+            id,
+            vehicle_id: d.vehicle_id,
+            kind: "expense",
+            occurred_at: self.moment(d.issued_on),
+            amount: cost,
+            member_id: self.ctx.own_scope(),
+            ..Default::default()
+        })
+        .await?;
+        self.insert_item(Uuid::now_v7(), id, type_id, cost, 0, None).await?;
+        Ok(id)
+    }
+
+    async fn document_updated(&mut self, id: Uuid, x: DocumentChanges) -> AppResult<()> {
+        self.ctx.require(Module::Expense, Can::Edit)?;
+        let (old, mut entry_id) = fleet::document(&mut self.tx, id).await?;
+        self.vehicle(old.vehicle_id)?;
+        let d = Document {
+            document_type: x.document_type.unwrap_or(old.document_type),
+            number: x.number.unwrap_or_else(|| old.number.clone()),
+            issuer: x.issuer.unwrap_or_else(|| old.issuer.clone()),
+            issued_on: x.issued_on.unwrap_or(old.issued_on),
+            expires_on: x.expires_on.unwrap_or(old.expires_on),
+            ..old.clone()
+        };
+        check_document_dates(d.issued_on, d.expires_on)?;
+        let cost = x.cost.map(money).transpose()?;
+        let type_id = self.keyed_item(CatalogKind::ExpenseType, d.document_type.item()).await?;
+        match (entry_id, cost) {
+            (Some(expense), Some(cost)) if cost.is_zero() => {
+                self.entry_removed(expense, EntryKind::Expense).await?;
+                entry_id = None;
+            }
+            (Some(expense), cost) => self.document_expense_updated(expense, &old, &d, type_id, cost).await?,
+            (None, Some(cost)) if !cost.is_zero() => {
+                self.ctx.require(Module::Expense, Can::Create)?;
+                entry_id = Some(self.document_expense(&d, type_id, cost).await?);
+            }
+            (None, _) => {}
+        }
+        sqlx::query(
+            "UPDATE vehicle_documents SET type = $2, number = $3, issuer = $4, issued_on = $5, expires_on = $6,
+                entry_id = $7
+             WHERE id = $1",
+        )
+        .bind(id)
+        .bind(d.document_type)
+        .bind(optional(Some(&d.number), 120, "el número")?.unwrap_or_default())
+        .bind(optional(Some(&d.issuer), 120, "la entidad")?.unwrap_or_default())
+        .bind(d.issued_on)
+        .bind(d.expires_on)
+        .bind(entry_id)
+        .execute(&mut *self.tx)
+        .await?;
+        Ok(())
+    }
+
+    /// Lleva al gasto lo que cambió en su documento: el valor, el tipo y la fecha.
+    async fn document_expense_updated(
+        &mut self,
+        id: Uuid,
+        old: &Document,
+        new: &Document,
+        type_id: Uuid,
+        cost: Option<Decimal>,
+    ) -> AppResult<()> {
+        let e = entry::get(&mut self.tx, id).await?;
+        let cost = cost.filter(|c| *c != e.row.amount);
+        let retyped = new.document_type != old.document_type;
+        let moved = new.issued_on != old.issued_on;
+        if cost.is_none() && !retyped && !moved {
+            return Ok(());
+        }
+        if !visible(self.ctx, &e) {
+            return Err(AppError::Forbidden);
+        }
+        let mut input = EntryInput::from_cost(&e);
+        if cost.is_some() || retyped {
+            let [(item_type, amount)] = input.items.as_mut_slice() else {
+                return bad("el gasto de este documento tiene varios conceptos: corrígelo desde los gastos");
+            };
+            *item_type = type_id;
+            if let Some(cost) = cost {
+                *amount = cost;
+                input.amount = cost;
+                input.discount = Decimal::ZERO;
+            }
+        }
+        // Si se pagó otro día, esa fecha se conserva.
+        if moved && self.ctx.fmt.local_date(&e.row.occurred_at) == old.issued_on {
+            input.occurred_at = self.moment(new.issued_on);
+        }
+        self.store(id, Some(&e), &input).await
+    }
+
+    async fn document_removed(&mut self, id: Uuid, keep_expense: bool) -> AppResult<()> {
+        self.ctx.require(Module::Expense, Can::Delete)?;
+        let (d, entry_id) = fleet::document(&mut self.tx, id).await?;
+        self.vehicle(d.vehicle_id)?;
+        if let Some(expense) = entry_id.filter(|_| !keep_expense) {
+            self.entry_removed(expense, EntryKind::Expense).await?;
+        }
+        sqlx::query("DELETE FROM vehicle_documents WHERE id = $1").bind(id).execute(&mut *self.tx).await?;
         Ok(())
     }
 
@@ -1585,16 +1785,7 @@ impl Change<'_> {
         self.manages_contracts(Can::Create)?;
         self.vehicle(k.vehicle_id)?;
         self.check_member(k.driver_id).await?;
-        valid_date(k.starts_on)?;
-        check_rates(&k.rates, &k.exceptions)?;
-        let charges = check_charges(&k.charges)?;
-        let deposit_target = check_deposit_target(k.deposit_target)?;
-        if k.kind == ContractKind::DailyRental && k.frequency != Frequency::Daily {
-            return bad("el alquiler diario se cobra por día");
-        }
-        if k.kind == ContractKind::RentToOwn && !k.total_installments.is_some_and(|n| n > 0) {
-            return bad("escribe cuántas cuotas son");
-        }
+        let (charges, deposit_target) = check_contract(&k)?;
         let (open, last) = sqlx::query_as::<_, (bool, Option<NaiveDate>)>(
             "SELECT COALESCE(bool_or(closed_on IS NULL), false), max(closed_on) FROM contracts WHERE vehicle_id = $1",
         )
@@ -1675,6 +1866,90 @@ impl Change<'_> {
             .execute(&mut *self.tx)
             .await?;
         }
+        Ok(())
+    }
+
+    async fn contract_corrected(&mut self, k: Contract) -> AppResult<()> {
+        self.manages_contracts(Can::Edit)?;
+        let current = fleet::contract(&mut self.tx, k.id).await?;
+        self.vehicle(current.vehicle_id)?;
+        if k.vehicle_id != current.vehicle_id {
+            return bad("un contrato no puede cambiar de vehículo");
+        }
+        let (charges, deposit_target) = check_contract(&k)?;
+        if k.driver_id != current.driver_id {
+            self.check_member(k.driver_id).await?;
+        }
+        if let Some(on) = k.closed_on {
+            if current.closed_on != k.closed_on {
+                self.not_future(on)?;
+            }
+            // El día anterior al inicio lo deja sin ninguna cuota.
+            if k.starts_on.pred_opt().is_some_and(|earliest| on < earliest) {
+                return bad(format!("el contrato empieza el {}", self.ctx.fmt.date(&k.starts_on)));
+            }
+        }
+        if (k.starts_on, k.closed_on) != (current.starts_on, current.closed_on) {
+            let overlaps: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM contracts WHERE vehicle_id = $1 AND id <> $2
+                   AND starts_on <= COALESCE($4, 'infinity'::date) AND COALESCE(closed_on, 'infinity'::date) >= $3)",
+            )
+            .bind(k.vehicle_id)
+            .bind(k.id)
+            .bind(k.starts_on)
+            .bind(k.closed_on)
+            .fetch_one(&mut *self.tx)
+            .await?;
+            if overlaps {
+                return bad("en esas fechas el vehículo ya tiene otro contrato");
+            }
+        }
+        sqlx::query(
+            "UPDATE contracts SET driver_id = $2, kind = $3, frequency = $4, starts_on = $5, ends_on = $6,
+                closed_on = $7, total_installments = $8, rates = $9, exceptions = $10, charges = $11,
+                deposit_target = $12, updated_at = now()
+             WHERE id = $1",
+        )
+        .bind(k.id)
+        .bind(k.driver_id)
+        .bind(k.kind)
+        .bind(k.frequency)
+        .bind(k.starts_on)
+        .bind(k.ends_on)
+        .bind(k.closed_on)
+        .bind(k.total_installments)
+        .bind(&k.rates)
+        .bind(&k.exceptions)
+        .bind(sqlx::types::Json(charges))
+        .bind(deposit_target)
+        .execute(&mut *self.tx)
+        .await?;
+        if k.driver_id != current.driver_id {
+            // El pago de un contrato es de su conductor.
+            sqlx::query("UPDATE entries SET member_id = $2, updated_at = now() WHERE contract_id = $1")
+                .bind(k.id)
+                .bind(k.driver_id)
+                .execute(&mut *self.tx)
+                .await?;
+        }
+        Ok(())
+    }
+
+    /// Con pagos no se borra: quedarían como ingresos sueltos y se perdería la cuenta.
+    async fn contract_removed(&mut self, id: Uuid) -> AppResult<()> {
+        self.manages_contracts(Can::Delete)?;
+        let k = fleet::contract(&mut self.tx, id).await?;
+        self.vehicle(k.vehicle_id)?;
+        let payments: i64 = sqlx::query_scalar("SELECT count(*) FROM entries WHERE contract_id = $1")
+            .bind(id)
+            .fetch_one(&mut *self.tx)
+            .await?;
+        if payments > 0 {
+            return bad(format!(
+                "el contrato tiene pagos registrados ({payments}): bórralos o pásalos a otro contrato primero"
+            ));
+        }
+        sqlx::query("DELETE FROM contracts WHERE id = $1").bind(id).execute(&mut *self.tx).await?;
         Ok(())
     }
 
@@ -1918,6 +2193,33 @@ fn next_due(
     (odometer.and_then(Decimal::from_f64).map(|d| d.round_dp(1)), date)
 }
 
+fn check_document_dates(issued_on: NaiveDate, expires_on: NaiveDate) -> AppResult<()> {
+    valid_date(issued_on)?;
+    valid_date(expires_on)?;
+    if expires_on < issued_on {
+        return bad("el documento no puede vencer antes de expedirse");
+    }
+    Ok(())
+}
+
+/// Los términos de un contrato. Devuelve los cobros adicionales y el depósito ya revisados.
+fn check_contract(k: &Contract) -> AppResult<(Vec<ExtraCharge>, Option<Decimal>)> {
+    valid_date(k.starts_on)?;
+    if let Some(on) = k.ends_on {
+        valid_date(on)?;
+    }
+    check_rates(&k.rates, &k.exceptions)?;
+    let charges = check_charges(&k.charges)?;
+    let deposit_target = check_deposit_target(k.deposit_target)?;
+    if k.kind == ContractKind::DailyRental && k.frequency != Frequency::Daily {
+        return bad("el alquiler diario se cobra por día");
+    }
+    if k.kind == ContractKind::RentToOwn && !k.total_installments.is_some_and(|n| n > 0) {
+        return bad("escribe cuántas cuotas son");
+    }
+    Ok((charges, deposit_target))
+}
+
 fn check_rates(rates: &[Rate], exceptions: &[RateException]) -> AppResult<()> {
     if rates.is_empty() {
         return bad("el contrato necesita una tarifa");
@@ -2047,6 +2349,31 @@ mod tests {
         assert!(check_deposit_target(contracts[0].deposit_target).is_ok());
         assert!(matches!(actions.get(actions.len() - 2), Some(Action::ChargeSaved { .. })));
         assert!(matches!(actions.last(), Some(Action::ChargeRemoved { .. })));
+    }
+
+    #[test]
+    fn reads_the_corrections_the_api_sends() {
+        let json = r#"[
+          {"type":"document/updated","documentId":"018f0000-0000-7000-8000-000000000001","changes":{"cost":261200}},
+          {"type":"document/removed","documentId":"018f0000-0000-7000-8000-000000000001"},
+          {"type":"reading/updated","reading":{"id":"018f0000-0000-7000-8000-000000000001",
+            "vehicleId":"018f0000-0000-7000-8000-000000000002","readOn":"2026-12-16","odometer":1200}},
+          {"type":"payment/moved","paymentId":"018f0000-0000-7000-8000-000000000001","contractId":null},
+          {"type":"contract/removed","contractId":"018f0000-0000-7000-8000-000000000003"}
+        ]"#;
+        let actions: Vec<Action> = serde_json::from_str(json).unwrap();
+        let Action::DocumentUpdated { changes, .. } = &actions[0] else { panic!("{actions:?}") };
+        assert_eq!((changes.cost, changes.expires_on), (Some(261_200.0), None));
+        assert!(matches!(actions[1], Action::DocumentRemoved { keep_expense: false, .. }));
+        // Un nombre mal escrito no pasa como si nada hubiera cambiado.
+        assert!(serde_json::from_str::<DocumentChanges>(r#"{"costo":1}"#).is_err());
+    }
+
+    #[test]
+    fn a_document_expires_after_it_is_issued() {
+        let day = |d| NaiveDate::from_ymd_opt(2026, 12, d).unwrap();
+        assert!(check_document_dates(day(5), day(5)).is_ok());
+        assert!(check_document_dates(day(5), day(4)).is_err());
     }
 
     #[test]

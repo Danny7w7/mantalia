@@ -61,7 +61,10 @@ pub struct Page {
 }
 
 pub async fn list(State(state): State<AppState>, ctx: Result<Ctx, AppError>) -> Result<Json<Page>, ApiError> {
-    let ctx = ctx?;
+    Ok(Json(page(&state, &ctx?).await?))
+}
+
+pub(crate) async fn page(state: &AppState, ctx: &Ctx) -> AppResult<Page> {
     ctx.require(Module::Members, Action::View)?;
     let mut tx = ctx.tx(&state.db).await?;
     let rows = member::list(&mut tx, ctx.account.id).await?;
@@ -84,7 +87,7 @@ pub async fn list(State(state): State<AppState>, ctx: Result<Ctx, AppError>) -> 
         .map(|m| Item {
             vehicles: assigned
                 .iter()
-                .filter(|(member, vehicle)| *member == m.id && sees(&ctx, *vehicle))
+                .filter(|(member, vehicle)| *member == m.id && sees(ctx, *vehicle))
                 .map(|(_, vehicle)| *vehicle)
                 .collect(),
             access: match (m.has_login, m.user_id) {
@@ -107,7 +110,7 @@ pub async fn list(State(state): State<AppState>, ctx: Result<Ctx, AppError>) -> 
             is_owner: m.is_owner,
         })
         .collect();
-    Ok(Json(Page { members, profiles }))
+    Ok(Page { members, profiles })
 }
 
 fn sees(ctx: &Ctx, vehicle: Uuid) -> bool {
