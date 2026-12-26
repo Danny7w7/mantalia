@@ -28,8 +28,7 @@ inicio de sesión con Google o Apple, importar de Drivvo o Excel, otros idiomas.
 
 ## Antes de publicarla en internet
 
-- SMTP con TLS: hoy el envío va sin cifrar y solo sirve para desarrollo. Sin correo no
-  llegan las invitaciones ni los enlaces para recuperar la contraseña.
+- Correo saliente: define `SMTP_URL` con `smtps://` (cifrado). Sin correo no llegan las invitaciones ni los enlaces para recuperar la contraseña.
 - HTTPS. Con `BASE_URL=https://…` las cookies ya salen como seguras.
 - `STATIC_DIR` y `UPLOAD_DIR` en el servidor.
 - Copias de seguridad de la base de datos y de los adjuntos.

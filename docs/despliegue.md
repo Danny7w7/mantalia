@@ -45,8 +45,10 @@ MANTALIA_PORT=3000
 
 # Sin SMTP no llegan las invitaciones, los avisos ni la recuperación de contraseña:
 # quedan solo en los logs.
-SMTP_URL=
-MAIL_FROM=Mantalia <no-reply@tudominio.com>
+# Gratis con Gmail: crea una contraseña de aplicación (https://myaccount.google.com/apppasswords)
+# y escríbela sin espacios. MAIL_FROM debe llevar ese mismo correo.
+SMTP_URL=smtps://TU_CORREO@gmail.com:CLAVE_DE_APLICACION@smtp.gmail.com:587
+MAIL_FROM=Mantalia <TU_CORREO@gmail.com>
 RUST_LOG=mantalia=info,tower_http=info
 ```
 
