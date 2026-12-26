@@ -161,6 +161,10 @@ se puede cambiar cuando ya tiene registros.
 - **Odómetro:** debe quedar entre la lectura anterior y la siguiente. Un salto
   exagerado pide confirmación. Las máquinas pueden usar horómetro.
 - **Cuotas:** cada cuota cuenta en los informes en la fecha en que vence.
+- **Compra de vehículos:** el gasto de tipo «Compra del vehículo» no cuenta como costo
+  en el informe general, porque el vehículo sigue siendo de la cuenta; una casilla lo
+  suma. Si su último contrato es de liberación cuenta siempre: ese vehículo se entrega.
+  Las cuotas de «Financiación» son un gasto como los demás.
 - **Recordatorios:** por distancia, por fecha o lo que pase primero. Al
   registrar el servicio o gasto, el recordatorio se cumple o se reprograma solo.
 - **Meses y días** se cortan en la zona horaria de la cuenta.

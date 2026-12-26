@@ -66,6 +66,8 @@ pub struct Money {
     pub refuel: Decimal,
     pub expense: Decimal,
     pub service: Decimal,
+    /// Compra de vehículos, si se separó de los gastos con `separate_purchases`.
+    pub purchase: Decimal,
     pub freight: Decimal,
 }
 
@@ -88,12 +90,37 @@ impl Money {
                 self.cost += f.amount;
                 self.service += f.amount;
             }
+            (_, PURCHASE) => {
+                self.cost += f.amount;
+                self.purchase += f.amount;
+            }
             _ => {
                 self.cost += f.amount;
                 self.expense += f.amount;
             }
         }
     }
+}
+
+/// `kind` de lo que `separate_purchases` aparta de un gasto.
+const PURCHASE: &str = "purchase";
+
+/// Aparta de los gastos la compra de vehículos y devuelve cuánto suma. Con `count` queda
+/// como un costo propio; sin él, sale de los flujos.
+pub fn separate_purchases(flows: &mut Vec<Flow>, count: bool) -> Decimal {
+    let bought: Vec<Flow> = flows
+        .iter()
+        .filter(|f| !f.purchase.is_zero())
+        .map(|f| Flow { kind: PURCHASE.into(), amount: f.purchase, purchase: Decimal::ZERO, ..f.clone() })
+        .collect();
+    for f in flows.iter_mut() {
+        f.amount -= std::mem::take(&mut f.purchase);
+    }
+    let total = bought.iter().map(|f| f.amount).sum();
+    if count {
+        flows.extend(bought);
+    }
+    total
 }
 
 pub fn money_in(flows: &[Flow], from: Option<NaiveDate>, to: Option<NaiveDate>) -> Money {
@@ -199,6 +226,29 @@ mod tests {
         let feb = (NaiveDate::from_ymd_opt(2026, 2, 1), NaiveDate::from_ymd_opt(2026, 2, 28));
         assert_eq!(distance_in(&pts, feb.0, feb.1), 800.0);
         assert_eq!(distance_in(&pts, None, None), 900.0);
+    }
+
+    #[test]
+    fn la_compra_del_vehiculo_se_aparta_de_los_gastos() {
+        let flow = |amount: i64, purchase: i64| Flow {
+            vehicle_id: Uuid::from_u128(1),
+            kind: "expense".into(),
+            member_id: None,
+            reason_id: None,
+            place_id: None,
+            direction: "cost".into(),
+            flow_date: NaiveDate::from_ymd_opt(2026, 12, 1).unwrap(),
+            amount: amount.into(),
+            purchase: purchase.into(),
+        };
+        // Una compra con la matrícula en el mismo gasto, y un gasto cualquiera.
+        let flows = vec![flow(3_500, 3_300), flow(40, 0)];
+        for (count, cost, purchase) in [(false, 240, 0), (true, 3_540, 3_300)] {
+            let mut flows = flows.clone();
+            assert_eq!(separate_purchases(&mut flows, count), Decimal::from(3_300));
+            let m = money_in(&flows, None, None);
+            assert_eq!((m.cost, m.expense, m.purchase), (cost.into(), 240.into(), purchase.into()));
+        }
     }
 
     #[test]

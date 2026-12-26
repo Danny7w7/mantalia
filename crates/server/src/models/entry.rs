@@ -13,6 +13,8 @@ use sqlx::types::Json;
 use sqlx::{FromRow, PgConnection};
 use uuid::Uuid;
 
+use super::catalog::VEHICLE_PURCHASE;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum EntryKind {
     Refuel,
@@ -749,6 +751,9 @@ pub struct Flow {
     pub direction: String,
     pub flow_date: NaiveDate,
     pub amount: Decimal,
+    /// Parte de `amount` que es la compra de un vehículo que sigue siendo de la cuenta.
+    /// En liberación es cero: ese vehículo se entrega, así que comprarlo sí es un costo.
+    pub purchase: Decimal,
 }
 
 pub async fn flows(
@@ -759,9 +764,18 @@ pub async fn flows(
     own_member: Option<Uuid>,
 ) -> sqlx::Result<Vec<Flow>> {
     sqlx::query_as::<_, Flow>(
-        "SELECT f.vehicle_id, f.kind, f.member_id, f.reason_id, f.place_id, f.direction, f.flow_date, f.amount
+        "SELECT f.vehicle_id, f.kind, f.member_id, f.reason_id, f.place_id, f.direction, f.flow_date, f.amount,
+                COALESCE(round(f.amount * p.purchase / NULLIF(p.total, 0), 4), 0) AS purchase
          FROM money_flows f
          JOIN entries e ON e.id = f.entry_id
+         LEFT JOIN LATERAL (
+             SELECT sum(i.amount) AS total,
+                    sum(i.amount) FILTER (WHERE t.system_key = $5 OR lower(t.name) = lower($6)) AS purchase
+             FROM entry_items i JOIN catalog_items t ON t.id = i.type_id
+             WHERE i.entry_id = f.entry_id
+         ) p ON f.kind = 'expense' AND (
+             SELECT k.kind FROM contracts k WHERE k.vehicle_id = f.vehicle_id ORDER BY k.starts_on DESC LIMIT 1
+         ) IS DISTINCT FROM 'rent_to_own'
          WHERE f.vehicle_id = ANY($1)
            AND ($2::date IS NULL OR f.flow_date >= $2)
            AND ($3::date IS NULL OR f.flow_date <= $3)
@@ -772,6 +786,8 @@ pub async fn flows(
     .bind(from)
     .bind(to)
     .bind(own_member)
+    .bind(VEHICLE_PURCHASE.0)
+    .bind(VEHICLE_PURCHASE.1)
     .fetch_all(c)
     .await
 }

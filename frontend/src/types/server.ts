@@ -133,6 +133,8 @@ export interface Report {
   reasons: Option[]
   places: Option[]
   canGroup: boolean
+  /** En el periodo se compró algún vehículo. */
+  hasPurchases: boolean
   cards: { label: string; value: string; hint: string }[]
   split: { label: string; value: string; pct: number; pctText: string; slot: number }[]
   charts: ReportChart[]

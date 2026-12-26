@@ -136,6 +136,7 @@ const SLOT_REFUEL: u8 = 1;
 const SLOT_EXPENSE: u8 = 2;
 const SLOT_SERVICE: u8 = 3;
 const SLOT_INCOME: u8 = 4;
+const SLOT_PURCHASE: u8 = 5;
 
 #[derive(Default, Serialize)]
 struct Report {
@@ -206,6 +207,8 @@ struct Params {
     reason: Option<Uuid>,
     place: Option<Uuid>,
     group: &'static str,
+    /// Contar la compra de los vehículos como costo (solo en el general).
+    count_purchases: bool,
 }
 
 impl Params {
@@ -247,6 +250,7 @@ impl Params {
                 "vehicle" => "vehicle",
                 _ => "month",
             },
+            count_purchases: v.is("purchases", "1"),
         }
     }
 }
@@ -258,6 +262,8 @@ impl Params {
 struct Data {
     entries: Vec<Entry>,
     flows: Vec<Flow>,
+    /// Lo que costó comprar vehículos, ya apartado de los gastos; solo en el general.
+    purchases: Decimal,
     points: HashMap<Uuid, Vec<Point>>,
     /// Primer y último día del periodo (para promedios diarios y meses).
     start: NaiveDate,
@@ -336,7 +342,7 @@ async fn load(
         }
     }
     let unit = counts.iter().max_by_key(|(_, c)| **c).map(|(u, _)| *u).unwrap_or(DistanceUnit::Km);
-    Ok(Data { entries, flows, points, start, end, days, months, unit, mixed_units: counts.len() > 1 })
+    Ok(Data { entries, flows, purchases: Decimal::ZERO, points, start, end, days, months, unit, mixed_units: counts.len() > 1 })
 }
 
 fn month_labels(months: &[(i32, u32)]) -> Vec<String> {
@@ -375,10 +381,15 @@ fn general(ctx: &Ctx, p: &Params, d: &Data) -> Report {
     if let Some(x) = per(stats::f(money.balance()), distance).filter(|_| !money.income.is_zero()) {
         r.cards.push(card(&format!("Ganancia por {u}"), fmt.money_f(&x), ""));
     }
+    if !d.purchases.is_zero() {
+        let hint = if p.count_purchases { "Sumada a los costos" } else { "Sin sumar a los costos: siguen siendo tuyos" };
+        r.cards.push(card("Compra de vehículos", fmt.money(&d.purchases), hint));
+    }
     for (label, value, slot) in [
         ("Repostajes", money.refuel, SLOT_REFUEL),
         ("Gastos", money.expense, SLOT_EXPENSE),
         ("Servicios", money.service, SLOT_SERVICE),
+        ("Compra de vehículos", money.purchase, SLOT_PURCHASE),
     ] {
         if !value.is_zero() {
             let pct = pct_of(value, money.cost);
@@ -392,10 +403,23 @@ fn general(ctx: &Ctx, p: &Params, d: &Data) -> Report {
             let get = |f: fn(&Money) -> Decimal| -> Vec<Option<f64>> {
                 d.months.iter().map(|k| Some(by_month.get(k).map(|m| stats::f(f(m))).unwrap_or(0.0))).collect()
             };
+            let mut series = vec![
+                Series { name: "Repostajes".into(), slot: SLOT_REFUEL, data: get(|m| m.refuel), line: false },
+                Series { name: "Gastos".into(), slot: SLOT_EXPENSE, data: get(|m| m.expense), line: false },
+                Series { name: "Servicios".into(), slot: SLOT_SERVICE, data: get(|m| m.service), line: false },
+            ];
+            if !money.purchase.is_zero() {
+                series.push(Series { name: "Compra de vehículos".into(), slot: SLOT_PURCHASE, data: get(|m| m.purchase), line: false });
+            }
+            series.push(Series { name: "Ingresos".into(), slot: SLOT_INCOME, data: get(|m| m.income), line: true });
             r.chart(
                 "general-money",
                 "Costos e ingresos por mes",
-                "Las barras suman los costos; la línea es el ingreso (incluye fletes).",
+                if d.purchases.is_zero() || p.count_purchases {
+                    "Las barras suman los costos; la línea es el ingreso (incluye fletes)."
+                } else {
+                    "Las barras suman los costos, sin la compra de vehículos; la línea es el ingreso (incluye fletes)."
+                },
                 ChartData {
                     dates: vec![],
                     kind: "bar",
@@ -404,12 +428,7 @@ fn general(ctx: &Ctx, p: &Params, d: &Data) -> Report {
                     unit: String::new(),
                     decimals: 0,
                     labels: month_labels(&d.months),
-                    series: vec![
-                        Series { name: "Repostajes".into(), slot: SLOT_REFUEL, data: get(|m| m.refuel), line: false },
-                        Series { name: "Gastos".into(), slot: SLOT_EXPENSE, data: get(|m| m.expense), line: false },
-                        Series { name: "Servicios".into(), slot: SLOT_SERVICE, data: get(|m| m.service), line: false },
-                        Series { name: "Ingresos".into(), slot: SLOT_INCOME, data: get(|m| m.income), line: true },
-                    ],
+                    series,
                 },
                 fmt,
                 "Mes",
@@ -1135,6 +1154,8 @@ struct Body {
     reasons: Vec<Opt>,
     places: Vec<Opt>,
     can_group: bool,
+    /// En el periodo se compró algún vehículo: se puede elegir si cuenta como costo.
+    has_purchases: bool,
     #[serde(flatten)]
     report: Report,
 }
@@ -1162,7 +1183,10 @@ pub async fn page(
         "reminder" => Some(vec![]),
         other => Some(vec![other.to_string()]),
     };
-    let data = load(&mut tx, &ctx, &p, kinds).await?;
+    let mut data = load(&mut tx, &ctx, &p, kinds).await?;
+    if tab == "general" {
+        data.purchases = stats::separate_purchases(&mut data.flows, p.count_purchases);
+    }
     let all_refuels = if tab == "refuel" {
         entry::list(
             &mut tx,
@@ -1239,6 +1263,7 @@ pub async fn page(
         reasons: items(reasons),
         places: items(places),
         can_group: tab != "reminder" && tab != "checklist",
+        has_purchases: !data.purchases.is_zero(),
         report,
     };
     Ok(Json(body).into_response())

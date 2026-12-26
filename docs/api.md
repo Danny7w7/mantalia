@@ -125,7 +125,7 @@ python -X utf8 scripts/mantalia_api.py resumen
 | `GET` / `POST` | `/api/v1/lists/{kind}` | Lista (`?q=`) o agrega elementos de catálogo. Acepta slugs en inglés (`fuels`, `gas-stations`, `places`, `expense-types`, `service-types`, `income-types`, `reasons`, `payment-methods`) y alias en español (`combustibles`, `gasolineras`, `lugares`, `gastos`, `servicios`, `ingresos`, `motivos`, `pagos`). |
 | `PATCH` / `DELETE` | `/api/v1/lists/{kind}/{id}` | Edita parcialmente o elimina un elemento de catálogo. |
 | `GET` | `/api/v1/history` | Histórico paginado por mes (mismos filtros que el panel). |
-| `GET` | `/api/v1/reports/{tab}` | Informes (`general`, `refuels`, `expenses`, `services`, `income`, `routes`, `readings`, `checklists`, `reminders`). |
+| `GET` | `/api/v1/reports/{tab}` | Informes (`general`, `refuels`, `expenses`, `services`, `income`, `routes`, `readings`, `checklists`, `reminders`). En `general`, `purchases=1` cuenta como costo los gastos de tipo «Compra del vehículo». |
 | `GET` / `POST` | `/api/v1/members` | Lista o crea usuarios/miembros completos. |
 | `PUT` / `DELETE` | `/api/v1/members/{id}` | Actualiza o elimina un miembro. |
 | `GET` / `POST` | `/api/v1/profiles` | Lista o crea perfiles de permisos. |

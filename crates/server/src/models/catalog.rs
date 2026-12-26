@@ -138,6 +138,9 @@ impl CatalogItem {
     }
 }
 
+/// El gasto de comprar un vehículo: los informes lo separan de los costos.
+pub const VEHICLE_PURCHASE: (&str, &str) = ("vehicle_purchase", "Compra del vehículo");
+
 const COLUMNS: &str = "id, kind, name, address, fuel_kind, separate_average, system_key, active";
 
 pub async fn list(c: &mut PgConnection, kind: CatalogKind, only_active: bool) -> sqlx::Result<Vec<CatalogItem>> {
@@ -308,6 +311,7 @@ pub async fn seed(c: &mut PgConnection, account_id: Uuid, country: &str) -> sqlx
     }
 
     let mut expenses: Vec<(&str, Option<&str>)> = vec![
+        (VEHICLE_PURCHASE.1, Some(VEHICLE_PURCHASE.0)),
         ("Financiación", None),
         ("Multa", None),
         ("Estacionamiento", None),

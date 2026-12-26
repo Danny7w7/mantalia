@@ -185,6 +185,14 @@ export function ReportFilters({ report, params, onChange }: ReportFiltersProps) 
           </Button>
         )}
       </div>
+      {report.hasPurchases && (
+        <Checkbox
+          checked={params.get('purchases') === '1'}
+          onChange={(checked) => set('purchases', checked ? '1' : '')}
+        >
+          Contar la compra de vehículos como costo
+        </Checkbox>
+      )}
       {open && extra.length > 0 && (
         <div className="grid grid-cols-2 gap-3 border-t border-line pt-3 lg:grid-cols-4">
           {extra.map(({ key, label, options }) => (
