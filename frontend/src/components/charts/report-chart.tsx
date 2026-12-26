@@ -48,6 +48,9 @@ export function ReportChart({ chart }: { chart: Chart }) {
     return datum
   })
   const bars = series.flatMap((s, i) => (s.line ? [] : [i]))
+  const lines = series.flatMap((s, i) => (s.line ? [i] : []))
+  /** En la de costos e ingresos solo se nombra lo que tuvo movimiento. */
+  const legend = stacked ? series.filter((s) => s.data.some(Boolean)) : series
   const short = money ? formatMoneyCompact : formatQuantity
 
   /** Solo la punta de cada barra va redondeada, y entre segmentos queda un espacio. */
@@ -73,9 +76,9 @@ export function ReportChart({ chart }: { chart: Chart }) {
 
   return (
     <figure className="px-3 pb-3">
-      {series.length > 1 && (
+      {series.length > 1 && legend.length > 0 && (
         <ul className="mb-2 flex flex-wrap gap-x-4 gap-y-1 px-2 text-xs text-ink-secondary">
-          {series.map((s) => (
+          {legend.map((s) => (
             <li key={s.name} className="flex items-center gap-1.5">
               <Key slot={s.slot} line={s.line} /> {s.name}
             </li>
@@ -154,25 +157,54 @@ export function ReportChart({ chart }: { chart: Chart }) {
               content={({ active, payload }) => {
                 const datum = payload?.[0]?.payload as Datum | undefined
                 if (!active || !datum) return null
-                const total = bars.reduce((sum, i) => sum + (datum[`s${i}`] ?? 0), 0)
+                const sum = (slots: number[]) =>
+                  slots.reduce((total, i) => total + (datum[`s${i}`] ?? 0), 0)
+                const costs = sum(bars)
+                const balance = sum(lines) - costs
+                const empty = stacked && series.every((_, i) => !datum[`s${i}`])
                 return (
                   <div className="rounded-lg border border-line-strong bg-elevated px-3 py-2 text-xs tabular-nums">
                     <p className="text-ink-secondary">{datum.label}</p>
-                    {series.map((s, i) => (
-                      <p key={s.name} className="mt-1 flex items-center gap-2">
-                        {series.length > 1 && <Key slot={s.slot} line={s.line} />}
-                        {/* El servidor ya le puso el formato y la unidad. */}
-                        <span className="font-mono font-semibold text-ink">
-                          {chart.table.rows[datum.index]?.[i + 1]?.text}
-                        </span>
-                        {series.length > 1 && <span className="text-ink-secondary">{s.name}</span>}
-                      </p>
-                    ))}
-                    {stacked && money && (
-                      <p className="mt-1.5 border-t border-line pt-1.5 text-ink-secondary">
-                        Total de costos:{' '}
-                        <span className="font-mono text-ink">{formatMoney(total)}</span>
-                      </p>
+                    {empty && <p className="mt-1 text-ink">Sin movimientos</p>}
+                    {series.map((s, i) =>
+                      stacked && !datum[`s${i}`] ? null : (
+                        <p key={s.name} className="mt-1 flex items-center gap-2">
+                          {series.length > 1 && <Key slot={s.slot} line={s.line} />}
+                          {/* El servidor ya le puso el formato y la unidad. */}
+                          <span className="font-mono font-semibold text-ink">
+                            {chart.table.rows[datum.index]?.[i + 1]?.text}
+                          </span>
+                          {series.length > 1 && (
+                            <span className="text-ink-secondary">{s.name}</span>
+                          )}
+                        </p>
+                      ),
+                    )}
+                    {stacked && money && !empty && (
+                      <div className="mt-1.5 space-y-1 border-t border-line pt-1.5 text-ink-secondary">
+                        {costs !== 0 && (
+                          <p>
+                            Total de costos:{' '}
+                            <span className="font-mono text-ink">{formatMoney(costs)}</span>
+                          </p>
+                        )}
+                        <p>
+                          Balance:{' '}
+                          <span
+                            className={cn(
+                              'font-mono font-semibold',
+                              balance > 0
+                                ? 'text-active'
+                                : balance < 0
+                                  ? 'text-danger'
+                                  : 'text-ink',
+                            )}
+                          >
+                            {balance > 0 && '+'}
+                            {formatMoney(balance)}
+                          </span>
+                        </p>
+                      </div>
                     )}
                   </div>
                 )
